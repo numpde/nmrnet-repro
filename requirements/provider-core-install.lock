@@ -347,5 +347,5 @@ typing-inspection==0.4.5 \
     --hash=sha256:7f16c411e7930dc79596d42ab44672a3fe5f60eb34b781a1647e7872363120c7 \
     --hash=sha256:bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39
     # via pydantic
-provider-core==0.7.6 \
-    --hash=sha256:f62551b0e76246e14d07429ec8f87b7d9b1d1ccf2d59026ba3e163f654974419
+provider-core==0.7.7 \
+    --hash=sha256:e0aaec06ee3c0378adce92c6c477db6da82562832d276b250f83edc78622f99c

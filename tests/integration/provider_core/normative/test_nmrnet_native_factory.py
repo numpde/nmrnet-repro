@@ -86,6 +86,8 @@ class NativeFactoryTransferTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(1 + _attempt, controller.prediction.settings.error_policy.max_attempts)
                 self.assertEqual(bool(_attempt), controller.prediction.settings.error_policy.retry_scientific_failures)
                 self.assertEqual(2 * (1 + _attempt), controller.prediction.settings.error_policy.total_seconds)
+                self.assertEqual(2, controller.prediction.settings.operation_policy.execution_stop_request_seconds)
+                self.assertEqual(10, controller.prediction.settings.operation_policy.execution_stop_grace_seconds)
                 self.assertEqual(1, controller.prediction.settings.host["initialization_seconds"])
                 self.assertEqual(1, controller.prediction.settings.host["retirement_seconds"])
                 self.assertEqual(2 * 1024 * 1024, controller.prediction.settings.host["input_bytes"])

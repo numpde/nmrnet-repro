@@ -16,9 +16,9 @@ only; no publication or deployment is authorized by this checklist.
 
 Checklist
 ---------
-[x] Select provider-core0.7.6 candidate and verify local release artifact identity
-[x] Qualify0.7.6 installed consumer from verified local release artifacts
-[ ] Verify released acquisition availability (local candidate qualification only)
+[x] Select public provider-core0.7.7 and verify caller/worker artifact identity
+[x] Qualify0.7.7 installed consumer from verified local release artifacts
+[x] Verify public0.7.7 release metadata and local artifact/source hashes
 [x] Restore direct consumer imports/calls against the pinned SDK
 [x] Observe cancellation between worker scientific preparation and model entry
 [x] Preserve reviewed failed-geometry/completed-work/artifact evidence in transport
@@ -399,3 +399,73 @@ and then base Python instead of the installed venv; neither was a source defect.
 No publication or deployment claim. Scientific image generation selection and
 connected deployment qualification remain a deployment follow-up, not hidden
 acceptance evidence. Final source fingerprint drift was empty before staging.
+
+
+SDK0.7.7 adoption and deployment preparation
+------------------------------------------
+Preserve84a2472; no amendment/rewrite and no SDK changes. Public release verified
+through gh release view (not draft/prerelease, published2026-11-24T13:22:03Z).
+Source dacff5eca08b5d95d4653885adaad4c72602f89c. Both install locks and release
+manifest copied byte-for-byte from hash-verified owner artifacts; wheel/sdist
+pins match. Independent acquisition tooling pin stays unchanged.
+
+Only production policy addition: execution_stop_grace_seconds=10 in the owned
+ProcessCall's operation_policy. Existing queue/execution allowances, maxattempts,
+T*attempts total invocation budget, startup/retirement budgets and2MiB caps stay
+unchanged. SDK owns first-stop timing, cancellation escalation and retirement;
+expiry starts cleanup and never authorizes replay. No consumer timer/task added.
+
+Tests first: factory13 failed on missing grace property under0.7.6; recovery52
+failed the two new cases because0.7.6 rejected the grace setting. First shared
+cache attempt lacked its test-support source archive, so red was established
+using the complete retained0.7.6 pool.0.7.7 test pool /tmp/nmrnet-sdk077/wheelhouse
+uses the verified owner source archive; shared /home/ra/Downloads/wheelhouse has
+all actual scientific/native/controller build wheels (all checks passed).
+
+New NMRNet assertions use an actual stuck prediction child. Early cancellation
+through NMRNetSession must complete via short fixture grace before the five-
+second fixture execution allowance, preserve cancellation/grace failure, retire
+the worker, empty scratch and dispatch exact bytes/head only once. Failed SDK
+cleanup through the session preserves BaseExceptionGroup (not an invented
+AnalysisOutcomeUnresolved), original cancellation/grace/EIO, the exact admitted
+two-geometry payload in the retained SDK reservation, and closed/no-redispatch.
+Production factory separately asserts grace10 and unchanged attempts/budgets.
+SDK's own native grace suite remains authority for the general mechanism.
+
+Validation logs prefix /tmp/nmrnet-sdk077-:
+factory-r1:13OK; recovery-r4:52OK on final session-boundary witness; core-r1:433OK
+on production-identical adaptation before that witness was strengthened from
+SDK-only to session dispatch; posture-r2:15OK. style-docs-r4 final lint/docs.
+These overlap; counts are not additive. Recovery-r1 test bodies passed but
+teardown assumed no retained forced-cleanup errors; corrected tests to assert
+SDK diagnostics and physical retirement separately, without changing product
+semantics. Lint found a broad Exception assertion and an unused fixture argument;
+both now have exact group/OSError assertions and an explicit ignored parameter.
+
+Panel: C1 pins10; C2 budget/SDK authority9.5; C3 stop/cancel10; C4 ownership first9
+(proof gap), then10 after actual NMRNetSession failed-cleanup witness; C5 science
+first9 pending full run then10; C6 first8 on an out-of-scope deployment deduction,
+then10 after clarifying code-slice deployment truth and verified cache results.
+No rollout claim was made. Final raw snapshots/diffs/hashes under
+/tmp/nmrnet-sdk077-panel-yxapf2hz. r3 differs from reviewed r2 only by unused
+positional fixture parameter instructions -> _instructions (no behavior change).
+External independent user review also found no blocker in pins/grace/native stop,
+retained batch, partial-work evidence and cleanup. Standing gate remains9.5+.
+
+Deployment scope and concrete follow-up
+---------------------------------------
+Target: existing nmr-localhost project nmrnet-72bbed8597e52316e53c on science.
+Cache: /home/ra/Downloads/wheelhouse (plural Downloads), all closures verified.
+Current public config: scientific max_retries0, prediction90s, allocation30s;
+outer runner science allowance180s. The10s stop grace fits this selected rollout.
+Follow-up only: nmrnet_provider/startup_capture.py::prediction_lifetime_seconds
+models science as2*T and does not explicitly reserve grace after total budget
+expiry for retry-enabled/tightly consumed configurations. Those arbitrary
+configurations are not qualified by this rollout. Preserve existing budgets in
+this slice; no SDK change is requested for this consumer budget follow-up.
+
+After reviewed local commit: rebuild prediction, RDKit reader/conformer and
+controller images against0.7.7; use existing drain/install/update lifecycle and
+verify accepted Hello/readiness, then connected scientific smoke. Retain the
+prior generation during update. Live deployment remains unchanged while code
+qualification/build preparation is running. No ProArt file copies.

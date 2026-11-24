@@ -146,6 +146,10 @@ def compose(request, _dictionary, element):
 
 def calculate(composed, models, _scaler):
     record(models.root, "head", generation=models.generation, head=models.head)
+    if models.scenario.startswith("uncooperative"):
+        (models.root / "model-entered").touch()
+        while True:
+            time.sleep(0.01)
     if (
         models.scenario in ("first-head", "changed-runtime", "after-empty-geometry", "expired-backoff", "permission-backoff")
         and models.generation == 1

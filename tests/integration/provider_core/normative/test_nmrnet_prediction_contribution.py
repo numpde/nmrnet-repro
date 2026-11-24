@@ -1,6 +1,7 @@
 """Qualify the NMRNet operation through actual SDK workers without model weights."""
 
 import asyncio
+import errno
 import hashlib
 import json
 import sys
@@ -9,6 +10,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from tests.fakes.attempt_store import admission, record
 from tests.fakes.execution import unexpected_condition
@@ -22,11 +24,14 @@ from tests.integration.nmrnet.prediction_process_worker import (
 from tests.integration.nmrnet.session_ports import CoordinateJsonPreparation
 
 from nmrnet_inference.prediction_contribution import PredictionBatch, PredictionContribution
+from nmrnet_provider.input_geometry import prepare_json
+from nmrnet_provider.prepared_input import PreparedJobInput
 from nmrnet_provider.process_reports import ProviderProcessFailed, failure_evidence
-from nmrnet_provider.session import NMRNetSession
+from nmrnet_provider.session import NMRNetSession, SessionRetirementFailed
 from provider_core.attempt_record import acknowledge_start
 from provider_core.execution import ExecutionStopped
 from provider_core.execution_setup import ExecutionSettings
+from provider_core.hosting import CleanupObservation, Failure
 from provider_core.process_wire import RemoteScienceError, decoded_error_evidence
 from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 
@@ -46,13 +51,23 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
             while not path.exists():
                 await asyncio.sleep(0.01)
 
-    # silent-defaults: allow-contract -- Model-free cases use this deterministic constructor and declaration; production-admission cases explicitly override both.
-    def prediction(self, scenario, *, constructor=construct_prediction_fixture, expected_declaration_sha256="a" * 64):
+    # silent-defaults: allow-contract -- Ordinary cases use the deterministic constructor/declaration and production ten-second grace; stop witnesses explicitly shorten grace only.
+    def prediction(
+        self, scenario, *, constructor=construct_prediction_fixture, expected_declaration_sha256="a" * 64, stop_grace=10
+    ):
         worker = Path(__file__).resolve().parents[1] / "prediction_process_worker.py"
         runner = RunningSupervisor(
             operation_seconds=None, role="prediction", worker_argv=(sys.executable, "-I", "-B", str(worker))
         )
         self.addCleanup(runner.close)
+        operation_policy = {
+            "queue_stop_request_seconds": 5,
+            "execution_stop_request_seconds": 5,
+            "execution_stop_grace_seconds": stop_grace,
+            "cleanup_overdue_flag_seconds": 5,
+            "reject_encoded_input_over_bytes": 2 * 1024 * 1024,
+            "reject_encoded_result_over_bytes": 2 * 1024 * 1024,
+        }
         settings = ExecutionSettings(
             {
                 "backend": "process",
@@ -62,15 +77,10 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
                     "state_values": 1,
                     "progress_records": 1,
                     "initialization_seconds": 5,
-                    "retirement_seconds": 5,
+                    # silent-defaults: allow-contract -- Uncooperative-child witnesses shorten only fixture retirement; production allocation budgets are asserted in native-factory tests.
+                    "retirement_seconds": 0.2 if scenario.startswith("uncooperative") else 5,
                 },
-                "operation_policy": {
-                    "queue_stop_request_seconds": 5,
-                    "execution_stop_request_seconds": 5,
-                    "cleanup_overdue_flag_seconds": 5,
-                    "reject_encoded_input_over_bytes": 2 * 1024 * 1024,
-                    "reject_encoded_result_over_bytes": 2 * 1024 * 1024,
-                },
+                "operation_policy": operation_policy,
                 "resource_requirement": [],
                 "error_policy": {
                     "max_attempts": 2,
@@ -105,7 +115,24 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
             method=PredictionContribution.predict,
             identity_method=PredictionContribution.runtime_identity,
         )
-        if scenario in ("first-head-cleanup", "later-geometry-cleanup"):
+        if scenario == "uncooperative-cleanup":
+
+            async def observe_held_cleanup():
+                with self.assertRaises(OSError) as failure:
+                    await call.close()
+                self.assertEqual(errno.EIO, failure.exception.errno)
+                self.assertFalse(call.host.retired)
+
+            self.addAsyncCleanup(observe_held_cleanup)
+        elif scenario == "uncooperative":
+
+            async def observe_forced_retirement():
+                with self.assertRaises(ExceptionGroup):
+                    await call.close()
+                self.assertTrue(call.host.retired)
+
+            self.addAsyncCleanup(observe_forced_retirement)
+        elif scenario in ("first-head-cleanup", "later-geometry-cleanup"):
 
             async def observe_failed_cleanup():
                 try:
@@ -123,6 +150,77 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
         first = b'{ "atoms": ["H", "C"], "coordinate_unit": "angstrom", "coordinates": [[1,0,0],[2,0,0]] }'
         second = b'{"coordinate_unit":"angstrom","atoms":["C"],"coordinates":[[3,0,0]]}\n'
         return PredictionBatch(requests=(first, second))
+
+    async def test_early_session_cancellation_retires_uncooperative_model_without_replay(self):
+        prediction, runner = self.prediction("uncooperative", stop_grace=0.15)
+        session, acknowledged, instructions = self.scientific_session(prediction, retirement_error=SessionRetirementFailed)
+        prepared = await session.prepare(acknowledged, instructions, report_condition=unexpected_condition)
+        invocation = asyncio.create_task(session.execute(prepared, report_condition=unexpected_condition))
+        await self.wait_for(self.root / "model-entered")
+        invocation.cancel()
+        completed, _ = await asyncio.wait({invocation}, timeout=3)
+        self.assertIn(invocation, completed, "Cancellation must use stop grace, not wait for the five-second execution allowance")
+        with self.assertRaises(BaseExceptionGroup) as caught:
+            await invocation
+        rendered = json.dumps(failure_evidence(caught.exception, secrets=()))
+        self.assertIn("CancelledError", rendered)
+        self.assertIn("ExecutionStopGraceExpired", rendered)
+        self.assertTrue(prediction.closed)
+        self.assertTrue(prediction.host.retired)
+        self.assertEqual([], list(runner.scratch.iterdir()))
+        self.assertEqual(1, len(self.events("start")))
+        self.assertEqual([1], [event["head"] for event in self.events("head")])
+        self.assertEqual([[instructions.specification_bytes.hex()]], [event["requests"] for event in self.events("prepare")])
+
+    async def test_failed_grace_retirement_retains_exact_admitted_batch_and_blocks_redispatch(self):
+        prediction, _ = self.prediction("uncooperative-cleanup", stop_grace=0.15)
+        batch = self.batch()
+
+        class BatchPreparation(CoordinateJsonPreparation):
+            async def prepare(self, _instructions, *, require_execution):
+                require_execution()
+                return PreparedJobInput(
+                    # repo-check: allow-tuple-generator -- This fixture admits the complete ordered two-geometry batch before session execution.
+                    tuple(prepare_json(raw) for raw in batch.requests),
+                    "direct_coordinate_json",
+                    output=self.output,
+                )
+
+        session, acknowledged, instructions = self.scientific_session(
+            prediction, retirement_error=SessionRetirementFailed, input_preparation=BatchPreparation()
+        )
+        prepared = await session.prepare(acknowledged, instructions, report_condition=unexpected_condition)
+        cleanup_error = OSError(errno.EIO, "NMRNet fixture retirement failed")
+
+        async def failed_retirement():
+            return CleanupObservation(0, False, False, (Failure("cleanup", cleanup_error),))
+
+        with patch.object(prediction.host, "_shutdown", side_effect=failed_retirement):
+            invocation = asyncio.create_task(session.execute(prepared, report_condition=unexpected_condition))
+            await self.wait_for(self.root / "model-entered")
+            invocation.cancel()
+            completed, _ = await asyncio.wait({invocation}, timeout=3)
+            self.assertIn(invocation, completed)
+            with self.assertRaises(BaseExceptionGroup) as caught:
+                await invocation
+        rendered = json.dumps(failure_evidence(caught.exception, secrets=()))
+        self.assertIn("CancelledError", rendered)
+        self.assertIn("ExecutionStopGraceExpired", rendered)
+        self.assertIn('"errno": 5', rendered)
+        self.assertNotIn("AnalysisOutcomeUnresolved", rendered)
+        self.assertTrue(prediction.closed)
+        self.assertFalse(prediction.host.retired)
+        analysis = prediction.host.active_analysis
+        self.assertIsNotNone(analysis)
+        self.assertEqual(1, len(analysis.operations))
+        operation = next(iter(analysis.operations.values()))
+        codec = prediction.host.hosted.call(method=PredictionContribution.predict).input_codec
+        self.assertEqual(batch, codec.decode(operation.invocation.payload))
+        with self.assertRaises(RuntimeError):
+            await prediction(scientific_input=batch)
+        self.assertEqual(1, len(self.events("start")))
+        self.assertEqual([1], [event["head"] for event in self.events("head")])
+        self.assertEqual([[raw.hex() for raw in batch.requests]], [event["requests"] for event in self.events("prepare")])
 
     async def test_first_head_failure_replaces_worker_and_preserves_exact_batch_and_outcomes(self):
         prediction, runner = self.prediction("first-head")
@@ -156,17 +254,27 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, len(self.events("prepare")))
         self.assertEqual([1, 2], [item["head"] for item in self.events("head")])
 
-    def scientific_session(self, prediction):
+    def scientific_session(self, prediction, *, retirement_error=None, input_preparation=None):
         raw = self.batch().requests[0]
         instructions = verify_job_input(response(raw), feed=facts(raw))
         acknowledged = acknowledge_start(replace(record(), input=instructions.identity), admission())
+        if input_preparation is None:
+            input_preparation = CoordinateJsonPreparation()
         session = NMRNetSession(
             prediction=prediction,
             execution_identity={"image_id": "fixture"},
             selected_artifacts=selected_artifacts(),
-            input_preparation=CoordinateJsonPreparation(),
+            input_preparation=input_preparation,
         )
-        self.addAsyncCleanup(session.retire)
+        if retirement_error is None:
+            self.addAsyncCleanup(session.retire)
+        else:
+
+            async def observe_failed_retirement():
+                with self.assertRaises(retirement_error):
+                    await session.retire()
+
+            self.addAsyncCleanup(observe_failed_retirement)
         return session, acknowledged, instructions
 
     async def test_session_prepares_predicts_and_assembles_result_through_sdk_worker(self):

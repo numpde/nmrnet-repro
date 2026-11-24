@@ -1,8 +1,8 @@
 annotated-types==0.8.0 \
     --hash=sha256:13b2beaad985e05e2d6407ee4c4f35590b11f8d693a258a561055cac8f64cab7 \
     --hash=sha256:f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0
-provider-core==0.7.6 \
-    --hash=sha256:f62551b0e76246e14d07429ec8f87b7d9b1d1ccf2d59026ba3e163f654974419
+provider-core==0.7.7 \
+    --hash=sha256:e0aaec06ee3c0378adce92c6c477db6da82562832d276b250f83edc78622f99c
 pydantic==2.14.3 \
     --hash=sha256:1054f237f4d4733e5a30e1e2333bd33a2004ab9ab1510bd053a9a31bb48e232d \
     --hash=sha256:3f7b347782ab7e4cf4c798496ae3a82787d9f21ec12676a9c564355eeef8daa8

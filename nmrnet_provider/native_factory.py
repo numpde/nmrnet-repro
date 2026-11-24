@@ -175,6 +175,7 @@ class NativeAttemptFactory:
                 "operation_policy": {
                     "queue_stop_request_seconds": policy.phase_seconds,
                     "execution_stop_request_seconds": policy.prediction_seconds,
+                    "execution_stop_grace_seconds": 10,
                     "cleanup_overdue_flag_seconds": policy.phase_seconds,
                     "reject_encoded_input_over_bytes": 2 * 1024 * 1024,
                     "reject_encoded_result_over_bytes": 2 * 1024 * 1024,

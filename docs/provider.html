@@ -811,6 +811,11 @@ restart loses the in-memory notice.</p>
 The provider retains ordered coordinate-request bytes and the SDK owns process
 startup, scientific invocation, eligible replacement and worker retirement.
 Reader and SMILES workers retain their existing source-specific lifecycle.</p>
+<p>Prediction has a ten-second stop grace after the first stop request, including
+caller cancellation. If model execution remains unfinished, the SDK starts worker
+retirement using its separate cleanup allowances; grace expiry does not prove
+the worker is already dead and never permits replay. The configured prediction
+allowance and scientific retry count remain unchanged.</p>
 <p>The Job's own <code>preparation.seconds</code> limit is different. Once its original model,
 source and native resources have retired, expiry produces the public failure
 <code>input_selection_time_limit</code>. Protected evidence retains the configured limit,
