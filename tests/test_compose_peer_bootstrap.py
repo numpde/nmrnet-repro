@@ -49,3 +49,26 @@ with patch("shutil.copytree", side_effect=AssertionError("CLI admission copied f
         self.assertIn("required", result.stderr)
         self.assertIn("--root", result.stderr)
         self.assertNotIn("Traceback", result.stderr)
+
+    def test_invalid_host_identity_rejects_before_fixture_effects(self):
+        for uid, gid in (("0", "1000"), ("1000", "0"), ("-1", "1000"), ("1000", "4294967295")):
+            with self.subTest(uid=uid, gid=gid):
+                result = self.run_cli(
+                    [
+                        "--root",
+                        "/unused",
+                        "--delivery-project",
+                        "nmrnet-qualification-fixture",
+                        "--seconds",
+                        "1",
+                        "--case",
+                        "pasted",
+                        "--host-uid",
+                        uid,
+                        "--host-gid",
+                        gid,
+                    ]
+                )
+                self.assertEqual(2, result.returncode, msg=result.stderr)
+                self.assertIn("nonzero kernel IDs", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)

@@ -510,3 +510,49 @@ Reviewer withdrew that deduction after verifying the actual contract. No remaini
 in-scope finding below9.5. Review commit before retrying prediction-image build.
 RDKit reader/conformer build can proceed independently from committeddafba22,
 because its selected inputs do not include the inference lock/advisory repair.
+
+Built images and rootless connected-fixture repair
+-------------------------------------------------
+Actual committed-image builds completed against SDK0.7.7 and scientific lock
+834e337f221210821d7bc5aec7c341f4125a60c74fab413f0e28be555e386aba:
+prediction sha256:0eb7609a7396ea086b9d112b78b74d4b2d1d6fe6431815bdc52df7a48d229505;
+reader/conformer sha256:91913404daa0026d3a36edb616416776ee18232441debec89252be330bc61193;
+controller sha256:9dd5c6356ddaffc37a5dafc3b303eb6db19de04abf7092bc4e356440f6f07bee.
+New images passed real model parity/reference (28tensor+5released), source reader8,
+conformer4 and installed-controller SDK/import smoke. Lanes overlap other checks.
+Automatic optional image pruning found a busy lifecycle lease and was deferred;
+no forced lease removal, deployed generation change or prior-image deletion.
+
+The isolated connected fixture first failed before provider startup: raw host
+1000:1000 maps to a different owner inside rootless Docker. Reuse the existing
+owner mapper for peer user/tmpfs. A second run proved private writes then exposed
+logical socket/service IDs accidentally derived from mapped kernel0:0. Carry
+explicit nonzero host UID/GID into the peer; keep mapped kernel ownership solely
+for writable mounts. Existing native parent-shell lifecycle/retirement ownership,
+private modes and container restrictions remain intact. No SDK/production science
+or budget edits. Fixture sources are captured from Git HEAD, so full connected
+qualification follows this repair's reviewed commit; no rollout claim yet.
+
+Checks: bootstrap/shared9, config31 including explicitGID1000 under effectiveGID0,
+posture7, lint5/docs3, bash syntax. Proper pre-change bootstrap red evidence is
+fixture-identity-red-r2 (earlier missing-PYTHONPATH runs were setup failures).
+Frozen source/diff/hash packet: /tmp/nmrnet-rootless-fixture-panel-2dygpjar.
+Additional actual rootless probe: /tmp/nmrnet-sdk077-fixture-identity-native-probe.log
+uses the frozen helpers and built controller, existing mapper0:0, actual private
+bind writes and serve() through ready. Confirms kernel0:0, logical service1000:1000,
+SDK socketGID1000, distinct proxyUID and configuration0700/api0600. Probe cancels
+only its fixture task then retires its own container; it is not a connected Job
+or deployment witness. Live nmr-localhost remains on generation-UQyiNtDR.
+
+Pending checklist:
+[ ] Finish independent fixture-repair review and coherent commit.
+[ ] Run committed-fixture connected Compose qualification.
+[ ] Update existing nmr-localhost with RETAIN_PRIOR=1 and verify Hello/readiness.
+[ ] Record exact deployed generation/image/source and remaining scope limits.
+
+Fixture repair panel final: C1=9.5/C2=10, C3=10/C4=10, C5=9.5/C6=9.5.
+Initial C2/C4=9 deductions requested runtime proof; the bounded rootless probe
+closed logical-ID proof, and lifecycle reviewer explicitly adjudicated full
+connected rollout as a separate post-commit gate. Parent-shell ownership and
+failure-before-create are decisive in source. No code changes after frozen
+packet; all seven source hashes rechecked. No finding was hidden or rounded up.

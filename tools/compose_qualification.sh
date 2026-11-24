@@ -350,6 +350,18 @@ compose_witness_main() {
     trap 'exit 143' TERM
     docker_client_prepare run || { pending_diagnostic+=$docker_client_diagnostic; return 2; }
     require_provider_image || return $?
+    # The host caller can map to container root on a rootless Engine. Use the
+    # existing mapper for both the writable fixture data and private tmpfs.
+    local peer_uid peer_gid
+    controller_native 'qualification peer owner mapping' untimed stdio \
+        bash "$repository_root/tools/docker.sh" --pool-owner "$(id -u):$(id -g)" map-owner "$provider_image_id" \
+        > "$scratch/peer/owner.stdout" || return $?
+    IFS=: read -r peer_uid peer_gid < "$scratch/peer/owner.stdout" || return 2
+    [[ $peer_uid =~ ^[0-9]+$ && $peer_gid =~ ^[0-9]+$ ]] \
+        && cmp -s "$scratch/peer/owner.stdout" <(printf '%s:%s\n' "$peer_uid" "$peer_gid") || {
+        pending_diagnostic+='Qualification peer owner mapping did not return UID:GID. '
+        return 2
+    }
     local capture=$scratch/source revision
     revision=$(repository_git -C "$repository_root" rev-parse --verify 'HEAD^{commit}') || return $?
     printf '%s\n' "$revision" > "$scratch/source-revision"
@@ -364,10 +376,10 @@ compose_witness_main() {
     peer_creation_attempted=true
     worker_retirement_command create "$scratch/peer" "${engine[@]}" create \
         --name "nmrnet-compose-peer-${scratch##*-}" --cidfile "$scratch/peer/worker.cid" --pull never \
-        --init --network host --read-only --restart no --user "$(id -u):$(id -g)" \
+        --init --network host --read-only --restart no --user "$peer_uid:$peer_gid" \
         --cap-drop ALL --security-opt no-new-privileges:true --cpus 2 --memory 512m --memory-swap 512m --pids-limit 64 \
         --log-driver json-file --log-opt max-size=10m --log-opt max-file=3 --log-opt mode=non-blocking --log-opt max-buffer-size=1m \
-        --tmpfs "/tmp:rw,nosuid,nodev,noexec,size=128m,mode=0700,uid=$(id -u),gid=$(id -g)" \
+        --tmpfs "/tmp:rw,nosuid,nodev,noexec,size=128m,mode=0700,uid=$peer_uid,gid=$peer_gid" \
         --mount "type=bind,src=$peer_data,dst=$peer_data" "${crash_grants[@]}" \
         --env PROVIDER_CORE_IN_CONTAINER=1 --tmpfs /fixture:rw,nosuid,nodev,noexec,size=16m \
         --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly" \
@@ -384,7 +396,8 @@ compose_witness_main() {
         --mount "type=bind,src=$capture/artifacts/prediction-cpu-float32.json,dst=/fixture/prediction-cpu-float32.json,readonly" \
         --entrypoint /opt/provider/environment/bin/python "$provider_image_id" -I -B /fixture/support.py fixture \
         --release /fixture/core-release.json --pool /wheelhouse --target /fixture --script /fixture/compose_peer.py -- \
-        --root "$peer_data" --seconds 420 --case "$scientific_case" --delivery-project "$delivery_project" || create_status=$?
+        --root "$peer_data" --seconds 420 --case "$scientific_case" --delivery-project "$delivery_project" \
+        --host-uid "$(id -u)" --host-gid "$(id -g)" || create_status=$?
     pending_diagnostic+=$worker_retirement_diagnostic
     worker_container_created "$scratch/peer" || { pending_diagnostic+=$worker_retirement_diagnostic; return 2; }
     peer_id=$worker_created_id

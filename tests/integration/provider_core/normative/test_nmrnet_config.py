@@ -25,6 +25,14 @@ from provider_core.uploads import UploadLimits
 
 
 class ProviderConfigurationTests(unittest.IsolatedAsyncioTestCase):
+    def test_fixture_socket_group_is_explicit_under_rootless_peer_identity(self):
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("tests.integration.nmrnet.config_ports.os.getegid", return_value=0),
+        ):
+            files = ConfigFiles(directory, socket_group_id=1000)
+            self.assertEqual(1000, load_provider_config(files.path).delivery.endpoint.socket_group_id)
+
     def test_endpoint_files_set_order_and_startup_identity(self):
         with tempfile.TemporaryDirectory() as directory:
             files = ConfigFiles(directory)

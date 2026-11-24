@@ -204,7 +204,7 @@ def require_generated_result(result, fixture):
     }
 
 
-async def serve(root, seconds, case, delivery_project):
+async def serve(root, seconds, case, delivery_project, host_uid, host_gid):
     expected_jobs = {"pasted": 1, "smiles": 1, "references": 1, "capacity": 1, "successive": 2, "recovery": 0}[case]
     os.umask(0o077)
     peer = ProcessPeers()
@@ -399,6 +399,7 @@ async def serve(root, seconds, case, delivery_project):
             model_origin=model.origin,
             store_origin=store.origin,
             maximum_live_attempts=2,
+            socket_group_id=host_gid,
             ca_file=source / "api-ca.pem",
             model_ca_file=source / "model-ca.pem",
             store_ca_file=source / "store-ca.pem",
@@ -416,10 +417,11 @@ async def serve(root, seconds, case, delivery_project):
             api_route=route,
             routes={"interpreter": route, "store": route},
             project=delivery_project,
-            gid=os.getegid(),
+            gid=host_gid,
             maximum_startup_bytes=4194304,
             resolvers=[],
             shared_fixture=True,
+            shared_uid=host_uid,
         )
         endpoint_directory = root / "interpreter.d"
         endpoint_directory.mkdir(mode=0o700)

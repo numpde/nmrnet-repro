@@ -36,8 +36,11 @@ class ConfigFiles:
         model_ca_file=None,
         store_ca_file=None,
         maximum_live_attempts=2,
+        socket_group_id=None,
     ):
         self.root = Path(root)
+        if socket_group_id is None:
+            socket_group_id = os.getegid()
         self.credential = self.root / "signing.private.json"
         self.key = self.root / "interpreter.key"
         self.path = self.root / "provider.toml"
@@ -106,7 +109,7 @@ observation_gap_seconds = 30
 
 [delivery]
 socket_path = {json.dumps(str(self.root / "delivery/http.sock"))}
-socket_group_id = {os.getegid()}
+socket_group_id = {socket_group_id}
 retry_initial_seconds = 0.01
 retry_max_seconds = 0.1
 
