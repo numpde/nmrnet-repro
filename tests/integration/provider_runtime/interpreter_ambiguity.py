@@ -33,9 +33,9 @@ from nmrnet_provider.startup_capture import _authority
 from provider_core.chat import ChatEndpoint
 from provider_core.diagnostics import operator_redactor
 from provider_core.interpreter import EndpointFactory, InterpretationFailed, ModelReportedInterpretationProblem
-from provider_core.job_input import INPUT_SCHEMA, FeedInputFacts, VerifiedJobInput
+from provider_core.validation.upstream.nmr.v1.job_input import INPUT_SCHEMA, FeedInputFacts, VerifiedJobInput
 from provider_core.transport import HttpTransport
-from provider_core.upload_response import UploadMember, UploadSet
+from provider_core.validation.upstream.nmr.v1.upload_response import UploadMember, UploadSet
 from provider_core.uploads import UploadInputRejected
 
 
@@ -77,7 +77,7 @@ def admit_selection(fragment, *, selection, key_file, ca_file=None, probe):
             raise
         raise ConfigurationRejected(str(cause), cause=cause) from None
     try:
-        selected = json.loads(read_startup_file(selection, maximum_bytes=65536, label="interpreter file selection", secret=True))
+        selected = json.loads(read_startup_file(selection, maximum_bytes=65536, secret=True))
     except (UnicodeError, ValueError) as cause:
         if isinstance(cause, ConfigurationRejected):
             raise
@@ -496,7 +496,7 @@ def main():
             return 0
         if args.profile is None or args.proxy_socket is None or args.cases is None:
             parser.error("run requires its admitted profile, sole Unix proxy and fixed cases")
-        earlier = json.loads(read_startup_file(args.profile, maximum_bytes=65536, label="interpreter batch profile"))
+        earlier = json.loads(read_startup_file(args.profile, maximum_bytes=65536))
         if earlier != profile:
             raise ConfigurationRejected("the admitted interpreter batch profile changed before execution.")
         endpoint = settings.endpoints[0]

@@ -9,7 +9,7 @@ from tests.integration.nmrnet.smiles_ports import SessionPorts
 
 from nmrnet_provider.geometry_protocol import prepared_reply, read_source, source_request
 from provider_core.attempt_record import acknowledge_start
-from provider_core.job_input import verify_job_input
+from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 
 
 class PastedPorts(SessionPorts):

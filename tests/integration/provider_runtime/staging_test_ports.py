@@ -19,7 +19,7 @@ from tests.fakes.credential import document, encoded
 
 from nmrnet_provider.config import load_provider_config
 from provider_core.transport import HttpResponse, HttpResponseHead
-from provider_core.upload_response import ReadGrant, UploadMember, UploadSet
+from provider_core.validation.upstream.nmr.v1.upload_response import ReadGrant, UploadMember, UploadSet
 from provider_core.uploads import JobUploads
 
 

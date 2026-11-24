@@ -17,7 +17,7 @@ def interpreter_fragment(path):
     This first pass receives no key grant. The existing interpreter owner admits
     endpoint semantics after the host grants the referenced individual files.
     """
-    raw = read_startup_file(path, maximum_bytes=65536, label="interpreter configuration", secret=True)
+    raw = read_startup_file(path, maximum_bytes=65536, secret=True)
     document = tomllib.loads(raw.decode("utf-8"))
     endpoint = document
     if not {"url", "model", "key_file"} <= endpoint.keys() or endpoint.keys() - {

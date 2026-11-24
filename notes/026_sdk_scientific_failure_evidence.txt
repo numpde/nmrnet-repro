@@ -1,0 +1,46 @@
+Desired SDK change: private scientific failure evidence
+======================================================
+
+Status: requested capability, not implemented here. Do not change the SDK as
+part of the NMRNet migration. Reviewed SDK: provider-core 0.7.5, source
+2089ceaf6a37d05a42c983154a1b260ed014045d.
+
+NMRNet ReleasedPredictionSession.execute records failed_geometry,
+completed_geometries, completed_request_sha256, and observed artifacts in a
+private exception note. The original exception type and cause remain scientific
+authority. Exact ModelCallFailed may retry before any head completes; later-head
+failures use a distinct, ineligible type.
+
+SDK process_wire._pack_error carries bounded type/message/traceback and cause,
+context and exception-group edges, but omits exception notes and custom fields.
+The reviewed geometry evidence therefore disappears at the process boundary.
+Typed results and output states are published on success; they do not provide
+a failed-operation evidence channel. Progress only carries stage/counts. Neither
+is an appropriate substitute for protected failure evidence. Encoding JSON in
+exception messages or adding a consumer-owned side channel would move the
+missing responsibility out of the SDK and obscure its limits.
+
+Requested SDK contract
+----------------------
+Provide a bounded provider-private scientific evidence attachment that survives
+worker failure observations and protected reporting. Preserve original failure
+phase, type evidence, retryable flag, causes, and independent cleanup failures.
+Explicitly report truncation/refusal instead of silently losing evidence. Do
+not infer retry eligibility from serialized provider evidence.
+
+Decisive qualification
+----------------------
+A real process call fails on a later geometry after prior work completed. Its
+protected failure report retains failed index, completed request identities,
+artifact identities, and original cause. The failure remains ineligible for
+replay. Also cover an eligible first-head ModelCallFailed without changing its
+classification, evidence bounds/omissions, and an independent cleanup failure.
+No molecular coordinates, prediction arrays, credentials or arbitrary object
+attributes need to enter this private evidence contract.
+
+Migration consequence
+---------------------
+The original end-state criterion C5 is not satisfied by provider-core 0.7.5.
+Recording this limitation is not evidence-preservation implementation or whole-
+migration acceptance. Keep this item open until an SDK-owned contract exists
+and is qualified through NMRNet's actual process boundary.

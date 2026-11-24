@@ -32,8 +32,14 @@ class NmrnetProseServiceOutageTests(unittest.IsolatedAsyncioTestCase):
             dispatch = AsyncMock()
             interpreter = Interpreter(
                 fixture.prose_services,
-                timeout_seconds=2,
-                context_bytes=min(service.context_bytes for service in fixture.prose_services),
+                interpretation_budget_seconds=2,
+                reject_combined_messages_and_tools_over_bytes=min(service.context_bytes for service in fixture.prose_services),
+                end_model_visit_after_turns=12,
+                end_model_visit_after_rejections=3,
+                total_http_attempts_per_turn=2,
+                connection_timeout_seconds=10,
+                retain_history_up_to_bytes=1024 * 1024,
+                retain_history_up_to_records=48,
                 secrets=(),
             )
             try:

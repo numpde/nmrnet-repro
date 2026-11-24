@@ -17,7 +17,7 @@ from interpreter_fragment import interpreter_fragment
 
 from nmrnet_provider.config import load_provider_config, read_startup_file
 from provider_core.chat import ChatEndpoint
-from provider_core.credential import parse_provider_credential
+from provider_core.validation.upstream.nmr.v1.credential import parse_provider_credential
 from provider_core.provider_proxy import authority_parts
 from provider_core.shared_grants import shared_grants
 
@@ -120,12 +120,12 @@ def stage(root, origin, topology, *, inputs, interpreter_config, prediction_imag
             captured_inputs[str(value)] = raw
             return raw
 
-        retain(referenced["key_file"], maximum_bytes=16384, label="interpreter key", secret=True)
+        retain(referenced["key_file"], maximum_bytes=16384, secret=True)
         if referenced["ca_file"] is not None:
-            retain(referenced["ca_file"], maximum_bytes=1048576, label="interpreter CA")
+            retain(referenced["ca_file"], maximum_bytes=1048576)
         model_url = urlsplit(table["url"])
         model_origin = f"{model_url.scheme}://{model_url.netloc}"
-    original = read_startup_file(inputs / "provider.json", maximum_bytes=16384, label="provider credential", secret=True)
+    original = read_startup_file(inputs / "provider.json", maximum_bytes=16384, secret=True)
     credential = parse_provider_credential(original)
     files = ConfigFiles(
         source,

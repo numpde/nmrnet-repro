@@ -28,13 +28,13 @@ if sys.argv[1:] == ["controller"]:
     from nmrnet_provider.process_reports import failure_evidence
     from nmrnet_provider.session import NMRNetSession
     from provider_core.attempt_record import RecoveryScope, StartPending
-    from provider_core.attempt_request import start_body
-    from provider_core.attempt_response import AttemptAdmission, AttemptObservation, AttemptProgress
+    from provider_core.adapters.nmr.v1.attempt_request import start_body
+    from provider_core.validation.upstream.nmr.v1.attempt_response import AttemptAdmission, AttemptObservation, AttemptProgress
     from provider_core.controller import AttemptController, LiveStartPolicy
     from provider_core.delivery_client import DeliveryEndpoint
     from provider_core.delivery_store import TerminalOperation
     from provider_core.execution import ConditionRecovery, ObservationRecovery
-    from provider_core.job_input import FeedInputFacts, VerifiedJobInput
+    from provider_core.validation.upstream.nmr.v1.job_input import FeedInputFacts, VerifiedJobInput
     from provider_core.ownership import AttemptClaims, LiveAttemptLimits
     from provider_core.producer_checkpoint import DeliveryAcceptedCheckpoint
 

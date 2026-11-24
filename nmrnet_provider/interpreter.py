@@ -54,7 +54,7 @@ from provider_core.diagnostics import operator_redactor
 from provider_core.interpreter import Interpreter, ModelReportedInterpretationProblem, ModelWindowExpired
 from provider_core.response_json import ResponseRejected
 from provider_core.result_verbosity import ResultVerbosity
-from provider_core.upload_response import require_upload_ref
+from provider_core.validation.upstream.nmr.v1.upload_response import require_upload_ref
 from provider_core.uploads import UploadInputRejected
 
 # The interpreter uses this code-owned selection contract and records its digest as evidence.
@@ -295,7 +295,17 @@ class InputInterpreter:
         self._secrets = secrets
         self._redact = operator_redactor(secrets=secrets)
         self._conversation = Interpreter(
-            endpoint_factories, timeout_seconds=timeout_seconds, context_bytes=context_bytes, secrets=secrets
+            endpoint_factories,
+            interpretation_budget_seconds=timeout_seconds,
+            reject_combined_messages_and_tools_over_bytes=context_bytes,
+            # Preserve the effective 0.6.19 interpreter policy now explicit in the SDK
+            end_model_visit_after_turns=12,
+            end_model_visit_after_rejections=3,
+            total_http_attempts_per_turn=2,
+            connection_timeout_seconds=10,
+            retain_history_up_to_bytes=1024 * 1024,
+            retain_history_up_to_records=48,
+            secrets=secrets,
         )
         self._tools = json.loads(_TOOLS)
         self._operations = []

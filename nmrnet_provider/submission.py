@@ -11,7 +11,7 @@ from nmrnet_provider.prepared_input import (
     SelectedSmilesSource,
 )
 from nmrnet_provider.smiles import require_smiles_source
-from provider_core.job_input import VerifiedJobInput
+from provider_core.validation.upstream.nmr.v1.job_input import VerifiedJobInput
 
 
 def select_job_smiles(verified, *, smiles, requested_count):

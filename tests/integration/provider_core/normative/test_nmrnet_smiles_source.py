@@ -7,7 +7,7 @@ from dataclasses import FrozenInstanceError
 from tests.fakes.job_input import facts, response
 
 from nmrnet_provider.submission import select_job_smiles
-from provider_core.job_input import verify_job_input
+from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 
 
 class SmilesSourceTests(unittest.TestCase):

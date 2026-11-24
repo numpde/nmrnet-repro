@@ -8,7 +8,7 @@ from tests.fakes.job_input import facts, response
 from tests.integration.nmrnet.service_ports import SuccessiveServicePeers
 
 from nmrnet_provider.input_geometry import InputRejected
-from provider_core.job_input import verify_job_input
+from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 
 
 class InputCallLimitPeers(SuccessiveServicePeers):

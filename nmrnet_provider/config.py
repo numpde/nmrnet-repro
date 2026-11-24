@@ -34,11 +34,12 @@ from provider_core.attempt_record import RecoveryScope
 from provider_core.chat import ChatEndpointSpec, require_chat_limits
 from provider_core.delivery_client import DeliveryEndpoint
 from provider_core.delivery_worker import require_delivery_retry_settings
-from provider_core.execution import require_execution_settings, require_observation_gap
+from provider_core.execution import require_execution_settings
 from provider_core.ownership import LiveAttemptLimits
 from provider_core.startup_file import StartupFileRejected
 from provider_core.startup_file import read_startup_file as core_read_startup_file
-from provider_core.transport import _positive_seconds, require_unix_socket_path
+from provider_core.tools import require_positive_number
+from provider_core.transport import require_unix_socket_path
 from provider_core.uploads import UploadLimits, require_store_origin
 
 if TYPE_CHECKING:
@@ -73,7 +74,7 @@ class InterpreterEndpointSettings:
 
     def __post_init__(self):
         require_chat_limits(request_bytes=self.request_bytes, response_bytes=self.response_bytes)
-        _positive_seconds(self.retirement_seconds)
+        require_positive_number(self.retirement_seconds)
         if self.proxy_socket is not None:
             require_unix_socket_path(self.proxy_socket)
 
@@ -120,9 +121,9 @@ class LifecycleSettings:
     observation_gap_seconds: float
 
     def __post_init__(self):
-        require_observation_gap(self.observation_gap_seconds)
+        require_positive_number(self.observation_gap_seconds)
         _path(self.lifetime_root, "Provider lifetime directory")
-        _positive_seconds(self.start_seconds)
+        require_positive_number(self.start_seconds)
         if type(self.start_replays) is not int or not 0 <= self.start_replays <= 1:
             raise ConfigurationRejected("lifecycle start_replays must be zero or one.")
 
@@ -189,13 +190,13 @@ def _read_provider_config(path, read_file, *, read_api_file):
         raise ConfigurationRejected(
             "configured time limits must fit the runtime's finite seconds representation.", cause=cause
         ) from None
-    except ValueError as cause:
+    except (TypeError, ValueError) as cause:
         raise ConfigurationRejected(str(cause), cause=cause) from None
 
 
 def _configuration_document(path, read_file):
     """Decode the one existing configuration envelope for every explicit purpose."""
-    raw = read_file(path, maximum_bytes=65536, label="configuration")
+    raw = read_file(path, maximum_bytes=65536)
     try:
         document = tomllib.loads(raw.decode("utf-8"))
     except (UnicodeError, ValueError) as cause:
@@ -227,27 +228,12 @@ def _path(value, label):
 
 
 # silent-defaults: allow-contract -- The shared API reader protocol omits secret for public CA inputs; callers mark credentials secret=True to require private caller-owned files.
-def read_startup_file(path, *, maximum_bytes, label, secret=False):
+def read_startup_file(path, *, maximum_bytes, secret=False):
     """Keep NMRNet's startup context around the shared descriptor admission."""
     try:
-        return core_read_startup_file(path, maximum_bytes=maximum_bytes, label=label, secret=secret)
+        return core_read_startup_file(path, maximum_bytes=maximum_bytes, secret=secret)
     except StartupFileRejected as failure:
-        raise ConfigurationRejected(
-            str(failure),
-            cause=failure.cause,
-            cleanup_failures=failure.cleanup_failures,
-        ) from None
-    except BaseException as interruption:
-        # Preserve the original interruption identity and earlier cause while
-        # translating only the shared owner's independent close evidence.
-        failure = interruption.__cause__
-        if type(failure) is StartupFileRejected:
-            raise interruption from ConfigurationRejected(
-                str(failure),
-                cause=failure.cause,
-                cleanup_failures=failure.cleanup_failures,
-            )
-        raise
+        raise ConfigurationRejected("startup file admission failed.", cause=failure) from None
 
 
 def _https(table, label, read_file):
@@ -260,13 +246,15 @@ def _https(table, label, read_file):
 def _api(table, read_file):
     try:
         return api_settings_with_material(table, read_file)
-    except ApiConfigurationRejected as failure:
-        raise ConfigurationRejected(str(failure), cause=failure.cause) from None
+    except ConfigurationRejected:
+        raise
+    except (TypeError, ValueError) as failure:
+        raise ConfigurationRejected("API identity or trust settings were refused.", cause=failure) from None
 
 
 def _interpreter(table, directory, read_file, digest):
     _fields(table, {"timeout_seconds"}, "interpreter")
-    _positive_seconds(table["timeout_seconds"])
+    require_positive_number(table["timeout_seconds"])
     try:
         paths = sorted(path for path in directory.glob("*.toml") if not path.name.startswith("."))
     except OSError as cause:
@@ -278,7 +266,7 @@ def _interpreter(table, directory, read_file, digest):
     for path in paths:
         if path.is_symlink():
             raise ConfigurationRejected("interpreter endpoint files must not be symlinks.")
-        raw = read_file(path, maximum_bytes=65536, label="interpreter endpoint")
+        raw = read_file(path, maximum_bytes=65536)
         name = path.name.encode("utf-8")
         digest.update(len(name).to_bytes(4, "big"))
         digest.update(name)
@@ -318,7 +306,7 @@ def _endpoint(table, read_file):
         "interpreter endpoint",
         {"ca_file", "reasoning_effort"},
     )
-    raw = read_file(table["key_file"], maximum_bytes=16384, label="interpreter key", secret=True)
+    raw = read_file(table["key_file"], maximum_bytes=16384, secret=True)
     try:
         # Allow one editor-added line ending, not arbitrary whitespace trimming.
         key = raw.removesuffix(b"\r\n") if raw.endswith(b"\r\n") else raw.removesuffix(b"\n")
@@ -336,7 +324,7 @@ def _endpoint(table, read_file):
     )
     raw_ca = None
     if "ca_file" in table:
-        raw_ca = read_file(table["ca_file"], maximum_bytes=1048576, label="interpreter CA")
+        raw_ca = read_file(table["ca_file"], maximum_bytes=1048576)
     if raw_ca is not None and type(raw_ca) is not bytes:
         raise ConfigurationRejected("interpreter CA reader must return bytes.")
     try:
@@ -430,7 +418,8 @@ def _service(table):
     from nmrnet_provider.admission import AdmissionPolicy  # noqa: PLC0415
     from nmrnet_provider.native_factory import NativePolicy  # noqa: PLC0415
     from nmrnet_provider.service import Announcement, ServicePolicy  # noqa: PLC0415
-    from provider_core.hello import AnalysisOffering, hello_body  # noqa: PLC0415
+    from provider_core.adapters.nmr.v1.hello import hello_body  # noqa: PLC0415
+    from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering  # noqa: PLC0415
 
     _fields(
         table,

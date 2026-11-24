@@ -32,7 +32,7 @@ from provider_core.analysis import (
     PreparedAnalysis,
 )
 from provider_core.attempt_record import AcknowledgedAttempt, LocalExecutionPhase, ProtectedEvidence
-from provider_core.job_input import VerifiedJobInput
+from provider_core.validation.upstream.nmr.v1.job_input import VerifiedJobInput
 from provider_core.task_boundary import contain_task_exit
 
 

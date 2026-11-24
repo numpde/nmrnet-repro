@@ -27,7 +27,7 @@ from nmrnet_provider.session import NMRNetSession
 from nmrnet_provider.worker_client import ModelCallFailed
 from provider_core.controller import AttemptController, LiveStartPolicy
 from provider_core.execution import ConditionRecovery, ObservationRecovery
-from provider_core.job_input import verify_job_input
+from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 from provider_core.ownership import AttemptClaims
 from provider_core.producer_checkpoint import DeliveryAcceptedCheckpoint
 

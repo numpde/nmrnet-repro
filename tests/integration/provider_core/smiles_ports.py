@@ -20,7 +20,7 @@ from nmrnet_provider.session import NMRNetSession
 from nmrnet_provider.smiles import GeneratedConformer, GeneratedConformers, GenerationSettings
 from nmrnet_provider.xyz import prepare_xyz
 from provider_core.attempt_record import acknowledge_start
-from provider_core.job_input import verify_job_input
+from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 from provider_core.uploads import VerifiedUpload
 
 

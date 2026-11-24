@@ -112,7 +112,7 @@ class ProcessPeers:
             limits=QueueLimits(8, 16777216, 8, 16777216),
             socket=SharedDeliverySocket(endpoint.socket_path, endpoint.socket_group_id),
             proxy_socket=self.root / "proxy.sock",
-            request_seconds=2,
+            ipc_io_timeout_seconds=2,
             retry_initial_seconds=0.01,
             retry_max_seconds=0.1,
             on_notice=lambda error, facts: self.delivery_notices.append((error, facts)),

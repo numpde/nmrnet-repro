@@ -34,7 +34,7 @@ from nmrnet_provider.config import ANALYSIS_KIND_REF, load_provider_config
 from nmrnet_provider.runtime import capture_prose_services
 from provider_core.api import ProviderAPI
 from provider_core.attempt_record import StartPending
-from provider_core.attempt_request import start_body
+from provider_core.adapters.nmr.v1.attempt_request import start_body
 from provider_core.controller import ControllerFailed, LiveStartPolicy
 from provider_core.delivery_store import QueueLimits
 from provider_core.execution import ObservationRecovery
@@ -146,7 +146,7 @@ class RuntimePeers:
                 limits=QueueLimits(8, 16777216, 8, 16777216),
                 socket=SharedDeliverySocket(endpoint.socket_path, endpoint.socket_group_id),
                 proxy_socket=Path(directory) / "delivery-proxy.sock",
-                request_seconds=2,
+                ipc_io_timeout_seconds=2,
                 retry_initial_seconds=0.01,
                 retry_max_seconds=0.1,
                 on_notice=lambda error, facts: self.delivery_notices.append((error, facts)),

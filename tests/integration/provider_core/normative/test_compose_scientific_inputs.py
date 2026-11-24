@@ -19,7 +19,7 @@ from tests.integration.nmrnet.reference_fixtures import PRODUCTION_SHA256, pinne
 from tests.integration.nmrnet.runtime_ports import require_download_credentials
 from tests.integration.nmrnet.scientific_inputs import load_scientific_inputs
 
-from provider_core.job_input import verify_job_input
+from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 
 
 class ScientificInputTests(unittest.TestCase):

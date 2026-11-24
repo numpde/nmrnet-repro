@@ -22,8 +22,8 @@ from nmrnet_provider.config import load_provider_config
 from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.pdb import prepare_pdb
 from nmrnet_provider.process_reports import failure_evidence
-from provider_core.job_input import verify_job_input
-from provider_core.upload_response import UploadMember, UploadSet
+from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
+from provider_core.validation.upstream.nmr.v1.upload_response import UploadMember, UploadSet
 
 
 class FormatPreparationBudgetTests(unittest.IsolatedAsyncioTestCase):

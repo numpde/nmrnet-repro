@@ -25,7 +25,7 @@ from nmrnet_provider.worker_client import ModelCallFailed, WorkerExchangeTimedOu
 from provider_core.attempt_record import AcknowledgedAttempt
 from provider_core.controller import ControllerFailed, StartDeferred
 from provider_core.execution import ExecutionFailed
-from provider_core.job_input import verify_job_input
+from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 from provider_core.producer_checkpoint import DeliveryAcceptedCheckpoint
 from provider_core.uploads import UploadInputRejected
 

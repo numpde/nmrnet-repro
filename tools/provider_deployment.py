@@ -92,8 +92,8 @@ def freeze_deployment(
                 raise ConfigurationRejected(
                     "choose fresh empty deployment input directories; existing generation contents were preserved."
                 )
-    raw = read_startup_file(definition, maximum_bytes=65536, label="public deployment definition")
-    local_raw = read_startup_file(settings, maximum_bytes=65536, label="private deployment settings", secret=True)
+    raw = read_startup_file(definition, maximum_bytes=65536)
+    local_raw = read_startup_file(settings, maximum_bytes=65536, secret=True)
     try:
         document = tomllib.loads(raw.decode("utf-8"))
         local = tomllib.loads(local_raw.decode("utf-8"))
@@ -127,7 +127,7 @@ def freeze_deployment(
         raise ConfigurationRejected("API identity and trust settings must come from the provider's private api.toml.")
     try:
         api_raw = read_startup_file(
-            _source_path(secrets / "api.toml", secrets), maximum_bytes=65536, label="provider API settings", secret=True
+            _source_path(secrets / "api.toml", secrets), maximum_bytes=65536, secret=True
         )
         document["api"] = tomllib.loads(api_raw.decode("utf-8"))
     except (ValueError, UnicodeError):
@@ -256,7 +256,7 @@ def creation_plan(bundle):
     """Decode the public Compose recipe's literal-dollar encoding."""
     try:
         encoded = read_startup_file(
-            _bind_path(Path(bundle) / "compose.json"), maximum_bytes=1024 * 1024, label="original Compose creation plan"
+            _bind_path(Path(bundle) / "compose.json"), maximum_bytes=1024 * 1024
         )
         return read_document(encoded.replace(b"$$", b"$"), 1024 * 1024)
     except ResponseRejected as cause:
@@ -443,7 +443,7 @@ def client_inputs(*, bundle, prediction_image_id, client_root):
     if plan["services"]["prediction"]["image"] != prediction_image_id:
         raise ConfigurationRejected("the running prediction image differs from its admitted bundle.")
     configuration = bundle / "config/provider.toml"
-    raw = read_startup_file(configuration, maximum_bytes=65536, label="frozen provider configuration")
+    raw = read_startup_file(configuration, maximum_bytes=65536)
 
     def read_file(path, **limits):
         if Path(path) == configuration:

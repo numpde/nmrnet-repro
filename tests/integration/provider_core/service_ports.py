@@ -27,8 +27,8 @@ from nmrnet_provider.config import ANALYSIS_KIND_REF
 from nmrnet_provider.runtime import assemble_attempt
 from nmrnet_provider.service import Announcement, ProviderService, ServiceFailed, ServicePolicy
 from provider_core.attempt_record import TerminalOperation
-from provider_core.hello import AnalysisOffering
-from provider_core.job_input import verify_job_input
+from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
+from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 
 
 class ServicePeers(AdmissionPeers):

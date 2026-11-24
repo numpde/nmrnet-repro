@@ -183,8 +183,8 @@ def _declared_models(selection):
 
 
 def _runtime_facts(execution_path, models_path, config):
-    execution_bytes = read_startup_file(execution_path, maximum_bytes=65536, label="host execution declaration")
-    models_bytes = read_startup_file(models_path, maximum_bytes=65536, label="prediction model declaration")
+    execution_bytes = read_startup_file(execution_path, maximum_bytes=65536)
+    models_bytes = read_startup_file(models_path, maximum_bytes=65536)
     try:
         execution = _declared_execution(read_document(execution_bytes, 65536))
         artifacts = _declared_models(read_document(models_bytes, 65536))

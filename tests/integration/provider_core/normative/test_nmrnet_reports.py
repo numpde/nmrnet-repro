@@ -47,12 +47,12 @@ from nmrnet_provider.worker_client import ModelCallFailed, PredictionExecutionFa
 from provider_core.analysis import AnalysisSuccess
 from provider_core.api import ApiFailure
 from provider_core.attempt_record import MAX_EVIDENCE_BYTES, ProtectedEvidence, TerminalOperation, acknowledge_start
-from provider_core.attempt_request import fail_body
-from provider_core.attempt_response import AttemptObservation
+from provider_core.adapters.nmr.v1.attempt_request import fail_body
+from provider_core.validation.upstream.nmr.v1.attempt_response import AttemptObservation
 from provider_core.chat import ChatEndpoint, ChatEndpointSpec, ChatFailed
 from provider_core.controller import AttemptController, ControllerFailed, LiveStartPolicy
 from provider_core.conversation import ConversationFailed, ToolConversation, ToolRejected
-from provider_core.credential import CredentialRejected
+from provider_core.validation.upstream.nmr.v1.credential import CredentialRejected
 from provider_core.delivery_client import DeliveryRejected
 from provider_core.delivery_store import DeliveryOutcome, DeliveryStorageFailed
 from provider_core.delivery_worker import DeliveryWorkerFailed

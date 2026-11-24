@@ -1,0 +1,74 @@
+Prediction SDK migration — live checklist
+========================================
+
+Contract
+--------
+Keep the admitted ordered geometry bytes unchanged. NMRNet owns preparation,
+calculation, interpretation and protected scientific evidence. The SDK owns
+prediction startup, invocation, retry, replacement and retirement. Processing
+remains sequential. No SDK edits; record desired SDK changes in a separate note.
+
+Gate: after every substantive slice, independently audit with the three-reviewer
+critical panel; every assigned assessment must reach at least 9/10 before commit.
+Slice acceptance does not establish whole-migration acceptance. Local commits
+only; no publication or deployment is authorized by this checklist.
+
+Checklist
+---------
+[x] Select published provider-core 0.7.5 and verify artifacts and offline closure
+[x] Restore direct consumer imports/calls against the pinned SDK
+[ ] Observe cancellation between worker scientific preparation and model entry
+[ ] Preserve reviewed failed-geometry/completed-work/artifact evidence in transport
+[ ] Qualify actual process-call retries and exclusions with retained input bytes
+[ ] Qualify replacement identity, permission, deadline and retirement behavior
+[ ] Replace obsolete prediction protocol tests and remove displaced references
+[ ] Validate current scientific parity and public/private result behavior
+[ ] Review documentation and complete fresh whole-migration panel
+[ ] Commit all verified migration slices; report remaining limitations explicitly
+
+Panel criteria
+--------------
+Auditor 1: C1 SDK lifecycle ownership; C2 scientific fidelity
+Auditor 2: C3 exact retry eligibility/budget; C4 cancellation/cleanup
+Auditor 3: C5 reviewed failure evidence; C6 maintainable verified integration
+See the original brief for the full behavioral contract. Evidence must follow
+real boundary behavior; fake-only tests and historical artifacts are insufficient.
+
+Initial audit — base 16f3cbb plus draft, snapshot /tmp/nmrnet-panel-sfj_r10r
+----------------------------------------------------------------------------
+C1 7/10, C2 7/10: source boundaries look coherent; current execution/parity missing
+C3 8/10: exact gate supported by source; actual consumer retry proof missing
+C4 initially 8/10, revised to 5/10: worker prepare -> execute has no stop check
+C5 4/10: release failure notes do not survive SDK transport
+C6 4/10: installed SDK passes pip check but consumer recovery import closure fails
+
+Accepted findings: fix direct SDK imports; add cooperative model-entry stop gate;
+preserve reviewed evidence across transport. Rejected: direct ProcessCall use
+requires BatchCall (both owner arguments default to None; direct use is allowed).
+
+Validation: packages/provider-core/wheelhouse/check passed against published
+0.7.5. test/integration/provider-core/recovery installed 0.7.5 successfully but
+ran 12 tests with 3 import errors for removed provider_core.job_input.
+No initial audit finding establishes scientific parity or deployment readiness.
+
+Slice 1 — published SDK API compatibility (review in progress)
+------------------------------------------------------------
+The staged tree excludes the prediction lifecycle migration draft. Direct
+imports use SDK adapter/validation owners. Caller-supplied interpreter limits
+preserve the effective 0.6.19 policy; descriptor admission remains SDK-owned.
+Configuration errors retain the SDK failure graph behind a safe outer message.
+
+Exact staged snapshot /tmp/nmrnet-compat-panel-o__hptfo/staged:
+configuration 30 passed; recovery 45 passed; service 61 passed.
+Interpreter initially ran 57 with 2 errors: stale test timeout attribute.
+First panel: C1 9; C2 initially 9 then 8 on the failed lane; C3 8; C4 9;
+C5 9; C6 6. Accepted the stale attribute finding. Rejected a keyword-forwarding
+assertion as implementation mirroring; ran the real interpreter behavior lane.
+Updated the stale observation and dormant probe imports in staged-r2.
+Exact staged-r2 interpreter: 57 passed. Reassessment: C1 9, C2 9, C3 9,
+C4 9, C5 9, C6 8 (requested revised-tree logs for all other lanes).
+Exact staged-r2 rerun: configuration 30 passed; recovery 45 passed; service 61
+passed. Final reassessment: C5 9, C6 9; all six assigned slice criteria are 9/10.
+No source changes since r2; only this coordination record was updated.
+Working-draft service failures are separate migration-test issues, not passing
+validation evidence for the staged compatibility tree.

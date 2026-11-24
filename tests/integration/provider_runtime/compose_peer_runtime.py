@@ -49,7 +49,7 @@ from tests.integration.nmrnet.scientific_inputs import load_scientific_inputs
 
 from nmrnet_provider.config import ANALYSIS_KIND_REF, load_provider_config
 from nmrnet_provider.prepared_input import MAX_SHIFT_SIGNIFICANT_DIGITS
-from provider_core.job_input import verify_job_input
+from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 
 
 def successive_api_reply(peer, path, body, completed, inputs):

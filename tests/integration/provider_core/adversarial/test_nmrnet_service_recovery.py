@@ -25,7 +25,7 @@ from nmrnet_provider.service import ServiceFailed
 from nmrnet_provider.worker_client import WorkerResultRejected
 from provider_core.api import ApiFailure
 from provider_core.attempt_record import StartPending
-from provider_core.attempt_request import start_body
+from provider_core.adapters.nmr.v1.attempt_request import start_body
 from provider_core.controller import ControllerFailed, LiveStartPolicy, StartDeferred
 from provider_core.delivery_client import DeliveryUnavailable
 from provider_core.delivery_store import DeliveryFull

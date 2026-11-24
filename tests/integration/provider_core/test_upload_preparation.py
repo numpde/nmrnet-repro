@@ -24,7 +24,7 @@ from nmrnet_provider.input_preparation import (
 )
 from nmrnet_provider.smiles import GenerationSettings
 from nmrnet_provider.xyz import prepare_xyz
-from provider_core.job_input import verify_job_input
+from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 from provider_core.uploads import VerifiedUpload
 
 

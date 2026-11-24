@@ -18,7 +18,7 @@ from nmrnet_provider.native_factory import NativePolicy
 from nmrnet_provider.service import Announcement, ServicePolicy
 from nmrnet_provider.startup_capture import startup_authorities
 from provider_core.chat import ChatEndpoint
-from provider_core.hello import hello_body
+from provider_core.adapters.nmr.v1.hello import hello_body
 from provider_core.ownership import LiveAttemptLimits
 from provider_core.transport import HttpTransport
 from provider_core.uploads import UploadLimits
@@ -220,15 +220,15 @@ class ProviderConfigurationTests(unittest.IsolatedAsyncioTestCase):
 
                 def observe_reads(path, **options):
                     content = read_file(path, **options)
-                    if options["label"] in ("API signing credential", "API CA"):
-                        reads.append(options["label"])
+                    if Path(path) in (files.credential, ca):
+                        reads.append(Path(path))
                         Path(path).write_bytes(b"replacement after admission")
                     return content
 
                 with patch("nmrnet_provider.config.read_startup_file", side_effect=observe_reads):
                     config = load_provider_config(files.path)
 
-                self.assertEqual(reads, ["API signing credential", "API CA"])
+                self.assertEqual(reads, [files.credential, ca])
                 self.assertEqual(config.publication.credential_bytes, credential_bytes)
                 self.assertEqual(config.publication.ca_bytes, ca_bytes)
                 self.assertEqual(config.publication.origin, config.api.identity.origin)
@@ -252,7 +252,7 @@ class ProviderConfigurationTests(unittest.IsolatedAsyncioTestCase):
 
                 def replace_path_after_read(path, **options):
                     content = read_file(path, **options)
-                    if options["label"] == "interpreter CA":
+                    if Path(path) == model_ca:
                         Path(path).write_bytes(b"PRIVATE replacement is not a certificate")
                     return content
 
