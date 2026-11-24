@@ -24,11 +24,13 @@ Checklist
 [x] Preserve reviewed failed-geometry/completed-work/artifact evidence in transport
 [x] Qualify actual process-call retries and exclusions with retained input bytes
 [x] Qualify replacement identity, permission, deadline and retirement behavior
-[x] Replace obsolete prediction protocol tests and remove displaced references (draft)
+[x] Replace obsolete prediction protocol tests and remove displaced references
 [x] Validate scientific parity and joined SDK public/private result behavior
 [x] Qualify real-checkpoint prediction through SDK worker in disposable scientific image
 [x] Build/import-check controller candidate against0.7.6 offline
-[ ] Deployment follow-up: selected scientific image generation and deployment qualification
+[x] Build SDK0.7.7 production images and deploy selected localhost generation
+[x] Verify deployed caller/worker0.7.7, accepted Hello/readiness and six healthy services
+[ ] Modernize isolated connected fixture for current shared-delivery tooling; rerun
 [x] Review documentation and complete fresh offline consumer migration panel
 [x] Commit qualified migration slices locally; report deployment limits explicitly
 
@@ -556,3 +558,46 @@ closed logical-ID proof, and lifecycle reviewer explicitly adjudicated full
 connected rollout as a separate post-commit gate. Parent-shell ownership and
 failure-before-create are decisive in source. No code changes after frozen
 packet; all seven source hashes rechecked. No finding was hidden or rounded up.
+
+
+Localhost rollout completed; connected fixture tooling follow-up remains
+---------------------------------------------------------------------
+User authorization to proceed with reviewed build/deployment is recorded in the
+session. Maintained update completed with RETAIN_PRIOR=1, exit0, on science:
+selected generation-MBwHAgFK; previous generation-UQyiNtDR retained. Source HEAD
+b30f83d (prior migration84a2472, SDK adaptationdafba22, scientific lock416215a).
+Update rebuilt the controller as
+sha256:246810b974337e0c3048632193ef4501a2dcad7adf58fb57027fcd39497c0dc9.
+Prediction and geometry images are the qualified IDs recorded above; interpreter
+and store keep shared runtime5d297974a9c7715676ecff3afcff0fdc7250b29ab3b8f345a61700e43c8abdba.
+Existing shared proxy/outbox unchanged. All six services healthy; maintained
+update verifies exact image IDs. Actual docker exec confirms both installed
+caller and prediction worker provider-core0.7.7; controller status is ready.
+ProviderService invokes the readiness callback after initial accepted Hello;
+no live scientific Job was submitted to establish this rollout status.
+
+Evidence: /tmp/nmrnet-sdk077-localhost-update.log (successful lifecycle),
+/tmp/nmrnet-sdk077-localhost-status.log (six healthy services),
+/tmp/nmrnet-sdk077-localhost-readiness.json (SDK0.7.7/ready),
+/tmp/nmrnet-sdk077-localhost-prediction-version.txt (worker0.7.7).
+
+Committed-fixture connected attempt r3 passed peer readiness and offline provider
+configuration installation, then failed before provider/shared service startup:
+compose_fixture_shared.sh sources removed SDK tools/checker_operation.sh.
+Current SDK0.7.7 also changed delivery/deployment/up from arbitrary SHARED_SETTINGS
+to named prepared deployment releases. This is a concrete NMRNet qualification
+harness compatibility task, not an SDK transport/science change request. SDK
+source remains untouched; no historical tooling fallback was used. Evidence
+/tmp/nmrnet-sdk077-connected-qualification-r3.log and private scope
+/tmp/nmrnet-compose-gnsTlWuo. Fixture cleanup ran; no connected scientific result
+or restart/no-replay receipt was obtained. Do not claim that lane passed.
+
+The local rollout used independently qualified images, real scientific/reference
+and source-worker checks, consumer/native cancellation/evidence checks and its
+existing production lifecycle health/Hello gate. Full connected Compose Job
+qualification remains open. Arbitrary retry-enabled tight budget configurations
+remain outside the selected localhost qualification, as recorded above.
+No SDK changes, push, ProArt transfers or forced pruning occurred.
+Receipt-only diff independently checked against all five named rollout artifacts;
+no factual mismatch. Both docker exec commands are also retained in the session's
+tool transcript. This status update changes no reviewed runtime source or policy.
