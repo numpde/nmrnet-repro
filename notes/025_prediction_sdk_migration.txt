@@ -469,3 +469,44 @@ controller images against0.7.7; use existing drain/install/update lifecycle and
 verify accepted Hello/readiness, then connected scientific smoke. Retain the
 prior generation during update. Live deployment remains unchanged while code
 qualification/build preparation is running. No ProArt file copies.
+
+
+Native scientific lock alignment discovered during real image build
+------------------------------------------------------------------
+SDK0.7.7 adaptation committed asdafba22, preserving84a2472. First actual
+prediction image build failed during strict provider_environment installation:
+scientific inference.lock had pydantic2.14.1/core2.50.1/typing-inspection0.4.4,
+while the qualified SDK native closure requires2.14.3/2.50.4/0.4.5. Installer
+refusal is retained; no silent replacement/fallback or SDK edit was introduced.
+The source mismatch existed across the earlier SDK pin as well; previous offline
+qualification had expressly not claimed the final production prediction image.
+Live nmr-localhost remains on its original generation throughout preparation.
+
+Narrow repair: copy only these three dependency pin/hash blocks from the SDK's
+qualified native lock into the scientific lock. Every other scientific package
+block/hash and every direct scientific requirement remains byte-identical.
+Actual wheel metadata verifies WandB0.30.0 accepts Pydantic>=2.6,<3; Pydantic2.14.3
+requires core2.50.4 and existing typing-extensions4.16.0 satisfies both core and
+inspection. Refresh only the three exact-version PyPI advisory records with
+per-package dates; baseline date/scope remain historical, not a full fresh audit.
+Rebind the report to the new lock hash. Used the existing rollback-capable
+package_lock.apply owner in a bounded offline checker container for the pair.
+
+Added an early repository check of version agreement wherever scientific and
+SDK native locks overlap. First draft accidentally copied requirements()'s hash
+mapping and was vacuous; corrected name/version-key projection before repair.
+shared-locks-red-r2 records all three actual mismatches; shared-locks-green-r2
+passes13 checks, including scientific intent and advisory inventory/hash binding.
+Lock cache check verifies all artifacts; lock-style-docs-r2 passes5 lint+3 docs.
+All log names use /tmp/nmrnet-sdk077- prefix. No scientific model values or budgets
+changed. Native build/rollout still requires the next committed-image steps.
+
+Independent three-auditor narrow repair panel (frozen source/diff/hash packet
+/tmp/nmrnet-sdk077-lock-panel-5d5stv_6): C1 shared authority10, C2 narrow scope9.5,
+C3 advisory integrity10, C4 wheel compatibility10, C5 regression initially9 then10,
+C6 strict installer/minimal repair10. Rejected nonempty-overlap guard: preparation
+legitimately has no overlap; equality is conditional on shared installed packages.
+Reviewer withdrew that deduction after verifying the actual contract. No remaining
+in-scope finding below9.5. Review commit before retrying prediction-image build.
+RDKit reader/conformer build can proceed independently from committeddafba22,
+because its selected inputs do not include the inference lock/advisory repair.

@@ -17,9 +17,19 @@ from tests.unit.wheel_pool_fixtures import locked
 from tests.unit.wheel_pool_fixtures import wheel as fixture_wheel
 
 from repository_checks.fixtures.containers.fixture import LauncherFixture
+from tools.wheelhouse import requirements
 
 
 class CapturedInputTests(unittest.TestCase):
+    def test_scientific_and_sdk_locks_agree_on_shared_installed_packages(self):
+        root = Path("/workspace/requirements")
+        native = dict(requirements(root / "provider-core-native-install.lock").keys())
+        for profile in ("inference", "preparation"):
+            scientific = dict(requirements(root / (profile + ".lock")).keys())
+            for package in native.keys() & scientific.keys():
+                with self.subTest(profile=profile, package=package):
+                    self.assertEqual(native[package], scientific[package])
+
     def test_installer_is_captured_and_precedes_scientific_installation(self):
         root = Path("/workspace")
         prefix = "host/bootstrap/acquisition/acquisition_tool/installer/"

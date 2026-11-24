@@ -6,7 +6,7 @@
     "build.in": "7a4ac887d1ca1fbe8734925698b19d13eb7365b80f8c7ddb66f9835bd0c145be",
     "unicore-source.json": "c58cad18b89a3db3358a6e1995b27287fd0b434e8ee3b37f4e26c87f72e39200"
   },
-  "lock_sha256": "59883cfc16a56f0532385254920011918db3c3eab70ccd9b39747030bbaf3906",
+  "lock_sha256": "834e337f221210821d7bc5aec7c341f4125a60c74fab413f0e28be555e386aba",
   "packages": [
     {
       "name": "absl-py",
@@ -221,15 +221,17 @@
     },
     {
       "name": "pydantic",
-      "version": "2.14.1",
-      "url": "https://pypi.org/pypi/pydantic/2.14.1/json",
-      "vulnerabilities": []
+      "version": "2.14.3",
+      "url": "https://pypi.org/pypi/pydantic/2.14.3/json",
+      "vulnerabilities": [],
+      "checked_at": "2026-11-24T13:58:28.069254+00:00"
     },
     {
       "name": "pydantic-core",
-      "version": "2.50.1",
-      "url": "https://pypi.org/pypi/pydantic-core/2.50.1/json",
-      "vulnerabilities": []
+      "version": "2.50.4",
+      "url": "https://pypi.org/pypi/pydantic-core/2.50.4/json",
+      "vulnerabilities": [],
+      "checked_at": "2026-11-24T13:58:28.068591+00:00"
     },
     {
       "name": "python-dateutil",
@@ -329,9 +331,10 @@
     },
     {
       "name": "typing-inspection",
-      "version": "0.4.4",
-      "url": "https://pypi.org/pypi/typing-inspection/0.4.4/json",
-      "vulnerabilities": []
+      "version": "0.4.5",
+      "url": "https://pypi.org/pypi/typing-inspection/0.4.5/json",
+      "vulnerabilities": [],
+      "checked_at": "2026-11-24T13:58:27.186863+00:00"
     },
     {
       "name": "tzdata",
