@@ -442,16 +442,36 @@ class PredictionSessionTests(unittest.TestCase):
         session = predict.PredictionSession(PredictionDictionary, loader)
         with mock.patch.object(prediction_model, "compose_net_input", return_value=object()):
             handle = session.prepare((encoded_request(),))
-        cause = RuntimeError("C head failed after H")
+        cause = prediction_model.ModelCallFailed("C head failed after H")
         with (
             mock.patch.object(prediction_model, "predict_composed_element", side_effect=[((1, 2.0),), cause]),
-            self.assertRaises(RuntimeError) as caught,
+            self.assertRaises(prediction_model.ModelCallFailedAfterPartialWork) as caught,
         ):
             tuple(session.execute(handle))
-        self.assertIs(caught.exception, cause)
+        self.assertIs(caught.exception.__cause__, cause)
+        self.assertEqual(1, caught.exception.completed_heads)
+        self.assertEqual(0, caught.exception.completed_geometries)
         with self.assertRaisesRegex(ValueError, "current prepared"):
             session.execute(handle)
         self.assertEqual(2, loader.call_count)
+
+    def test_partial_work_failure_retains_accumulated_counts_and_original_cause(self):
+        for first_atoms, first_predictions, completed_heads in ((["H"], ((0, 1.0),), 1), (["O"], None, 0)):
+            with self.subTest(first_atoms=first_atoms):
+                session = predict.PredictionSession(PredictionDictionary, lambda *_: (object(), object()))
+                raw = (encoded_request(atoms=first_atoms, coordinates=[[0, 0, 0]]), encoded_request())
+                with mock.patch.object(prediction_model, "compose_net_input", return_value=object()):
+                    handle = session.prepare(raw)
+                cause = prediction_model.ModelCallFailed("later geometry model failure")
+                effects = [cause] if first_predictions is None else [first_predictions, cause]
+                with mock.patch.object(prediction_model, "predict_composed_element", side_effect=effects):
+                    results = session.execute(handle)
+                    next(results)
+                    with self.assertRaises(prediction_model.ModelCallFailedAfterPartialWork) as raised:
+                        next(results)
+                self.assertIs(raised.exception.__cause__, cause)
+                self.assertEqual(completed_heads, raised.exception.completed_heads)
+                self.assertEqual(1, raised.exception.completed_geometries)
 
     def test_prepared_handle_cannot_move_between_prediction_sessions(self):
         first = predict.PredictionSession(PredictionDictionary, mock.Mock(return_value=(object(), object())))

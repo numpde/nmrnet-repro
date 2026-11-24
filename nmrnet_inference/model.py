@@ -44,6 +44,18 @@ class ModelCallFailed(RuntimeError):
     """The model call raised before returning to its caller."""
 
 
+class ModelCallFailedAfterPartialWork(ModelCallFailed):
+    """A model failed after a head or geometry already returned a result."""
+
+    def __init__(self, *, completed_heads, completed_geometries):
+        self.completed_heads = completed_heads
+        self.completed_geometries = completed_geometries
+        super().__init__(
+            f"Cannot complete the prediction batch: a model failed after {completed_heads} head(s) "
+            f"and {completed_geometries} geometry result(s) returned."
+        )
+
+
 def require_dictionary_atoms(atoms, dictionary):
     """Reject atoms the pinned upstream tokenizer would map to UNK.
 

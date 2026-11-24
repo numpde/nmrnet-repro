@@ -291,8 +291,23 @@ class PredictionSession:
         return self._execute_geometries(dictionary, geometries)
 
     def _execute_geometries(self, dictionary, geometries):
-        for heads in geometries:
-            yield _prediction_result((element, self._predict_head(element, composed, dictionary)) for element, composed in heads)
+        from .model import ModelCallFailed, ModelCallFailedAfterPartialWork
+
+        completed_heads = 0
+        for completed_geometries, heads in enumerate(geometries):
+            predictions = []
+            for element, composed in heads:
+                try:
+                    values = self._predict_head(element, composed, dictionary)
+                except ModelCallFailed as cause:
+                    if completed_heads or completed_geometries:
+                        raise ModelCallFailedAfterPartialWork(
+                            completed_heads=completed_heads, completed_geometries=completed_geometries
+                        ) from cause
+                    raise
+                completed_heads += 1
+                predictions.append((element, values))
+            yield _prediction_result(predictions)
 
     def _predict_head(self, element, composed, dictionary):
         # Keep model/scaler references inside one call so H resources are released

@@ -17,7 +17,7 @@ Checklist
 ---------
 [x] Select published provider-core 0.7.5 and verify artifacts and offline closure
 [x] Restore direct consumer imports/calls against the pinned SDK
-[ ] Observe cancellation between worker scientific preparation and model entry
+[x] Observe cancellation between worker scientific preparation and model entry
 [ ] Preserve reviewed failed-geometry/completed-work/artifact evidence in transport
 [ ] Qualify actual process-call retries and exclusions with retained input bytes
 [ ] Qualify replacement identity, permission, deadline and retirement behavior
@@ -72,3 +72,46 @@ passed. Final reassessment: C5 9, C6 9; all six assigned slice criteria are 9/10
 No source changes since r2; only this coordination record was updated.
 Working-draft service failures are separate migration-test issues, not passing
 validation evidence for the staged compatibility tree.
+
+Slice 1 committed as fc82aa0 (all assigned criteria 9/10). Temporary source
+snapshots retired after completed checks/reviews; code is retained by the commit,
+with slice diffs and validation logs under /tmp/nmrnet-compat-panel-o__hptfo.
+These task logs remain until whole-migration handoff; they are not runtime inputs.
+
+Slice 2 — typed cooperative scientific operation (review in progress)
+-------------------------------------------------------------------
+Foundation only; provider activation/legacy deletion remains in the next slice.
+Added actual SDK process witnesses for clean first-head retry with identical
+bytes, later-head/geometry/headless-geometry no-replay, replacement dictionary
+mismatch, cancellation during preparation, and startup refusal cleanup.
+The partial-work marker now counts both completed heads and geometries. This
+closes the headless-geometry case missed by the original head-only draft.
+
+Exact staged-r2: prediction input 58 passed, recovery 52 passed. Panel C1 9,
+C2 8, C3 9, C4 9; C5 8; C6 initially 8 then 6 after identifying the production
+constructor as an in-slice proof gap. Accepted: exercise real constructor and
+verified dictionary identity; locally assert accumulated counts/cause identity.
+Rejected: treating excluded model accuracy/deployment and the explicitly open
+SDK transport capability as delivered slice obligations. Whole-migration C5
+still requires the SDK support described in note 026; it remains open.
+Added these focused tests in staged-r3; validation/reassessment pending.
+
+Clean-house follow-up (requested during slice 2)
+-----------------------------------------------
+Keep reader/generator protocols, ResultPlan, protected scientific evidence, and
+historical parity records. Remove displaced prediction client/worker/token
+protocol and recovery after replacement wiring qualifies. Update stale factory
+allocate_prediction/PredictionClient tests, report setup assertions, launcher
+selectors and contradictory current ownership documentation. Preserve archives
+as historical evidence rather than suggesting current qualification.
+
+Slice 2 reassessment: exact staged-r3 passed prediction input 59 and recovery 53
+checks. Production construct_prediction runs through SDK process startup with
+real SelectedReleaseModels declaration/receipt/member verification; only native
+dictionary decoding, neural dependencies and version values are substituted.
+Tests reject altered inference/unicore embedded bytes, tampered dictionary and
+unadmitted declaration; SDK retirement/repeated close remain confirmed.
+Local scientific tests now assert accumulated counts and original cause after
+nonempty and headless completed geometries. All assigned C1-C6 scores are 9/10.
+No source changes after that review; this record is the only subsequent edit.
+No whole-migration acceptance, weight accuracy or deployment claim is made.
