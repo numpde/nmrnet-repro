@@ -8,7 +8,7 @@ import asyncio
 import unittest
 from unittest.mock import AsyncMock, Mock, patch
 
-from tests.test_provider_worker import RecordingConnection
+from tests.unit.recording_connection import RecordingConnection
 from tests.unit.smiles_fakes import SETTINGS, SOURCE, collection
 
 from nmrnet_provider.smiles import ConformerShortfall, GenerationSettings

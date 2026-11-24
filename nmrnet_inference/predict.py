@@ -291,7 +291,8 @@ class PredictionSession:
         return self._execute_geometries(dictionary, geometries)
 
     def _execute_geometries(self, dictionary, geometries):
-        from .model import ModelCallFailed, ModelCallFailedAfterPartialWork
+        # model imports this module's coordinate contract while initializing.
+        from .model import ModelCallFailed, ModelCallFailedAfterPartialWork  # noqa: PLC0415
 
         completed_heads = 0
         for completed_geometries, heads in enumerate(geometries):

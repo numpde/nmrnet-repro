@@ -33,6 +33,7 @@ from tests.fakes.tls_peer import TlsPeer
 from tests.integration.nmrnet.interpreter_ports import chat_endpoint
 from tests.integration.nmrnet.smiles_ports import SessionPorts
 
+from nmrnet_inference.model import ModelCallFailed
 from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.input_preparation import PreparationRetirementFailed
 from nmrnet_provider.interpreter import ModelReportedInputProblem, _InputProblemReport
@@ -42,17 +43,15 @@ from nmrnet_provider.process_reports import ProviderProcessFailed, failure_evide
 from nmrnet_provider.result import ResultRejected
 from nmrnet_provider.session import PreparationEvidenceFailed, ResultAssemblyFailed
 from nmrnet_provider.smiles import ConformerShortfall, GeneratedConformer, GeneratedConformers
-from nmrnet_provider.smiles_protocol import ConformerOutputLimit
-from nmrnet_provider.worker_client import ModelCallFailed, PredictionExecutionFailed
+from nmrnet_provider.smiles_protocol import ConformerOutputLimit, prepared_conformers
+from nmrnet_provider.worker_client import WorkerResultRejected
+from provider_core.adapters.nmr.v1.attempt_request import fail_body
 from provider_core.analysis import AnalysisSuccess
 from provider_core.api import ApiFailure
 from provider_core.attempt_record import MAX_EVIDENCE_BYTES, ProtectedEvidence, TerminalOperation, acknowledge_start
-from provider_core.adapters.nmr.v1.attempt_request import fail_body
-from provider_core.validation.upstream.nmr.v1.attempt_response import AttemptObservation
 from provider_core.chat import ChatEndpoint, ChatEndpointSpec, ChatFailed
 from provider_core.controller import AttemptController, ControllerFailed, LiveStartPolicy
 from provider_core.conversation import ConversationFailed, ToolConversation, ToolRejected
-from provider_core.validation.upstream.nmr.v1.credential import CredentialRejected
 from provider_core.delivery_client import DeliveryRejected
 from provider_core.delivery_store import DeliveryOutcome, DeliveryStorageFailed
 from provider_core.delivery_worker import DeliveryWorkerFailed
@@ -65,9 +64,12 @@ from provider_core.execution import (
     ObservationRecovery,
 )
 from provider_core.ownership import AttemptClaims, OwnershipRefused
+from provider_core.process_wire import pack, unpack
 from provider_core.starting import StartFailed, StartRefused
 from provider_core.transport import ExchangeFailed, HttpResponse, HttpResponseHead
 from provider_core.uploads import UploadFailed, UploadFileReadFailed, UploadInputRejected, read_upload_file
+from provider_core.validation.upstream.nmr.v1.attempt_response import AttemptObservation
+from provider_core.validation.upstream.nmr.v1.credential import CredentialRejected
 
 
 class _LiveStartTransport:
@@ -126,13 +128,11 @@ class _SwallowingSession(_ReportingSession):
 
 class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
     def test_prediction_diagnostic_is_bounded_and_redacts_known_secret(self):
-        for failure_type in (PredictionExecutionFailed, ModelCallFailed):
-            with self.subTest(failure_type=failure_type):
-                failure = failure_type("allocation failed; api_key=PRIVATE_KEY")
-                rendered = json.dumps(failure_evidence(failure, secrets=("PRIVATE_KEY",)))
-                self.assertIn("allocation failed", rendered)
-                self.assertIn("Scientific worker failed", rendered)
-                self.assertNotIn("PRIVATE_KEY", rendered)
+        failure = unpack(pack(ModelCallFailed("Model failed; api_key=PRIVATE_KEY")))
+        rendered = json.dumps(failure_evidence(failure, secrets=("PRIVATE_KEY",)))
+        self.assertIn("Model failed", rendered)
+        self.assertIn("ModelCallFailed", rendered)
+        self.assertNotIn("PRIVATE_KEY", rendered)
 
     # silent-defaults: allow-contract -- The ordinary controller fixture polls at one second; the condition-expiry case supplies 0.005 seconds.
     def live_controller(self, transport, session, *, poll_seconds=1, condition_recovery=None):
@@ -310,10 +310,10 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         )
         allocation.retirement = allocation
         with (
-            patch("nmrnet_provider.native_factory.NativeOperation", return_value=allocation),
+            patch("nmrnet_provider.native_factory.assemble_attempt", new=AsyncMock(side_effect=allocation.start.side_effect)),
             self.assertRaises(NativeSetupFailed) as caught,
         ):
-            await factory.allocate_prediction(job_ref="job:example")
+            await factory(record(), stopping=asyncio.Event())
         report = self.receive(caught.exception)
         rendered = json.dumps(report)
         self.assertIn('"job_ref": "job:example"', rendered)
@@ -322,7 +322,6 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("PRIVATE", rendered)
         self.assertEqual([], factory.allocations)
         self.assertIsNone(factory.last_failure)
-        allocation.retire.assert_awaited_once()
         with (
             patch("nmrnet_provider.native_factory.NativeOperation", return_value=allocation),
             self.assertRaises(NativeSetupFailed) as source,
@@ -332,6 +331,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("job_ref", json.dumps(report))
         self.assertNotIn("execution_attempt_ref", json.dumps(report))
         self.assertEqual("job:example", caught.exception.job_ref)
+        allocation.retire.assert_awaited_once()
 
     async def test_returned_outcome_in_memory_does_not_claim_durable_retention_or_publication(self):
         session = _DiagnosticSession()
@@ -452,8 +452,8 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
             report = self.receive(caught.exception, secrets=("PRIVATE_MODEL_KEY",))
             rendered = json.dumps(report)
             for fact in (
-                "interpreter endpoint 0 failure",
-                "interpreter endpoint 1 failure",
+                "endpoint_index = 0 failure",
+                "endpoint_index = 1 failure",
                 '"reason": "request_limit"',
                 '"reason": "http_status"',
                 '"status": 503',
@@ -472,7 +472,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
             response_head=HttpResponseHead(429, ((b"x-request-id", b"request:model-head"), (b"x-private", b"PRIVATE_HEADER"))),
         )
         chat = ChatFailed("exchange_failed", "Cannot complete interpreter request", cause=exchange)
-        chat.add_note("PRIVATE_NOTE")
+        chat.add_note("api_key=PRIVATE_NOTE")
         report = self.receive(chat)
         rendered = json.dumps(report)
         self.assertIn('"reason": "exchange_failed"', rendered)
@@ -526,11 +526,28 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         )
         report = self.receive(failure)
         rendered = json.dumps(report)
-        self.assertIn("interpreter turn 2 correction failure", rendered)
+        self.assertIn("turn_index = 2 correction failure", rendered)
         self.assertIn("correct its atom records", rendered)
         self.assertIn("atom row 3 is incomplete", rendered)
         self.assertIn('"errno": 5', rendered)
         self.assertNotIn("PRIVATE", rendered)
+
+    def test_rejected_conformer_reply_retains_identity_without_raw_source_payload(self):
+        reply = {
+            "kind": "conformers",
+            "conformers": [{"request_utf8": "PRIVATE_COORDINATES"}],
+            "provenance_utf8": "PRIVATE_PROVENANCE",
+            "extra": "PRIVATE_EXTRA",
+        }
+        with self.assertRaises(WorkerResultRejected) as caught:
+            prepared_conformers(reply, b"CCl", 1, seed=17, max_iterations=80, timeout_seconds=1)
+        report = self.receive(caught.exception)
+        encoded = caught.exception.diagnostic.encode("utf-8")
+        rejected_reply = report["relationships"][0]["failure"]["worker_reply"]
+        self.assertEqual(hashlib.sha256(encoded).hexdigest(), rejected_reply["diagnostic_sha256"])
+        self.assertEqual(len(encoded), rejected_reply["diagnostic_utf8_bytes"])
+        self.assertNotIn("PRIVATE", json.dumps(report))
+        self.assertNotIn("result_is_list", rejected_reply)
 
     def test_native_input_diagnostic_survives_independent_cleanup_without_credentials(self):
         secret = 'configured-key"\\tail'
@@ -608,9 +625,9 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("request:store-refusal", rendered)
                     self.assertIn('"grant_issued": true', rendered)
                     expected = {
-                        "status": "store returned HTTP 503",
-                        "header": "content-type does not match",
-                        "encoding": "encoded or partial store responses",
+                        "status": "response.status=503",
+                        "header": "content-type",
+                        "encoding": "content-encoding",
                     }[refusal]
                     self.assertIn(expected, rendered)
                     self.assertNotIn("PRIVATE", rendered)
@@ -624,7 +641,8 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
                 await owner.acquire_file("upload:sha256:" + "a" * 64, directory_fd=directory, retirement_seconds=0.1)
             report = self.receive(caught.exception)
             rendered = json.dumps(report)
-            self.assertIn("mode-0700 directory", rendered)
+            self.assertIn("directory_permissions=755", rendered)
+            self.assertIn("expected_directory_permissions=700", rendered)
             self.assertNotIn(root, rendered)
             self.assertEqual(["membership"], api.calls)
 
@@ -654,7 +672,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
             report = self.receive(caught.exception)
             rendered = json.dumps(report)
             self.assertIn("Cannot read verified Upload file", rendered)
-            self.assertIn("retire its reader worker", rendered)
+            self.assertIn("retire its reader before releasing the source", rendered)
             self.assertIn('"errno": 28', rendered)
             self.assertIn('"errno": 5', rendered)
             self.assertNotIn("grant_issued", rendered)
@@ -669,7 +687,8 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
             report = self.receive(caught.exception)
             rendered = json.dumps(report)
             self.assertIn("Cannot read verified Upload file", rendered)
-            self.assertIn("SHA-256 differs", rendered)
+            self.assertIn("data_content_hash", rendered)
+            self.assertIn("self.content_hash", rendered)
             self.assertNotIn("grant_issued", rendered)
 
     def test_failed_stderr_retains_original_cleanup_and_output_causes_without_file_fallback(self):
@@ -708,7 +727,8 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         stopped = ExecutionStopped(AttemptObservation(ATTEMPT_REF, "job:example", "expired", "closed"))
         report = self.receive(stopped)
         rendered = json.dumps(report)
-        self.assertIn("observed Attempt expired and Job closed", rendered)
+        self.assertIn("attempt_state='expired'", rendered)
+        self.assertIn("job_state='closed'", rendered)
         self.assertNotIn("ExecutionRefused", rendered)
 
     def test_result_shape_identity_and_atom_order_reasons_survive_cleanup(self):

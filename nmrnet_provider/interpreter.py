@@ -54,8 +54,8 @@ from provider_core.diagnostics import operator_redactor
 from provider_core.interpreter import Interpreter, ModelReportedInterpretationProblem, ModelWindowExpired
 from provider_core.response_json import ResponseRejected
 from provider_core.result_verbosity import ResultVerbosity
-from provider_core.validation.upstream.nmr.v1.upload_response import require_upload_ref
 from provider_core.uploads import UploadInputRejected
+from provider_core.validation.upstream.nmr.v1.upload_response import require_upload_ref
 
 # The interpreter uses this code-owned selection contract and records its digest as evidence.
 # repo-check: allow-module-constant

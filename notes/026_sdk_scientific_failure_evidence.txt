@@ -1,8 +1,10 @@
 Desired SDK change: private scientific failure evidence
 ======================================================
 
-Status: requested capability, not implemented here. Do not change the SDK as
-part of the NMRNet migration. Reviewed SDK: provider-core 0.7.5, source
+Status: resolved by SDK0.7.6 transport plus NMRNet's bounded scientific notes.
+The historical investigation below reviewed provider-core0.7.5. Current
+qualification and scientific projection are recorded in notes025 and027.
+No SDK changes were made as part of the NMRNet migration. Historical source:
 2089ceaf6a37d05a42c983154a1b260ed014045d.
 
 NMRNet ReleasedPredictionSession.execute records failed_geometry,
@@ -42,5 +44,7 @@ Migration consequence
 ---------------------
 The original end-state criterion C5 is not satisfied by provider-core 0.7.5.
 Recording this limitation is not evidence-preservation implementation or whole-
-migration acceptance. Keep this item open until an SDK-owned contract exists
-and is qualified through NMRNet's actual process boundary.
+migration acceptance. That historical condition is now met: SDK0.7.6 carries
+bounded notes; NMRNet supplies the summary, completed-request hashes and union
+of observed artifacts. Actual process tests cover geometry128, omission of excess
+original diagnostics, independent cleanup, and no replay. See027 for resolution.

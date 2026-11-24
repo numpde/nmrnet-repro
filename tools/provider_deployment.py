@@ -126,9 +126,7 @@ def freeze_deployment(
     if "api" in document:
         raise ConfigurationRejected("API identity and trust settings must come from the provider's private api.toml.")
     try:
-        api_raw = read_startup_file(
-            _source_path(secrets / "api.toml", secrets), maximum_bytes=65536, secret=True
-        )
+        api_raw = read_startup_file(_source_path(secrets / "api.toml", secrets), maximum_bytes=65536, secret=True)
         document["api"] = tomllib.loads(api_raw.decode("utf-8"))
     except (ValueError, UnicodeError):
         raise ConfigurationRejected("provider API settings require valid UTF-8 TOML.") from None
@@ -255,9 +253,7 @@ def freeze_deployment(
 def creation_plan(bundle):
     """Decode the public Compose recipe's literal-dollar encoding."""
     try:
-        encoded = read_startup_file(
-            _bind_path(Path(bundle) / "compose.json"), maximum_bytes=1024 * 1024
-        )
+        encoded = read_startup_file(_bind_path(Path(bundle) / "compose.json"), maximum_bytes=1024 * 1024)
         return read_document(encoded.replace(b"$$", b"$"), 1024 * 1024)
     except ResponseRejected as cause:
         raise ConfigurationRejected("original Compose plan requires strict retained JSON.", cause=cause) from None

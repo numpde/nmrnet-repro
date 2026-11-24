@@ -32,7 +32,7 @@ from nmrnet_provider.process import (
 )
 from nmrnet_provider.process_reports import DiagnosticOutputRefused, ProviderProcessFailed, failure_evidence
 from nmrnet_provider.service import ServiceFailed
-from nmrnet_provider.worker_client import PredictionExecutionFailed
+from nmrnet_provider.worker_client import WorkerReportedFailure
 from nmrnet_provider.worker_protocol import WorkerProtocolError
 from provider_core.api import ApiFailure
 from provider_core.attempt_record import acknowledge_start
@@ -336,7 +336,7 @@ class ForegroundProcessTests(unittest.IsolatedAsyncioTestCase):
             config = replace(fixture.config, interpreter=replace(fixture.config.interpreter, endpoints=endpoints))
             outage = ApiFailure("Attempt API exchange", "maintenance")
             if recovery_kind == "native":
-                outage = PredictionExecutionFailed("Allocator failed; api_key=PRIVATE_CREDENTIAL; " + attempt.admission.job_ref)
+                outage = WorkerReportedFailure("Allocator failed; api_key=PRIVATE_CREDENTIAL; " + attempt.admission.job_ref)
 
             class NoticeService:
                 work_task = unconfirmed_hello = capacity_notice_failure = None
@@ -887,7 +887,7 @@ class ProcessDiagnosticTests(unittest.TestCase):
         preparation = PreparationRetirementFailed((("interpreter", cancelled),), operation_failure=conversation)
         preparation.interruption_cause = previous
         report = json.dumps(failure_evidence(preparation, secrets=()))
-        self.assertIn("interpreter endpoint 0 cleanup", report)
+        self.assertIn("endpoint_index = 0 cleanup", report)
         self.assertIn('"errno": 104', report)
         self.assertIn("interruption cause", report)
         self.assertNotIn("PRIVATE", report)
@@ -899,7 +899,7 @@ class ProcessDiagnosticTests(unittest.TestCase):
         api = ApiFailure("read live Attempt inventory", "API returned HTTP 503", response=response)
         api.attempt_mutation_may_have_committed = True
         api.cause = OSError(errno.ECONNRESET, "PRIVATE transport cause")
-        api.add_note("PRIVATE_NOTE")
+        api.add_note("api_key=PRIVATE_NOTE")
         primary = ExecutionFailed(
             cause=api,
             outcome=None,

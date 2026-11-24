@@ -8,9 +8,9 @@ and the SDK's process, retry and retirement owners are real.
 import importlib.metadata
 import json
 import os
-from pathlib import Path
 import sys
 import time
+from pathlib import Path
 from unittest.mock import patch
 
 from nmrnet_inference import model
@@ -26,8 +26,9 @@ def record(root, event, **facts):
 
 
 class Dictionary:
-    symbols = ["<unk>", "H", "C", "O"]
-    indices = {symbol: index for index, symbol in enumerate(symbols)}
+    def __init__(self):
+        self.symbols = ["<unk>", "H", "C", "O"]
+        self.indices = {symbol: index for index, symbol in enumerate(self.symbols)}
 
     def unk(self):
         return 0
@@ -42,11 +43,18 @@ class Models:
         self.elements = {}
 
     def load_dictionary(self):
+        if self.scenario == "hold-startup":
+            (self.root / "starting").touch()
+            deadline = time.monotonic() + 5
+            while not (self.root / "release").exists():
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Fixture startup release was not observed")
+                time.sleep(0.01)
         return Dictionary()
 
     def load_selected_element(self, element, _dictionary):
         self.head += 1
-        self.elements[element] = {"sha256": ("d" if element == "H" else "e") * 64}
+        self.elements[element] = selected_artifacts()["elements"][element]
         return self, None
 
     def begin_geometry(self):
@@ -54,10 +62,36 @@ class Models:
 
     def observed_artifacts(self):
         changed = self.scenario == "changed-runtime" and self.generation > 1
-        return {"dictionary": {"sha256": ("c" if changed else "b") * 64}, "elements": self.elements.copy()}
+        dictionary = selected_artifacts()["dictionary"]
+        if changed:
+            dictionary["sha256"] = "c" * 64
+        return {"dictionary": dictionary, "elements": self.elements.copy()}
 
     def observed_warnings(self):
-        return [{"category": "FixtureWarning", "message": "private fixture observation"}]
+        return [
+            {
+                "category": "FixtureWarning",
+                "message": "private fixture observation",
+                "filename": "fixture.py",
+                "lineno": 1,
+                "head": head,
+                "versions": None,
+            }
+            for head in self.elements
+        ]
+
+
+def selected_artifacts():
+    member = {"archive_sha256": "a" * 64, "member": "fixture", "size": 1, "sha256": "b" * 64}
+    return {
+        "dictionary": {**member, "member": "weight/dict.txt"},
+        "elements": {
+            head: {
+                role: {**member, "member": f"checkpoints/{head}/" + "fixture_" * 22 + role} for role in ("checkpoint", "scaler")
+            }
+            for head in ("H", "C")
+        },
+    }
 
 
 class ObservedPrediction(ReleasedPredictionSession):
@@ -107,16 +141,37 @@ def construct_prediction_from_files_fixture(*, startup):
 
 
 def compose(request, _dictionary, element):
-    return tuple((index, request["coordinates"][index][0]) for index, atom in enumerate(request["atoms"]) if atom == element)
+    return [(index, request["coordinates"][index][0]) for index, atom in enumerate(request["atoms"]) if atom == element]
 
 
 def calculate(composed, models, _scaler):
     record(models.root, "head", generation=models.generation, head=models.head)
-    if models.scenario in ("first-head", "changed-runtime", "after-empty-geometry") and models.generation == 1:
+    if (
+        models.scenario in ("first-head", "changed-runtime", "after-empty-geometry", "expired-backoff", "permission-backoff")
+        and models.generation == 1
+    ):
         raise model.ModelCallFailed("Fixture first head failed")
-    if (models.scenario == "later-head" and models.head == 2) or (models.scenario == "later-geometry" and models.head == 3):
+    if (models.scenario == "later-head" and models.head == 2) or (
+        models.scenario in ("later-geometry", "later-geometry-cleanup") and models.head == 3
+    ):
         raise model.ModelCallFailed("Fixture later head failed")
-    return tuple((index, 10.0 + coordinate) for index, coordinate in composed)
+    if models.scenario in ("always-first-head", "first-head-cleanup"):
+        failure = model.ModelCallFailed("Fixture first head failed")
+        failure.add_note("api_key=PRIVATE_FAILURE_NOTE_KEY")
+        raise failure
+    if models.scenario in ("late-batch", "late-batch-extra-notes") and models.head == 256:
+        if models.scenario == "late-batch-extra-notes":
+            failure = RuntimeError("Fixture final geometry failed")
+            for index in range(12):
+                failure.add_note(f"Extra model diagnostic {index}")
+            raise failure from ValueError("Fixture original nested cause")
+        raise model.ModelCallFailed("Fixture final geometry failed")
+    return [(index, 10.0 + coordinate) for index, coordinate in composed]
+
+
+def close_prediction(self) -> None:
+    if getattr(getattr(self, "models", None), "scenario", None) in ("first-head-cleanup", "later-geometry-cleanup"):
+        raise RuntimeError("Fixture independent cleanup failed")
 
 
 if __name__ == "__main__":
@@ -126,5 +181,6 @@ if __name__ == "__main__":
         patch.object(model, "load_prediction_dictionary_from_bytes", return_value=Dictionary()),
         patch.object(model, "compose_net_input", side_effect=compose),
         patch.object(model, "predict_composed_element", side_effect=calculate),
+        patch.object(PredictionContribution, "close", close_prediction),
     ):
         main()

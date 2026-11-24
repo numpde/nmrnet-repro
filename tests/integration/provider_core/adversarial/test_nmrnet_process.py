@@ -17,7 +17,7 @@ from tests.integration.nmrnet.process_ports import ProcessPeers, read_process_fa
 
 from nmrnet_provider.process import _publish
 from nmrnet_provider.process_reports import failure_evidence
-from nmrnet_provider.worker_client import WorkerReportedFailure, WorkerResultRejected
+from nmrnet_provider.worker_client import WorkerReportedFailure
 
 
 class ForegroundProcessRefusalTests(unittest.IsolatedAsyncioTestCase):
@@ -291,7 +291,7 @@ class ProcessDiagnosticRefusalTests(unittest.TestCase):
             + "ValueError: final-native-cause"
         )
         native = WorkerReportedFailure(diagnostic)
-        result = WorkerResultRejected({"PRIVATE_RESULT": "not for operator projection"})
+        result = ValueError("Prediction reply is not a complete typed result")
         partial = asyncio.IncompleteReadError(b"PRIVATE_PARTIAL", 100)
         report = failure_evidence(BaseExceptionGroup("PRIVATE_GROUP", [native, result, partial]), secrets=(secret,))
         rendered = json.dumps(report)

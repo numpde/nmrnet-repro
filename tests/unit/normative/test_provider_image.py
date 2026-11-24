@@ -58,6 +58,8 @@ class ProviderImageCommandTests(unittest.TestCase):
             captured = {str(path.relative_to(before / "context")) for path in (before / "context").rglob("*") if path.is_file()}
             self.assertIn("nmrnet_provider/process.py", captured)
             self.assertIn("tools/provider_deployment.py", captured)
+            for name in ("predict.py", "model.py", "release.py", "prediction_contribution.py"):
+                self.assertIn("nmrnet_inference/" + name, captured)
             self.assertNotIn("tools/provider_proxy.py", captured)
             self.assertNotIn("tools/bound_http_proxy.py", captured)
             self.assertFalse(any(name.startswith("packages/provider-core/") for name in captured))

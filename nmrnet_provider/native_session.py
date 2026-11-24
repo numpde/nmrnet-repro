@@ -17,7 +17,7 @@ import os
 import stat
 import time
 
-from nmrnet_provider.worker_protocol import document, frame_size, require_seconds
+from nmrnet_provider.worker_protocol import require_seconds
 from provider_core.async_runner_session import AsyncRunnerSession, await_original
 from provider_core.runner_protocol import LifecycleRejected
 from provider_core.runner_session import RunnerSession, RunnerStartupStopped, RunnerStartupUnavailable
@@ -49,8 +49,8 @@ class NativeOperation:
     """Retain setup before its first await; transfer this owner with its client."""
 
     def __init__(self, *, role, endpoint, operation_seconds, observation_seconds, on_notice):
-        if role not in ("prediction", "reader", "smiles"):
-            raise ValueError("Native operation requires the fixed prediction, reader or smiles role.")
+        if role not in ("reader", "smiles"):
+            raise ValueError("Native source operation requires the reader or smiles role.")
         require_seconds(operation_seconds)
         require_seconds(observation_seconds)
         if not (observation_seconds < operation_seconds):
@@ -64,7 +64,6 @@ class NativeOperation:
         self._control = None
         self._proof_control = None
         self.reader = self.writer = None
-        self.runtime = None
         self._opening = self._retirement = self._proof_task = None
         self._opening_interruption = None
         self._science_closure = None
@@ -169,18 +168,6 @@ class NativeOperation:
             # the newly returned transport before joining its original closure.
             self._request_stop()
             return
-        if self.role == "prediction":
-            async with asyncio.timeout(self._seconds):
-                size = frame_size(await self.reader.readexactly(4))
-                startup = document(await self.reader.readexactly(size))
-            if (
-                set(startup) != {"kind", "allocation", "runtime"}
-                or startup["kind"] != "startup"
-                or startup["allocation"] != self.allocation
-                or type(startup["runtime"]) is not dict
-            ):
-                raise LifecycleRejected("Prediction startup does not contain this operation's observed runtime.")
-            self.runtime = startup["runtime"]
 
     async def start(self):
         if self._stop_requested:

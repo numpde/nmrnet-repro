@@ -410,7 +410,7 @@ class ReleasedPredictionTests(unittest.TestCase):
             paths,
             {"max_atoms": 128, "max_tokens": 130},
             Path("/tmp"),
-            Path("/opt/nmrnet/uninmr"),
+            baseline_model.installed_user_directory(),
         )
         # Uni-Core rejects registering a user module already imported outside its
         # own importer. Resolve the independent upstream CLI in a fresh process,

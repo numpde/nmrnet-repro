@@ -82,6 +82,9 @@ class DocumentationTests(unittest.TestCase):
             "docs/notes/022_shared_delivery_deferred_20261024.txt",
             "notes/023_shared_api_proxy_adoption_20261030.txt",
             "notes/024_shared_wheelhouse_followups.txt",
+            # User-requested live migration checklist and separate SDK capability request.
+            "notes/025_prediction_sdk_migration.txt",
+            "notes/026_sdk_scientific_failure_evidence.txt",
         }
         manifest = json.loads((ROOT / "host/bootstrap/acquisition/acquisition-manifest.json").read_text())
         names = set(manifest["payload_files"]) | {"acquisition-manifest.json"}

@@ -12,6 +12,7 @@ import hashlib
 import json
 import unittest
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from tests.fakes.api import api
@@ -22,7 +23,7 @@ from tests.fakes.checkpoint_execution import RecordingDelivery
 from tests.fakes.execution import unexpected_condition
 from tests.fakes.job_input import facts, response
 from tests.integration.nmrnet.retirement_ports import retire_worker_channel
-from tests.integration.nmrnet.session_ports import CoordinateJsonPreparation
+from tests.integration.nmrnet.session_ports import CoordinateJsonPreparation, RecordingPredictionCall
 
 from nmrnet_provider.input_geometry import InputRejected, prepare_json
 from nmrnet_provider.input_preparation import InputSelectionTimeLimit, InputWorkerCallLimit
@@ -30,18 +31,19 @@ from nmrnet_provider.interpreter import InspectionUnavailable, ModelReportedInpu
 from nmrnet_provider.prepared_input import OutputSettings, PreparedJobInput
 from nmrnet_provider.result import MAX_RESULT_BYTES, ResultPlan, ResultRejected
 from nmrnet_provider.session import NMRNetSession, PreparationEvidenceFailed, ResultAssemblyFailed, SessionRetirementFailed
-from provider_core.analysis import AnalysisFailure, PreparedAnalysis
+from provider_core.analysis import AnalysisFailure, AnalysisOutcomeUnresolved, PreparedAnalysis
 from provider_core.attempt_record import (
     MAX_EVIDENCE_BYTES,
     acknowledge_start,
 )
 from provider_core.controller import AttemptController, LiveStartPolicy
+from provider_core.execution import ExecutionStopped
 from provider_core.interpreter import InterpretationFailed, InterpretationInputRejected, ModelReportedInterpretationProblem
-from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 from provider_core.ownership import AttemptClaims
 from provider_core.producer_checkpoint import DeliveryAcceptedCheckpoint
 from provider_core.result_verbosity import ResultVerbosity
 from provider_core.transport import HttpTransport
+from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 
 RAW = b'{"atoms":["H"],"coordinates":[[0,0,0]],"coordinate_unit":"angstrom"}'
 
@@ -126,11 +128,10 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
             preparation = CoordinateJsonPreparation()
         self.allocate_prediction = AsyncMock(return_value=(self.worker, self.host, self.worker.runtime))
         return NMRNetSession(
-            allocate_prediction=self.allocate_prediction,
+            prediction=RecordingPredictionCall(self.allocate_prediction),
             execution_identity={"image_id": "fixture"},
             selected_artifacts=self.worker.artifacts,
             input_preparation=preparation,
-            max_retries=0,
         )
 
     async def test_initial_prediction_is_acquired_after_input_and_before_result_planning(self):
@@ -153,33 +154,6 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([], self.worker.events)
         await self.session.retire()
 
-    async def test_retirement_cannot_release_an_initial_allocation_still_handing_off(self):
-        entered, release = asyncio.Event(), asyncio.Event()
-
-        async def acquire():
-            entered.set()
-            await release.wait()
-            return self.worker, self.host, self.worker.runtime
-
-        self.allocate_prediction.side_effect = acquire
-        preparing = asyncio.create_task(
-            self.session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
-        )
-        try:
-            await asyncio.wait_for(entered.wait(), 1)
-            with self.assertRaises(SessionRetirementFailed):
-                await self.session.retire()
-            self.assertFalse(self.host.confirmed)
-            release.set()
-            with self.assertRaisesRegex(ValueError, "retirement"):
-                await preparing
-            await self.session.retire()
-            self.assertTrue(self.host.confirmed)
-            self.assertEqual(["close", "closed"], self.worker.events)
-        finally:
-            release.set()
-            await asyncio.gather(preparing, return_exceptions=True)
-
     async def test_preparation_owner_supplies_one_ordered_batch_and_retires_with_session(self):
         first = prepare_json(RAW)
         second = prepare_json(b'{"atoms":["H"],"coordinates":[[1,2,3]],"coordinate_unit":"angstrom"}')
@@ -193,7 +167,7 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
             dispatch.assert_not_awaited()
             with (
                 patch.object(self.worker, "execute", side_effect=RuntimeError("fixture stops after dispatch")),
-                self.assertRaisesRegex(RuntimeError, "fixture stops"),
+                self.assertRaises(AnalysisOutcomeUnresolved),
             ):
                 await self.session.execute(candidate, report_condition=unexpected_condition)
         preparation.prepare.assert_awaited_once_with(self.instructions, require_execution=unexpected_condition.require_execution)
@@ -350,11 +324,10 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         acknowledged = acknowledge_start(replace(record(), input=facts(raw)), admission())
         manifest = {f"tools/module_{index}.py": {"sha256": "a" * 64, "size": index} for index in range(MAX_EVIDENCE_BYTES // 80)}
         self.session = NMRNetSession(
-            allocate_prediction=AsyncMock(return_value=(self.worker, self.host, self.worker.runtime)),
+            prediction=RecordingPredictionCall(AsyncMock(return_value=(self.worker, self.host, self.worker.runtime))),
             execution_identity={"image_id": "fixture", "tool_sources": manifest},
             selected_artifacts=self.worker.artifacts,
             input_preparation=CoordinateJsonPreparation(output=OutputSettings(verbosity=ResultVerbosity.LOW)),
-            max_retries=0,
         )
         with self.assertRaises(PreparationEvidenceFailed) as caught:
             await self.session.prepare(acknowledged, verified, report_condition=unexpected_condition)
@@ -572,121 +545,32 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(entered.wait(), timeout=1)
             await self.session.retire()
             release.set()
-            with self.assertRaisesRegex(ValueError, "retirement"):
+            with self.assertRaises(AnalysisOutcomeUnresolved):
                 await task
         self.assertEqual(["close", "closed"], self.worker.events)
         self.assertTrue(self.host.confirmed)
 
+    async def test_sdk_execution_stop_preserves_its_original_identity_without_dispatch(self):
+        handle = await self.session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
+        stopped = ExecutionStopped(SimpleNamespace(state="expired", job_state="closed"))
+        condition = SimpleNamespace(require_execution=Mock(side_effect=stopped))
+        with self.assertRaises(ExecutionStopped) as caught:
+            await self.session.execute(handle, report_condition=condition)
+        self.assertIs(stopped, caught.exception)
+        self.assertEqual([], self.worker.events)
+        await self.session.retire()
+
     async def test_worker_preparation_failure_preserves_cause_and_consumes_handle(self):
         handle = await self.session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
         cause = OSError("private uncertain worker admission")
-        with patch.object(self.worker, "prepare", side_effect=cause), self.assertRaises(OSError) as caught:
+        with patch.object(self.worker, "prepare", side_effect=cause), self.assertRaises(AnalysisOutcomeUnresolved) as caught:
             await self.session.execute(handle, report_condition=unexpected_condition)
-        self.assertIs(caught.exception, cause)
+        self.assertIs(caught.exception.__cause__, cause)
         with self.assertRaises(ValueError):
             await self.session.execute(handle, report_condition=unexpected_condition)
         await self.session.retire()
         self.assertEqual(["close", "closed"], self.worker.events)
         self.assertTrue(self.host.confirmed)
-
-    async def test_local_close_failure_does_not_skip_host_cleanup(self):
-        await self.session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
-        with (
-            patch.object(self.worker, "close", side_effect=OSError("private local failure")),
-            self.assertRaises(SessionRetirementFailed),
-        ):
-            await self.session.retire()
-        self.assertTrue(self.host.confirmed)
-        await self.session.retire()
-
-    async def test_shutdown_joins_original_prediction_retirement_after_waiter_cancellation(self):
-        await self.session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
-        entered, release = asyncio.Event(), asyncio.Event()
-        original = self.host.retire_channel
-
-        async def held_retirement(worker):
-            entered.set()
-            await release.wait()
-            return await original(worker)
-
-        with patch.object(self.host, "retire_channel", side_effect=held_retirement) as retire_channel:
-            waiter = asyncio.create_task(self.session._retire_prediction(self.worker, self.host))
-            await entered.wait()
-            waiter.cancel()
-            with self.assertRaises(asyncio.CancelledError):
-                await waiter
-            shutdown = asyncio.create_task(self.session.retire())
-            await asyncio.sleep(0)
-            release.set()
-            await shutdown
-        retire_channel.assert_awaited_once_with(self.worker)
-        self.assertTrue(self.host.confirmed)
-        self.assertEqual(["close", "closed"], self.worker.events)
-
-    async def test_shutdown_does_not_repeat_retirement_that_completed_before_join(self):
-        await self.session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
-        entered, release = asyncio.Event(), asyncio.Event()
-        original = self.host.retire_channel
-
-        async def held_retirement(worker):
-            entered.set()
-            await release.wait()
-            return await original(worker)
-
-        with patch.object(self.host, "retire_channel", side_effect=held_retirement) as retire_channel:
-            waiter = asyncio.create_task(self.session.retire())
-            await entered.wait()
-            waiter.cancel()
-            with self.assertRaises(asyncio.CancelledError):
-                await waiter
-            release.set()
-            await self.session._prediction_retirement_task
-            await self.session.retire()
-        retire_channel.assert_awaited_once_with(self.worker)
-        self.assertTrue(self.host.confirmed)
-
-    async def test_process_control_failure_in_retirement_stays_owned_by_task(self):
-        await self.session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
-        fatal = SystemExit(7)
-        with (
-            patch.object(self.host, "retire_channel", new=AsyncMock(side_effect=fatal)),
-            self.assertRaises(BaseExceptionGroup) as caught,
-        ):
-            await self.session.retire()
-        self.assertIs(caught.exception.exceptions[0], fatal)
-        await self.session.retire()
-        self.assertTrue(self.host.confirmed)
-
-    async def test_cleanup_preserves_primary_and_all_later_failures(self):
-        await self.session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
-        first = OSError("private close failure")
-        host = RuntimeError("private host failure")
-        last = OSError("private wait failure")
-        self.host.failure = host
-        with (
-            patch.object(self.worker, "close", side_effect=first),
-            patch.object(self.worker, "wait_closed", new=AsyncMock(side_effect=last)) as wait,
-            self.assertRaises(SessionRetirementFailed) as failure,
-        ):
-            await self.session.retire()
-        self.assertIs(failure.exception.cause, first)
-        self.assertEqual(
-            failure.exception.failures, (("channel_close", first), ("native_retirement", host), ("channel_observation", last))
-        )
-        for cause in (first, host, last):
-            self.assertNotIn(str(cause), str(failure.exception))
-        wait.assert_awaited_once()
-
-    async def test_cancelled_host_retirement_keeps_prior_failure_and_observes_local_close(self):
-        await self.session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
-        first = OSError("private close failure")
-        cancelled = asyncio.CancelledError()
-        self.host.failure = cancelled
-        with patch.object(self.worker, "close", side_effect=first), self.assertRaises(asyncio.CancelledError) as failure:
-            await self.session.retire()
-        self.assertIs(failure.exception, cancelled)
-        self.assertIs(self.session.last_retirement_failure.cause, first)
-        self.assertEqual(["closed"], self.worker.events)
 
     async def test_signed_api_receives_exact_handed_off_scientific_result_with_live_ownership(self):
         diagnostic = "PRIVATE_PREPARATION_LIFECYCLE"
@@ -778,8 +662,8 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIs(type(accepted), DeliveryAcceptedCheckpoint)
                 self.assertEqual((), claims.live_owners())
                 self.assertTrue(controller.shutdown_ready)
-                self.assertEqual(1, len(delivery.items))
-                item = delivery.items[0]
+                self.assertEqual(1, len(delivery.delivery_outcomes))
+                item = delivery.delivery_outcomes[0]
                 self.assertEqual(item.body_sha256, accepted.selection.body_sha256)
                 candidate = json.loads(observed["identity"].content)
                 result = json.loads(base64.b64decode(json.loads(item.body)["canonical_result_base64"], validate=True))

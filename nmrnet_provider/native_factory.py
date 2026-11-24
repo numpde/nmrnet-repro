@@ -13,17 +13,17 @@ require_container()
 import asyncio
 from builtins import BaseExceptionGroup
 from dataclasses import dataclass
-from functools import partial
 from pathlib import Path
 
+from nmrnet_inference.prediction_contribution import PredictionContribution, construct_prediction
 from nmrnet_provider.geometry_client import GeometryClient
 from nmrnet_provider.native_session import NativeOperation, NativeWorkerExited
 from nmrnet_provider.runtime import assemble_attempt
 from nmrnet_provider.smiles_client import SmilesClient
-from nmrnet_provider.worker_client import PredictionClient
 from nmrnet_provider.worker_protocol import require_seconds
 from provider_core.controller import LiveStartPolicy
 from provider_core.execution import ConditionRecovery, ObservationRecovery
+from provider_core.execution_setup import ExecutionSettings
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,9 +45,8 @@ class NativePolicy:
 class NativeSetupFailed(RuntimeError):
     """Keep setup causes with the selected Job, when this owner knows it.
 
-    Prediction setup follows START and input preparation. This factory knows
-    the Job; its session caller retains the acknowledged Attempt. Source-only
-    allocation may have no Job context here; its caller retains the Attempt.
+    Attempt assembly knows the selected Job. Source-only allocation has no Job
+    context here; its session caller retains the acknowledged Attempt.
     """
 
     def __init__(self, cause, cleanup_failures, *, interruption_cause, job_ref):
@@ -132,15 +131,7 @@ class NativeAttemptFactory:
                 start_policy=self.start_policy,
                 execution_identity=self.execution_identity,
                 selected_artifacts=self.selected_artifacts,
-                allocate_prediction=partial(self.allocate_prediction, job_ref=pending.input.job_ref),
-                on_prediction_failure=lambda failure, attempt: self.on_operator_notice(
-                    failure,
-                    {
-                        "event": "prediction_failed",
-                        "job_ref": pending.input.job_ref,
-                        "execution_attempt_ref": attempt.admission.execution_attempt_ref,
-                    },
-                ),
+                open_prediction=self.open_prediction,
                 on_interpreter_failure=lambda index, failure: self.on_operator_notice(
                     failure, {"event": "interpreter_endpoint_failed", "job_ref": pending.input.job_ref, "endpoint_index": index}
                 ),
@@ -166,24 +157,58 @@ class NativeAttemptFactory:
     async def allocate_reader(self):
         return await self._source("reader")
 
-    async def allocate_prediction(self, *, job_ref):
-        """Transfer one fresh child from the same admitted prediction runner."""
-        self._begin_setup()
-        allocation = None
-        try:
-            client, allocation = await self._open_role("prediction", job_ref=job_ref)
-            runtime = allocation.runtime
-            self._release(allocation)
-            return client, allocation.retirement, runtime
-        except (Exception, asyncio.CancelledError, BaseExceptionGroup) as cause:
-            if allocation is None:
-                raise
-            failures = await self._retire(allocation)
-            if not failures:
-                self._release(allocation)
-            self._raise_setup(cause, failures, job_ref=job_ref)
-        finally:
-            self._operation = None
+    def open_prediction(self):
+        """Create the SDK-owned prediction call; the session starts it after preparation."""
+        policy = self.policy
+        max_attempts = 1 + self.config.scientific_max_retries
+        settings = ExecutionSettings(
+            {
+                "backend": "process",
+                "host": {
+                    "input_bytes": 2 * 1024 * 1024,
+                    "result_bytes": 2 * 1024 * 1024,
+                    "state_values": 1,
+                    "progress_records": 1,
+                    "initialization_seconds": policy.allocation_seconds,
+                    "retirement_seconds": policy.allocation_seconds,
+                },
+                "operation_policy": {
+                    "queue_stop_request_seconds": policy.phase_seconds,
+                    "execution_stop_request_seconds": policy.prediction_seconds,
+                    "cleanup_overdue_flag_seconds": policy.phase_seconds,
+                    "reject_encoded_input_over_bytes": 2 * 1024 * 1024,
+                    "reject_encoded_result_over_bytes": 2 * 1024 * 1024,
+                },
+                "resource_requirement": [],
+                "error_policy": {
+                    "max_attempts": max_attempts,
+                    "retry_scientific_failures": bool(self.config.scientific_max_retries),
+                    "retry_admission_codes": [],
+                    "total_seconds": policy.prediction_seconds * max_attempts,
+                },
+            }
+        )
+        runner = {
+            "lease_file": "/native/prediction/.owner-session.lock",
+            "socket": "/native/prediction/runner.sock",
+            "role": "prediction",
+            "startup_seconds": policy.phase_seconds,
+            "retirement_seconds": policy.allocation_seconds,
+        }
+        startup = {
+            "declaration_path": "/input/prediction-models.json",
+            "weight_root": "/weight",
+            "checkpoint_root": "/checkpoints",
+            "expected_declaration_sha256": self.execution_identity["prediction_declaration_sha256"],
+        }
+        return settings.open_process_call(
+            runner=runner,
+            contribution_type=PredictionContribution,
+            constructor=construct_prediction,
+            startup=startup,
+            method=PredictionContribution.predict,
+            identity_method=PredictionContribution.runtime_identity,
+        )
 
     async def allocate_generator(self, *, settings, operation_seconds):
         if (
@@ -256,11 +281,7 @@ class NativeAttemptFactory:
         try:
             reader, writer = await allocation.start()
             options = {"allocation": allocation.allocation, "operation_seconds": self.policy.source_seconds, "native": allocation}
-            if role == "prediction":
-                options["operation_seconds"] = self.policy.prediction_seconds
-                options["declaration_sha256"] = self.execution_identity["prediction_declaration_sha256"]
-                client = PredictionClient(reader, writer, **options)
-            elif role == "reader":
+            if role == "reader":
                 client = GeometryClient(reader, writer, **options)
             else:
                 options["operation_seconds"] = self.config.preparation.generation_seconds

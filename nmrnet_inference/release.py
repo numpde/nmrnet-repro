@@ -18,6 +18,7 @@ import json
 import os
 import platform
 import warnings
+from itertools import batched
 
 from tools import artifacts, baseline_prepare
 
@@ -199,17 +200,27 @@ class ReleasedPredictionSession:
                 # This note travels only on the private failure channel. Preserve
                 # the scientific cause even if recording its evidence also fails.
                 try:
-                    cause.add_note(
+                    observed = self._models.observed_artifacts()
+                    for outcome in outcomes:
+                        observed["elements"].update(outcome["provenance"]["artifacts"]["elements"])
+                    notes = [
                         json.dumps(
                             {
                                 "failed_geometry": index,
                                 "completed_geometries": len(outcomes),
-                                "completed_request_sha256": [item["request_sha256"] for item in outcomes],
-                                "artifacts": self._models.observed_artifacts(),
+                                "artifacts": observed,
                             },
                             sort_keys=True,
                         )
-                    )
+                    ]
+                    # SDK 0.7.6 retains eight notes of at most 2048 characters.
+                    # One artifact summary plus seven groups of twenty hashes
+                    # covers every admitted 128-geometry batch. Put these owned
+                    # facts first; excess original diagnostics get SDK omission
+                    # markers without displacing scientific evidence.
+                    for completed in batched(outcomes, 20):
+                        notes.append(json.dumps({"completed_request_sha256": [item["request_sha256"] for item in completed]}))
+                    cause.__notes__ = notes + getattr(cause, "__notes__", [])
                 except Exception as recording_failure:
                     raise ExceptionGroup(
                         "Prediction failed and its evidence could not be recorded",

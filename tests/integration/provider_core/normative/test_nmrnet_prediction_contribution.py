@@ -3,20 +3,32 @@
 import asyncio
 import hashlib
 import json
-from pathlib import Path
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
+from pathlib import Path
+from types import SimpleNamespace
 
+from tests.fakes.attempt_store import admission, record
+from tests.fakes.execution import unexpected_condition
+from tests.fakes.job_input import facts, response
 from tests.fakes.runner import RunningSupervisor
 from tests.integration.nmrnet.prediction_process_worker import (
     construct_prediction_fixture,
     construct_prediction_from_files_fixture,
+    selected_artifacts,
 )
+from tests.integration.nmrnet.session_ports import CoordinateJsonPreparation
 
 from nmrnet_inference.prediction_contribution import PredictionBatch, PredictionContribution
+from nmrnet_provider.process_reports import ProviderProcessFailed, failure_evidence
+from nmrnet_provider.session import NMRNetSession
+from provider_core.attempt_record import acknowledge_start
+from provider_core.execution import ExecutionStopped
 from provider_core.execution_setup import ExecutionSettings
-from provider_core.process_wire import RemoteScienceError
+from provider_core.process_wire import RemoteScienceError, decoded_error_evidence
+from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 
 
 class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
@@ -26,9 +38,7 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
 
     def events(self, event):
         return [
-            item
-            for line in (self.root / "events.jsonl").read_text().splitlines()
-            if (item := json.loads(line))["event"] == event
+            item for line in (self.root / "events.jsonl").read_text().splitlines() if (item := json.loads(line))["event"] == event
         ]
 
     async def wait_for(self, path):
@@ -36,6 +46,7 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
             while not path.exists():
                 await asyncio.sleep(0.01)
 
+    # silent-defaults: allow-contract -- Model-free cases use this deterministic constructor and declaration; production-admission cases explicitly override both.
     def prediction(self, scenario, *, constructor=construct_prediction_fixture, expected_declaration_sha256="a" * 64):
         worker = Path(__file__).resolve().parents[1] / "prediction_process_worker.py"
         runner = RunningSupervisor(
@@ -64,9 +75,12 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
                 "error_policy": {
                     "max_attempts": 2,
                     "retry_scientific_failures": True,
-                    "total_seconds": 10,
-                    "backoff_initial_seconds": 0.01,
-                    "backoff_max_seconds": 0.01,
+                    # silent-defaults: allow-contract -- Only the deadline witness uses a budget shorter than its deliberate backoff; other scenarios allow ordinary process startup.
+                    "total_seconds": 0.2 if scenario == "expired-backoff" else 10,
+                    # silent-defaults: allow-contract -- The deadline scenario deliberately cannot reach replacement; ordinary retry witnesses avoid an unnecessary one-second delay.
+                    "backoff_initial_seconds": 1 if scenario in ("expired-backoff", "permission-backoff") else 0.01,
+                    # silent-defaults: allow-contract -- Keep the same deterministic backoff ceiling for each scenario's two-attempt policy.
+                    "backoff_max_seconds": 1 if scenario in ("expired-backoff", "permission-backoff") else 0.01,
                 },
             }
         )
@@ -91,7 +105,18 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
             method=PredictionContribution.predict,
             identity_method=PredictionContribution.runtime_identity,
         )
-        self.addAsyncCleanup(call.close)
+        if scenario in ("first-head-cleanup", "later-geometry-cleanup"):
+
+            async def observe_failed_cleanup():
+                try:
+                    await call.close()
+                except ExceptionGroup as failure:
+                    self.assertIn("Fixture independent cleanup failed", json.dumps(failure_evidence(failure, secrets=())))
+                self.assertTrue(call.host.retired)
+
+            self.addAsyncCleanup(observe_failed_cleanup)
+        else:
+            self.addAsyncCleanup(call.close)
         return call, runner
 
     def batch(self):
@@ -131,6 +156,61 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, len(self.events("prepare")))
         self.assertEqual([1, 2], [item["head"] for item in self.events("head")])
 
+    def scientific_session(self, prediction):
+        raw = self.batch().requests[0]
+        instructions = verify_job_input(response(raw), feed=facts(raw))
+        acknowledged = acknowledge_start(replace(record(), input=instructions.identity), admission())
+        session = NMRNetSession(
+            prediction=prediction,
+            execution_identity={"image_id": "fixture"},
+            selected_artifacts=selected_artifacts(),
+            input_preparation=CoordinateJsonPreparation(),
+        )
+        self.addAsyncCleanup(session.retire)
+        return session, acknowledged, instructions
+
+    async def test_session_prepares_predicts_and_assembles_result_through_sdk_worker(self):
+        prediction, runner = self.prediction("success")
+        session, acknowledged, instructions = self.scientific_session(prediction)
+        prepared = await session.prepare(acknowledged, instructions, report_condition=unexpected_condition)
+        result = await session.execute(prepared, report_condition=unexpected_condition)
+        self.assertIn(b"11", result.content)
+        self.assertNotIn(b"private fixture observation", result.content)
+        self.assertIn(b"private fixture observation", result.evidence.content)
+        self.assertEqual([[instructions.specification_bytes.hex()]], [event["requests"] for event in self.events("prepare")])
+        await session.retire()
+        self.assertTrue(prediction.host.retired)
+        self.assertEqual([], list(runner.scratch.iterdir()))
+
+    async def test_stop_during_session_startup_keeps_sdk_custody_and_blocks_model_entry(self):
+        prediction, runner = self.prediction("hold-startup")
+        session, acknowledged, instructions = self.scientific_session(prediction)
+        task = asyncio.create_task(session.prepare(acknowledged, instructions, report_condition=unexpected_condition))
+        try:
+            await self.wait_for(self.root / "starting")
+            task.cancel()
+        finally:
+            (self.root / "release").touch()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        await session.retire()
+        await session.retire()
+        self.assertEqual([], self.events("prepare"))
+        self.assertEqual([], self.events("head"))
+        self.assertTrue(prediction.host.retired)
+        self.assertEqual([], list(runner.scratch.iterdir()))
+
+    async def test_invocation_budget_expiry_during_backoff_prevents_replacement_and_settles_cleanup(self):
+        prediction, runner = self.prediction("expired-backoff")
+        await prediction.start()
+        with self.assertRaises(TimeoutError):
+            await prediction(scientific_input=self.batch())
+        await prediction.close()
+        self.assertEqual(1, len(self.events("start")))
+        self.assertEqual([1], [item["head"] for item in self.events("head")])
+        self.assertTrue(prediction.host.retired)
+        self.assertEqual([], list(runner.scratch.iterdir()))
+
     async def test_earlier_completed_geometry_prevents_whole_batch_retry(self):
         prediction, _ = self.prediction("later-geometry")
         await prediction.start()
@@ -139,6 +219,154 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, len(self.events("start")))
         self.assertEqual(1, len(self.events("prepare")))
         self.assertEqual([1, 2, 3], [item["head"] for item in self.events("head")])
+
+    async def test_session_revoked_during_backoff_never_starts_replacement(self):
+        prediction, runner = self.prediction("permission-backoff")
+        session, acknowledged, instructions = self.scientific_session(prediction)
+        prepared = await session.prepare(acknowledged, instructions, report_condition=unexpected_condition)
+        stopped = ExecutionStopped(SimpleNamespace(state="expired", job_state="closed"))
+        revoked = False
+
+        def require_execution():
+            if revoked:
+                raise stopped
+
+        execution = asyncio.create_task(
+            session.execute(prepared, report_condition=SimpleNamespace(require_execution=require_execution))
+        )
+        try:
+            async with asyncio.timeout(5):
+                while not prediction.host.retired:
+                    await asyncio.sleep(0.01)
+            revoked = True
+            with self.assertRaises(ExecutionStopped) as caught:
+                await execution
+            self.assertIs(stopped, caught.exception)
+        finally:
+            if not execution.done():
+                execution.cancel()
+                await asyncio.gather(execution, return_exceptions=True)
+        await session.retire()
+        self.assertEqual(1, len(self.events("start")))
+        self.assertEqual(1, len(self.events("prepare")))
+        self.assertEqual([1], [item["head"] for item in self.events("head")])
+        self.assertTrue(prediction.host.retired)
+        self.assertEqual([], list(runner.scratch.iterdir()))
+
+    async def test_partial_work_evidence_reaches_protected_report_without_replay(self):
+        prediction, _ = self.prediction("later-geometry")
+        await prediction.start()
+        batch = self.batch()
+        with self.assertRaises(RemoteScienceError) as caught:
+            await prediction(scientific_input=batch)
+        remote = decoded_error_evidence(caught.exception)
+        self.assertFalse(remote.notes_omitted)
+        evidence = json.loads(remote.notes[0])
+        self.assertEqual(2, evidence["failed_geometry"])
+        self.assertEqual(1, evidence["completed_geometries"])
+        self.assertEqual([hashlib.sha256(batch.requests[0]).hexdigest()], json.loads(remote.notes[1])["completed_request_sha256"])
+        self.assertEqual(selected_artifacts(), evidence["artifacts"])
+        report = json.dumps(failure_evidence(caught.exception, secrets=()))
+        self.assertIn(remote.notes[0], json.loads(report)["notes"])
+        self.assertIn("ModelCallFailedAfterPartialWork", report)
+        self.assertIn("Fixture later head failed", report)
+        self.assertNotIn("coordinates", report)
+        self.assertEqual(1, len(self.events("start")))
+
+    async def test_exhausted_first_head_retry_retains_failure_classification_and_evidence(self):
+        prediction, _ = self.prediction("always-first-head")
+        await prediction.start()
+        with self.assertRaises(RemoteScienceError) as caught:
+            await prediction(scientific_input=self.batch())
+        remote = decoded_error_evidence(caught.exception)
+        self.assertEqual("nmrnet_inference.model.ModelCallFailed", remote.original_type)
+        self.assertEqual(0, json.loads(remote.notes[0])["completed_geometries"])
+        report = json.dumps(failure_evidence(caught.exception, secrets=("PRIVATE_FAILURE_NOTE_KEY",)))
+        self.assertIn("Fixture first head failed", report)
+        self.assertNotIn("PRIVATE_FAILURE_NOTE_KEY", report)
+        self.assertIn("[redacted]", report)
+        self.assertEqual(2, len(self.events("start")))
+        self.assertTrue(self.events("start")[1]["previous_retired"])
+
+    async def test_maximum_batch_preserves_all_scientific_evidence_and_marks_excess_diagnostics(self):
+        for scenario, expected_failure in (("late-batch", RemoteScienceError), ("late-batch-extra-notes", RuntimeError)):
+            with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
+                self.root = Path(directory)
+                (self.root / "events.jsonl").touch()
+                prediction, _ = self.prediction(scenario)
+                await prediction.start()
+                batch = PredictionBatch(
+                    # repo-check: allow-tuple-generator -- The scientific boundary admits a tuple of128 distinct byte requests; their order is the omission/replay witness.
+                    requests=tuple(
+                        json.dumps(
+                            {"coordinate_unit": "angstrom", "atoms": ["H", "C"], "coordinates": [[i, 0, 0], [i, 1, 0]]}
+                        ).encode()
+                        for i in range(128)
+                    )
+                )
+                with self.assertRaises(expected_failure) as caught:
+                    await prediction(scientific_input=batch)
+                self.assertIs(type(caught.exception), expected_failure)
+                remote = decoded_error_evidence(caught.exception)
+                self.assertEqual(scenario == "late-batch-extra-notes", remote.notes_omitted)
+                self.assertEqual(8, len(remote.notes))
+                self.assertTrue(all(len(note) <= 2048 for note in remote.notes))
+                summary = json.loads(remote.notes[0])
+                self.assertEqual(128, summary["failed_geometry"])
+                self.assertEqual(127, summary["completed_geometries"])
+                self.assertEqual(selected_artifacts(), summary["artifacts"])
+                retained = [digest for note in remote.notes[1:] for digest in json.loads(note)["completed_request_sha256"]]
+                self.assertEqual([hashlib.sha256(raw).hexdigest() for raw in batch.requests[:127]], retained)
+                report = failure_evidence(caught.exception, secrets=())
+                self.assertEqual(list(remote.notes), report["notes"])
+                rendered = json.dumps(report)
+                self.assertEqual(scenario == "late-batch-extra-notes", '"notes_omitted": true' in rendered)
+                self.assertIn("Fixture final geometry failed", rendered)
+                if scenario == "late-batch-extra-notes":
+                    self.assertIn("Fixture original nested cause", rendered)
+                self.assertNotIn("coordinates", rendered)
+                self.assertEqual(1, len(self.events("start")))
+                self.assertEqual(256, len(self.events("head")))
+                await prediction.close()
+
+    async def test_later_geometry_failure_and_independent_retirement_reach_one_protected_report(self):
+        prediction, runner = self.prediction("later-geometry-cleanup")
+        await prediction.start()
+        batch = self.batch()
+        with self.assertRaises(RemoteScienceError) as science:
+            await prediction(scientific_input=batch)
+        with self.assertRaises(ExceptionGroup) as cleanup:
+            await prediction.close()
+        report = failure_evidence(
+            ProviderProcessFailed(
+                (("prediction", science.exception), ("independent retirement", cleanup.exception)),
+                requires_host_retirement=False,
+            ),
+            secrets=(),
+        )
+        rendered = json.dumps(report)
+        self.assertIn("Fixture later head failed", rendered)
+        self.assertIn("Fixture independent cleanup failed", rendered)
+        self.assertIn("independent retirement", rendered)
+        self.assertIn(hashlib.sha256(batch.requests[0]).hexdigest(), rendered)
+        summary = json.loads(decoded_error_evidence(science.exception).notes[0])
+        self.assertEqual(2, summary["failed_geometry"])
+        self.assertEqual(1, summary["completed_geometries"])
+        self.assertEqual(selected_artifacts(), summary["artifacts"])
+        self.assertEqual(1, len(self.events("start")))
+        self.assertEqual([1, 2, 3], [event["head"] for event in self.events("head")])
+        self.assertTrue(prediction.host.retired)
+        self.assertEqual([], list(runner.scratch.iterdir()))
+
+    async def test_failed_cleanup_prevents_retry_and_preserves_independent_failures(self):
+        prediction, _ = self.prediction("first-head-cleanup")
+        await prediction.start()
+        with self.assertRaises(Exception) as caught:
+            await prediction(scientific_input=self.batch())
+        report = json.dumps(failure_evidence(caught.exception, secrets=()))
+        self.assertIn("Fixture first head failed", report)
+        self.assertIn("Fixture independent cleanup failed", report)
+        self.assertEqual(1, len(self.events("start")))
 
     async def test_completed_empty_geometry_prevents_whole_batch_retry(self):
         prediction, _ = self.prediction("after-empty-geometry")
@@ -180,7 +408,8 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
     async def test_production_constructor_admits_exact_files_and_observes_verified_dictionary(self):
         declaration_sha256, dictionary_sha256 = self.admitted_files()
         prediction, runner = self.prediction(
-            "production-constructor", constructor=construct_prediction_from_files_fixture,
+            "production-constructor",
+            constructor=construct_prediction_from_files_fixture,
             expected_declaration_sha256=declaration_sha256,
         )
         await prediction.start()
@@ -206,11 +435,15 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
                 else:
                     declaration_sha256 = "f" * 64
                 prediction, runner = self.prediction(
-                    "production-constructor", constructor=construct_prediction_from_files_fixture,
+                    "production-constructor",
+                    constructor=construct_prediction_from_files_fixture,
                     expected_declaration_sha256=declaration_sha256,
                 )
-                expected = "embedded " + fault if fault in ("inference.lock", "unicore-source.json") else (
-                    "sha256" if fault == "dictionary" else "admitted prediction declaration"
+                # silent-defaults: allow-contract -- Each injected admission fault has a distinct scientific diagnostic; this chooses the assertion for that explicit case.
+                expected = (
+                    "embedded " + fault
+                    if fault in ("inference.lock", "unicore-source.json")
+                    else ("sha256" if fault == "dictionary" else "admitted prediction declaration")
                 )
                 with self.assertRaisesRegex(ValueError, expected):
                     await prediction.start()

@@ -65,7 +65,7 @@ def route_provider_config(config, *, api, interpreter, store):
             uploads=replace(config.uploads, http=replace(config.uploads.http, proxy_socket=store)),
         )
     except ValueError as cause:
-        raise ConfigurationRejected(str(cause), cause=cause) from None
+        raise ConfigurationRejected("foreground routes require valid absolute Unix socket paths.", cause=cause) from None
 
 
 def _declared_execution(value):
@@ -586,7 +586,11 @@ def main(arguments=None):
         )
         execution, artifacts = _runtime_facts(options.execution, options.models, config)
     except (OSError, ConfigurationRejected) as cause:
-        _failure_report((("startup admission", cause),), secrets=(), held=False)
+        _failure_report(
+            (("startup admission", cause),),
+            secrets=(options.api_proxy_socket, options.interpreter_proxy_socket, options.store_proxy_socket),
+            held=False,
+        )
         raise SystemExit(2) from None
     try:
         logger = logging.getLogger("nmrnet_provider.process")

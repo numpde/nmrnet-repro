@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
-from asyncio import CancelledError
-from dataclasses import dataclass
+from tools.container_guard import require_container
+
+require_container()
+
 import importlib.metadata
 import platform
+from asyncio import CancelledError
+from dataclasses import dataclass
 from pathlib import Path
 
 from provider_core.scientific import Contribution, InterruptionSupport, ScientificControl, operation
 
 from .model import ModelCallFailed
+from .release import ReleasedPredictionSession, SelectedReleaseModels
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -45,8 +50,6 @@ class PredictionContribution(Contribution):
         for name in ("inference.lock", "unicore-source.json"):
             if (Path("/input") / name).read_bytes() != (Path("/opt/inference") / name).read_bytes():
                 raise ValueError(f"Cannot start prediction: embedded {name} differs from its mounted declaration.")
-        from nmrnet_inference.release import ReleasedPredictionSession, SelectedReleaseModels
-
         self.models = SelectedReleaseModels(
             declaration_path=Path(startup["declaration_path"]),
             weight_root=Path(startup["weight_root"]),

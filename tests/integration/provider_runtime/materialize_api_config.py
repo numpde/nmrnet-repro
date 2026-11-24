@@ -17,9 +17,9 @@ from interpreter_fragment import interpreter_fragment
 
 from nmrnet_provider.config import load_provider_config, read_startup_file
 from provider_core.chat import ChatEndpoint
-from provider_core.validation.upstream.nmr.v1.credential import parse_provider_credential
 from provider_core.provider_proxy import authority_parts
 from provider_core.shared_grants import shared_grants
+from provider_core.validation.upstream.nmr.v1.credential import parse_provider_credential
 
 
 def stage_deployment(

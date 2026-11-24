@@ -9,22 +9,28 @@ prediction startup, invocation, retry, replacement and retirement. Processing
 remains sequential. No SDK edits; record desired SDK changes in a separate note.
 
 Gate: after every substantive slice, independently audit with the three-reviewer
-critical panel; every assigned assessment must reach at least 9/10 before commit.
+critical panel; every assigned assessment must reach at least 9.5/10 before commit.
+The user raised the earlier9/10 gate to9.5/10 for this final iteration.
 Slice acceptance does not establish whole-migration acceptance. Local commits
 only; no publication or deployment is authorized by this checklist.
 
 Checklist
 ---------
-[x] Select published provider-core 0.7.5 and verify artifacts and offline closure
+[x] Select provider-core0.7.6 candidate and verify local release artifact identity
+[x] Qualify0.7.6 installed consumer from verified local release artifacts
+[ ] Verify released acquisition availability (local candidate qualification only)
 [x] Restore direct consumer imports/calls against the pinned SDK
 [x] Observe cancellation between worker scientific preparation and model entry
-[ ] Preserve reviewed failed-geometry/completed-work/artifact evidence in transport
-[ ] Qualify actual process-call retries and exclusions with retained input bytes
-[ ] Qualify replacement identity, permission, deadline and retirement behavior
-[ ] Replace obsolete prediction protocol tests and remove displaced references
-[ ] Validate current scientific parity and public/private result behavior
-[ ] Review documentation and complete fresh whole-migration panel
-[ ] Commit all verified migration slices; report remaining limitations explicitly
+[x] Preserve reviewed failed-geometry/completed-work/artifact evidence in transport
+[x] Qualify actual process-call retries and exclusions with retained input bytes
+[x] Qualify replacement identity, permission, deadline and retirement behavior
+[x] Replace obsolete prediction protocol tests and remove displaced references (draft)
+[x] Validate scientific parity and joined SDK public/private result behavior
+[x] Qualify real-checkpoint prediction through SDK worker in disposable scientific image
+[x] Build/import-check controller candidate against0.7.6 offline
+[ ] Deployment follow-up: selected scientific image generation and deployment qualification
+[x] Review documentation and complete fresh offline consumer migration panel
+[x] Commit qualified migration slices locally; report deployment limits explicitly
 
 Panel criteria
 --------------
@@ -115,3 +121,281 @@ Local scientific tests now assert accumulated counts and original cause after
 nonempty and headless completed geometries. All assigned C1-C6 scores are 9/10.
 No source changes after that review; this record is the only subsequent edit.
 No whole-migration acceptance, weight accuracy or deployment claim is made.
+
+Slice 2 committed as 825e970. Completed scientific review source snapshots
+retired; diffs/logs remain in /tmp/nmrnet-science-panel-dwml5xl4 until handoff.
+
+Slice 3 — consumer activation and legacy path cleanup (in progress)
+------------------------------------------------------------------
+SDK ProcessCall now replaces provider prediction allocation/recovery. Session
+starts after input preparation, sends one frozen typed batch, and closes through
+the SDK. ExecutionStopped retains object identity for verified revocation.
+Unknown prediction failures hold the Attempt instead of emitting worker_crashed.
+Removed private prediction client/worker/token protocol, recovery tests and
+obsolete worker parity/crash launchers. Reader/conformer workers retain their
+protocol and source reply diagnostic hash/length. Removed their unused prediction
+startup branch; prediction runners launch provider_core.process_worker without
+the source-only I/O flag. Kept historical scientific evidence labelled as such.
+
+Restored controller image import closure for the contribution declaration and
+its scientific types; scientific third-party imports remain lazy. Replaced
+obsolete import-list mirroring with a forbidden native-dependency boundary check.
+Pinned Ruff lint/format passed (5 checks); direct provider unit lane passed271;
+image capture/build-contract lane passed11; documentation lane passed3. Earlier
+documentation run found the two requested plain-text task records outside the
+HTML convention; added only those explicit exceptions. Earlier lint failures
+were import ordering/unused imports/format and justified scientific-cycle import.
+Full consumer, whole model-free suite and released scientific parity running.
+Frozen panel tree: /tmp/nmrnet-consumer-panel-ygos_onw/tree; source SHA-256 map
+and diff are siblings. Live score/checklist note deliberately excluded.
+SDK evidence transport limitation in026 remains mandatory and unresolved.
+
+Slice 3 panel round 1: C1 9; C2 9; C3 9; C4 7; C5 5; C6 7.
+C4 concurrent session retirement suspicion rejected after reviewer traced the
+pinned controller/executor's single driver and shared retirement task. Reviewer
+reassessed C4 to8: missing precise startup-stop and deadline witnesses remained.
+C5 accepted: SDK drops exception notes, so failed scientific observations vanish.
+C6 accepted: frozen full consumer run422 had one stale compose IO assertion; the
+joined session -> actual SDK -> ResultPlan path also lacked direct proof.
+
+Repairs: source-only IO assertion corrected (compose24 passed); real-model
+parity stale /opt/nmrnet/uninmr path now uses existing installed_user_directory
+(tensor28 passed, released models5 passed incl64 retained reference positions and
+exact checkpoint state transfer; these bypass ProcessCall and are not native SDK
+activation qualification). Added real SDK startup-stop, budget expiry during
+backoff, and joined session/result assembly tests. First joined run exposed an
+incomplete deterministic warning fixture; fixed fixture to the existing released
+warning contract, no production weakening. Recovery rerun and full consumer
+rerun in progress. Revised frozen tree is tree-r2 under the same panel packet.
+Lint-r3 passed5. No SDK changes, no activation commit, no end-state acceptance.
+
+Slice 3 final review/validation (blocked; not committed)
+------------------------------------------------------
+Revised panel: C1 9, C2 9, C3 9, C4 9, C5 5, C6 initially8 then9 after build
+and complete suite evidence. C5 still fails the mandatory end-state requirement;
+no acceptance or activation/legacy deletion commit is authorized by these scores.
+No SDK files changed. The required SDK-owned failure-evidence contract is026.
+
+Current source validation:
+- /tmp/nmrnet-legacy-core-r4.log:425 passed (complete installed SDK consumer).
+- /tmp/nmrnet-legacy-all-unit-r2.log:892 passed (whole model-free suite).
+- /tmp/nmrnet-legacy-recovery-r5.log:44 passed, including precise startup stop,
+  backoff deadline expiry and joined session/result process-call witnesses.
+- /tmp/nmrnet-legacy-parity.log:tensor28 passed; initial released-model5 failed
+  solely at stale test-only upstream path; repaired run model-parity-r2:5 passed.
+- lint-r3:5, docs-r2:3, image contract:11, compose-r2:24 all passed; diff clean.
+The full model-free run captures the same production/unit sources; only focused
+integration tests and the parity/compose test repairs were subsequently added.
+Complete core-r4 and recovery-r5 qualify those revised integration files.
+
+Offline build/import proof used a disposable Git snapshot of frozen tree-r2
+because the maintained builder requires committed input capture. It did not
+commit this repository or alter the deployed generation. Built controller:
+sha256:98ff8ee7e57bcd0645a52ce12ccceb6b35e8f1c793cd164e5bf6cce830de4a0c.
+Build and read-only/no-network smoke logs: /tmp/nmrnet-legacy-image-build.log,
+/tmp/nmrnet-legacy-image-smoke.log. Installed provider-core0.7.5 and factory/
+contribution imports succeeded without loading torch. This is controller build
+qualification, not a deployed or real-checkpoint SDK-worker claim.
+
+Retention: current reviewed draft/source fingerprint and diffs under
+/tmp/nmrnet-consumer-panel-ygos_onw are retained for resumption. Superseded source
+copy and disposable build checkout/image are retired after this review; logs
+remain. Existing .work model inputs, reusable SDK wheelhouse, historical scientific
+evidence and unrelated running containers are preserved. Main repo HEAD remains
+825e970 (preceded by fc82aa0); the reviewed activation/cleanup draft remains
+unstaged. Remaining blocker is scientific failure evidence transport, not failing
+consumer checks. Resume only with a suitable SDK capability or explicit changed
+requirements; do not implement a private workaround or change the SDK here.
+
+SDK follow-up checked (2026-11-24)
+---------------------------------
+One authorized observation message sent to SDK/ChefNMR2 session
+01a20677-e494-7873-bea4-a6fd254b9953; no follow-up messages sent.
+Read-only check confirms SDK commit de6be56a8163521f292c3b0dff763247d63bcc06
+adds immutable decoded notes, omission markers and aggregate note bounds in
+process_wire, with protected diagnostic rendering. The worker reports107 SDK
+and17 ChefNMR2 tests passing; its completion report says not released/pushed/
+deployed. This is candidate support, not NMRNet end-state qualification.
+
+Next checklist:
+[x] Identify and verify the distributable SDK candidate containing de6be56a;
+    update NMRNet dependency pins coherently, without editing the SDK.
+[ ] Qualify actual NMRNet process failure -> protected report: later geometry,
+    completed request hashes/artifacts/cause, no replay; eligible first-head
+    failure, evidence omission bounds and independent cleanup failure.
+[ ] Use SDK-owned evidence projection directly; check whether existing long
+    scientific notes exceed its2048-character per-note bound before declaring
+    evidence preservation complete. Keep required omissions visible.
+[ ] Run affected consumer checks and three independent auditors; require all
+    six criteria >=9/10, including C5, before committing activation/cleanup.
+[ ] Commit the qualified slice, then complete remaining real-checkpoint SDK
+    worker qualification without claiming deployment or bypassing its gate.
+
+
+Slice 4 — upcoming SDK0.7.6 dependency pin (review complete)
+------------------------------------------------------------
+User selected0.7.6. Updated only the runtime/native install locks, artifact URLs
+and release manifest from the locally available owner-built0.7.6 bundle.
+Source31f78f4636faf17a5abb1b56e421d77afdb2c41b containsde6be56a.
+Both locks and manifest are byte-identical to owner output. Verified every file
+in the bundle SHA-256 inventory, release file hashes, wheel version and all525
+sdist source entry hashes/sizes. No old hash reused for changed SDK artifacts.
+Independent wheelhouse acquisition tooling remains at its existing consumer pin.
+Publication and installed NMRNet0.7.6 qualification remain pending; no earlier
+0.7.5 test result is reclassified as0.7.6 evidence. Three-reviewer pin-only audit
+pending; whole-migration C5 remains open until the actual boundary qualifies.
+
+Pin-only final panel: artifact identity9, dependency coherence9, scope/ownership9,
+provenance/truthful candidate status9, mechanical consistency9, minimality9.
+All three independent read-only reviewers found no actionable in-slice finding.
+Accepted limitation: local bundle identity does not prove publication availability
+or installed consumer qualification. These pin-slice criteria do not replace the
+original migration criteria; original C5 is still unqualified on0.7.6.
+
+Pin-only slice committed asf99a7ab; activation/cleanup draft remains uncommitted.
+
+
+SDK0.7.6 consumer qualification (in progress)
+--------------------------------------------
+Local candidate pool: /tmp/nmrnet-sdk076/wheelhouse. No network acquisition,
+SDK edits, deployment changes or further messages to the SDK/ChefNMR2 worker.
+Original missing-note transport is fixed for bounded notes. New actual process
+witnesses cover later-geometry evidence -> protected report, exhausted eligible
+first-head retries with credential-note redaction, independent retirement failure
+preventing replacement, and explicit omission after127 completed geometries.
+
+Qualification logs:
+- recovery-r1:44 passed against0.7.6 before adding these witnesses.
+- recovery-r2:fixture lifecycle lacked the required None return annotation.
+- recovery-r3:fixture cleanup incorrectly assumed fully initialized models.
+- recovery-r4:fixture class identity differed across __main__/import paths and
+  missed the intended cleanup failure; corrected fixture, not product behavior.
+- recovery-r5:48 passed; final guard/list-shape changes recovery-r6:48 passed.
+- core-r1:429 ran,18 errors from the earlier fixture and2 stale no-note privacy
+  assertions. Notes now carry a credential-field canary; original no-PRIVATE
+  assertions remain and SDK redaction must satisfy them.
+- core-r2:429 passed on the corrected evidence fixtures and note-redaction cases.
+- style-docs-r4:5 lint and3 documentation checks passed after final policy fixes.
+- repository-focused-r1:15 passed (conventions, tuple posture, silent defaults).
+All logs use prefix /tmp/nmrnet-sdk076-.
+
+The earlier legacy-all-unit-r2 log contains892 passing unit tests followed by
+528 repository checks with4 failures/1 error; it is not a passing whole check.
+Accepted repository findings: add the canonical contribution container guard,
+remove obsolete private-worker Make-target test, remove unnecessary fixture tuple
+materialization and explain deterministic fixture defaults. Focused checks now
+pass. Source closure intentionally rejects uncommitted image inputs; do not
+weaken it or claim it passed on this draft.
+
+Fresh panel round1: C1 initially8, revised9 after withdrawing a deduction for
+start/close orchestration explicitly required by the brief; C2 8; C3 9; C4 9;
+C5 8; C6 initially8, revised9 after full consumer and focused repository proof.
+Accepted C2 gap: no real-checkpoint SDK-path witness yet; qualification running
+in a disposable offline retained scientific image, with pinned SDK0.7.6 and
+frozen current bindings installed only inside that throwaway container.
+Accepted C5 gap: SDK's2048-character per-note limit discards the whole scientific
+note for large admitted batches. It reports omission truthfully, but failed index,
+completed identities and observed artifacts are not retained. Desired SDK-owned
+capacity recorded in new note027; no scientific note pagination, message encoding
+or reduction of admitted128-geometry support is introduced as a workaround.
+
+Frozen panel trees/diffs: /tmp/nmrnet-sdk076-panel-wcnnsuc2/tree andtree-r2;
+source fingerprints are siblings. Live checklist excluded from blinded reviews.
+Activation/cleanup remains uncommitted under the unchanged all9+/10 gate.
+
+
+SDK0.7.6 final reassessment (blocked only on C5)
+---------------------------------------------
+Real-checkpoint boundary qualification passed in the disposable retained image
+sha256:6ad9aee418867a3dba64ef66b69d395bfb05c8ba31232610c9f5a51daa97c706.
+The writable container installed pinned0.7.6/native dependency closure offline,
+copied tree-r2 bindings, and invoked production construct_prediction through the
+actual SDK process worker. Model/scaler/dictionary loading and calculation were
+not mocked. Four reference-verified requests produced64 exact retained reference
+positions; each returned request hash matched admitted bytes. Host retirement
+and empty scratch were asserted. No deployed runtime or SDK source was modified.
+Initial r1 was a Docker mount setup error before science; r2 completed with exit0.
+
+Harness: /tmp/nmrnet-sdk076-real-checkpoint.py
+Output: /tmp/nmrnet-sdk076-real-checkpoint-r2.log
+Inputs: /tmp/nmrnet-sdk076-real-inputs (read-only copies; model trees separately
+mounted read-only from existing .work/prepared). These qualification artifacts
+are retained with the frozen packet until whole-migration handoff. The harness
+is one-off, not a maintained Make lane or final production image qualification.
+
+Final panel: C1 9, C2 revised8->9 after independent review of that actual model
+run, C3 9, C4 9, C5 8, C6 9. C5 remains mandatory: explicit large-note omission
+is truthful but loses the required scientific facts. No activation/cleanup or
+qualification-source commit is made under the unchanged all9+/10 standing gate.
+No follow-up message was sent to the SDK/ChefNMR2 worker. Desired SDK-owned
+capacity is in027. Next dependency is adequate SDK evidence capacity; then rerun
+large-batch retention and reassess C5 before final image/source-closure checks
+and committing activation/cleanup. Keep the128-geometry admission unchanged.
+
+
+Scientific failure evidence closure and final acceptance
+------------------------------------------------------
+User raised the gate to9.5+/10. Corrected the prior ownership conclusion:
+scientific evidence projection belongs to NMRNet; SDK0.7.6 already supplies the
+bounded transport, immutable observation, omission markers and protected renderer.
+No SDK change or further worker conversation was needed.
+
+ReleasedPredictionSession now prefixes one summary and at most seven groups of
+20 completed-request hashes. This covers all128 admitted geometries within SDK's
+8-note/2048-character contract. The summary unions actual artifact observations
+from completed outcomes and the failed geometry. Original exception identity,
+type and cause remain untouched; original notes follow the owned scientific
+facts. Excess original diagnostics get explicit SDK omission markers instead of
+displacing reviewed scientific facts. No private transport/reassembly machinery,
+message encoding, new retry authority or reduced geometry admission was added.
+
+New actual SDK cases: geometry128 fails after127 distinct completed requests;
+all127 ordered hashes, failedindex/count and long artifact identities survive.
+Twelve original notes exercise explicit omission while retaining every reviewed
+scientific fact and original nested cause. A later-geometry failure plus actual
+independent worker cleanup failure reaches one protected process report without
+replay. Added NMRNetSession permission revocation during backoff after old-worker
+retirement: exact ExecutionStopped identity propagates and no replacement starts.
+
+Current logs (prefix /tmp/nmrnet-sdk076-):
+- evidence-r10:50 passed (final recovery and scientific evidence cases).
+- evidence-core-r4:431 passed (final full migrated consumer).
+- evidence-unit-r1:59 prediction-input +5 lint +3 docs passed.
+- evidence-style-docs-r5:5 lint +3 docs passed on final source.
+- evidence-posture-r2:15 conventions/default/tuple checks passed; later changes
+  only add the permission case and correct historical note026.
+Earlier r8/core-r3 used a stale assertion that builtin RuntimeError would be a
+RemoteScienceError; fixed to assert the exact SDK reconstructed type. No product
+behavior weakened. Posture-r1 found a misplaced tuple annotation and an unneeded
+suppression; corrected both. Note026 now explicitly marks its0.7.5 investigation
+historical and current resolution, removing its contradiction with027.
+
+Actual native scientific failure: /tmp/nmrnet-sdk076-real-failure.py and
+real-failure-r2.log (exit0). Production constructor + SDK process worker computed
+the real H geometry, then masked C scaler bytes failed extraction identity on
+geometry2. Protected evidence retains the completed H request hash, verified
+H/dictionary artifact identities and original ValueError/message. Same host/no
+replacement, clean retirement and empty scratch were asserted. The mask existed
+only inside the disposable container; original model trees stayed read-only.
+First run lacked the parent reporter's cryptography dependency; second installed
+both pinned SDK parent/native locks offline. No SDK source or deployment changed.
+Prior successful real-model run still establishes64 exact reference positions.
+
+Frozen /tmp/nmrnet-evidence-panel-f70ggr6g/tree-r2 and sibling r2.diff/hash map
+were independently audited without live checklist/prior-score context. Final:
+C1 10; C2 10; C3 9.5; C4 9.5; C5 10; C6 9.5. Accepted and repaired: stale026,
+exact builtin failure assertion, permission revocation witness. Withdrew C1
+non-deployment deduction because deployment was explicitly outside its scope.
+No remaining in-scope mandatory condition or assessment is below9.5.
+
+Offline candidate build used a disposable committed-input snapshot; main Git was
+not committed before the gate. Source-closure1 passed and controller image built:
+sha256:ecde73881dff0adc768a15f6597d16f5fbfba53f8d083eab6c143e8506c7e201.
+Logs: evidence-source-closure.log, evidence-controller-build.log,
+evidence-controller-smoke-r3.log. Smoke used the installed controller venv,
+read-only/no-network, verified SDK0.7.6 and typed factory/contribution imports
+without torch. Earlier smoke commands accidentally used the service entrypoint
+and then base Python instead of the installed venv; neither was a source defect.
+No publication or deployment claim. Scientific image generation selection and
+connected deployment qualification remain a deployment follow-up, not hidden
+acceptance evidence. Final source fingerprint drift was empty before staging.

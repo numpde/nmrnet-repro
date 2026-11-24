@@ -53,7 +53,7 @@ class NativeFactoryTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(entered.wait(), 1)
                 self.assertFalse(factory.shutdown_ready)
                 with self.assertRaisesRegex(RuntimeError, "await active setup"):
-                    await factory.allocate_prediction(job_ref="job:example")
+                    await factory.allocate_reader()
                 with self.assertRaisesRegex(RuntimeError, "original invocation is active"):
                     await factory.settle()
                 allocation.assert_not_called()
@@ -70,11 +70,11 @@ class NativeFactoryTests(unittest.IsolatedAsyncioTestCase):
         allocation.settle.side_effect = pending_io
         with (
             patch("nmrnet_provider.native_factory.NativeOperation", return_value=allocation) as created,
-            patch("nmrnet_provider.native_factory.PredictionClient", side_effect=primary),
+            patch("nmrnet_provider.native_factory.GeometryClient", side_effect=primary),
             patch("nmrnet_provider.native_factory.assemble_attempt", new=AsyncMock()) as assembled,
         ):
             with self.assertRaises(NativeSetupFailed) as failure:
-                await factory.allocate_prediction(job_ref="job:example")
+                await factory.allocate_reader()
             self.assertIs(failure.exception.cause, primary)
             self.assertEqual(failure.exception.cleanup_failures, (("allocation I/O", pending_io),))
             self.assertEqual(factory.allocations, [allocation])
@@ -103,10 +103,10 @@ class NativeFactoryTests(unittest.IsolatedAsyncioTestCase):
         allocation.settle.side_effect = pending_io
         with (
             patch("nmrnet_provider.native_factory.NativeOperation", return_value=allocation),
-            patch("nmrnet_provider.native_factory.PredictionClient") as client,
+            patch("nmrnet_provider.native_factory.GeometryClient") as client,
             self.assertRaises(NativeSetupFailed) as failure,
         ):
-            await factory.allocate_prediction(job_ref="job:example")
+            await factory.allocate_reader()
         self.assertIs(failure.exception.cause, primary)
         self.assertEqual(
             failure.exception.cleanup_failures,
@@ -115,7 +115,7 @@ class NativeFactoryTests(unittest.IsolatedAsyncioTestCase):
                 ("allocation I/O", pending_io),
             ),
         )
-        self.assertEqual("job:example", failure.exception.job_ref)
+        self.assertIsNone(failure.exception.job_ref)
         self.assertEqual(factory.allocations, [allocation])
         self.assertFalse(factory.shutdown_ready)
         self.assertNotIn("PRIVATE_", str(failure.exception))
@@ -265,9 +265,9 @@ class NativeFactoryTests(unittest.IsolatedAsyncioTestCase):
         with (
             patch("nmrnet_provider.native_factory.NativeOperation", return_value=allocation),
             patch.object(allocation, "start", new=AsyncMock(return_value=(object(), writer))),
-            patch("nmrnet_provider.native_factory.PredictionClient", side_effect=primary),
+            patch("nmrnet_provider.native_factory.GeometryClient", side_effect=primary),
         ):
-            task = asyncio.create_task(factory.allocate_prediction(job_ref="job:example"))
+            task = asyncio.create_task(factory.allocate_reader())
             async with asyncio.timeout(2):
                 await entered.wait()
                 task.cancel()
@@ -277,7 +277,7 @@ class NativeFactoryTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(factory.last_failure.cause, primary)
         self.assertIs(factory.last_failure.interruption_cause, prior)
         self.assertEqual(factory.last_failure.cleanup_failures, (("native retirement", observed[0]),))
-        self.assertEqual("job:example", factory.last_failure.job_ref)
+        self.assertIsNone(factory.last_failure.job_ref)
 
     def factory(self, *, seconds):
         return NativeAttemptFactory(
@@ -321,13 +321,13 @@ class NativeFactoryTests(unittest.IsolatedAsyncioTestCase):
             patch("nmrnet_provider.native_factory.NativeOperation", return_value=allocation),
             self.assertRaises(asyncio.CancelledError) as failure,
         ):
-            await factory.allocate_prediction(job_ref="job:example")
+            await factory.allocate_reader()
         self.assertIs(failure.exception, interrupted)
         self.assertIs(interrupted.__cause__, factory.last_failure)
         self.assertIs(factory.last_failure.interruption_cause, original)
         self.assertEqual(factory.last_failure.cleanup_failures, (("native retirement", cleanup),))
         self.assertNotIn("PRIVATE_", str(factory.last_failure))
-        self.assertEqual("job:example", factory.last_failure.job_ref)
+        self.assertIsNone(factory.last_failure.job_ref)
         with self.assertRaises(asyncio.CancelledError):
             await factory.settle()
-        self.assertEqual("job:example", factory.last_failure.job_ref)
+        self.assertIsNone(factory.last_failure.job_ref)

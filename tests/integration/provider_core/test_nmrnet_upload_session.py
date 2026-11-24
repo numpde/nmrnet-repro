@@ -28,6 +28,7 @@ from tests.fakes.job_input import facts, response
 from tests.fakes.tls_peer import TlsPeer
 from tests.fakes.uploads import UPLOAD_REF, encoded, grant, member, membership
 from tests.integration.nmrnet.retirement_ports import retire_worker_channel
+from tests.integration.nmrnet.session_ports import RecordingPredictionCall
 
 from nmrnet_provider.input_preparation import InputPreparation
 from nmrnet_provider.session import NMRNetSession
@@ -213,7 +214,7 @@ class UploadSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(self.reader.closed and self.reader.observed)
         self.assertTrue(all(transport.retirement_confirmed for transport in self.source_transports))
         self.assertEqual((), self.claims.live_owners())
-        self.assertEqual(body, self.delivery.items[0].body)
+        self.assertEqual(body, self.delivery.delivery_outcomes[0].body)
         content = base64.b64decode(json.loads(body)["canonical_result_base64"], validate=True)
         result = json.loads(content)
         self.result_content = content
@@ -262,11 +263,10 @@ class UploadSessionTests(unittest.IsolatedAsyncioTestCase):
                 seconds=10,
             )
             session = NMRNetSession(
-                allocate_prediction=AsyncMock(return_value=(self.worker, self.host, self.runtime)),
+                prediction=RecordingPredictionCall(AsyncMock(return_value=(self.worker, self.host, self.runtime))),
                 execution_identity={"image_id": "fixture"},
                 selected_artifacts=self.artifacts,
                 input_preparation=preparation,
-                max_retries=0,
             )
             recovery_scope = replace(scope(), api_origin=peer.origin)
             self.claims = AttemptClaims.live()
@@ -310,8 +310,8 @@ class UploadSessionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIs(type(accepted), DeliveryAcceptedCheckpoint)
                 self.assertEqual((), self.claims.live_owners())
                 self.assertTrue(controller.shutdown_ready)
-                self.assertEqual(1, len(self.delivery.items))
-                item = self.delivery.items[0]
+                self.assertEqual(1, len(self.delivery.delivery_outcomes))
+                item = self.delivery.delivery_outcomes[0]
                 self.assertEqual(item.body_sha256, accepted.selection.body_sha256)
                 evidence = json.loads(self.scientific_evidence.content)
                 self.assertEqual(evidence["geometries"], list(self.native_outcomes))

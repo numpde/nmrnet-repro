@@ -24,7 +24,7 @@ class BoundNativeChildTests(unittest.IsolatedAsyncioTestCase):
             (b"C 0 0 0\nH 0 1.09 0\n", [0, 1.09, 0]),
         ):
             operation = NativeOperation(
-                role="reader", endpoint=runner.path, operation_seconds=2, observation_seconds=0.4, on_notice=Mock()
+                role="reader", endpoint=runner.socket_path, operation_seconds=2, observation_seconds=0.4, on_notice=Mock()
             )
             reader, writer = await operation.start()
             client = GeometryClient(reader, writer, allocation=operation.allocation, operation_seconds=2)

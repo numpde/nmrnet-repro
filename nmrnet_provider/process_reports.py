@@ -31,8 +31,6 @@ from nmrnet_provider.session import (
 from nmrnet_provider.smiles import ConformerShortfall
 from nmrnet_provider.smiles_protocol import ConformerOutputLimit
 from nmrnet_provider.worker_client import (
-    ModelCallFailed,
-    PredictionExecutionFailed,
     WorkerExchangeTimedOut,
     WorkerReportedFailure,
     WorkerResultRejected,
@@ -107,10 +105,8 @@ def _safe_owner_details(error):
         ConformerOutputLimit,
         ModelReportedInputProblem,
         WorkerReportedFailure,
-        PredictionExecutionFailed,
-        ModelCallFailed,
-        WorkerExchangeTimedOut,
         WorkerResultRejected,
+        WorkerExchangeTimedOut,
         WorkerProtocolError,
         InputRejected,
         InputWorkerCallLimit,
@@ -120,8 +116,6 @@ def _safe_owner_details(error):
     details = {"message": str(error)}
     if type(error) is WorkerExchangeTimedOut:
         details["send_started"] = error.send_started
-    if type(error) is ModelCallFailed and error.retry_not_started is not None:
-        details["retry_not_started"] = error.retry_not_started
     if type(error) is ProviderProcessFailed:
         details["requires_host_retirement"] = error.requires_host_retirement
     if type(error) is NativeSetupFailed and type(error.job_ref) is str:
@@ -241,21 +235,7 @@ def _describe_scientific_owner(current, text, diagnostic_window):
             "diagnostic_sha256": hashlib.sha256(encoded).hexdigest(),
             "diagnostic_utf8_bytes": len(encoded),
         }
-        try:
-            reply = json.loads(current.diagnostic)
-        except (ValueError, RecursionError):
-            evidence["worker_reply"]["shape_available"] = False
-        else:
-            if type(reply) is dict:
-                kind, result = reply.get("kind"), reply.get("result")
-                # silent-defaults: allow-contract -- Project only recognized worker reply kinds; unfamiliar values remain identified by the retained reply's hash and byte length without exposing arbitrary payload text.
-                evidence["worker_reply"]["kind"] = (
-                    kind if kind in ("result", "failure", "execution_failed", "model_call_failed") else "unrecognized"
-                )
-                evidence["worker_reply"]["result_is_list"] = type(result) is list
-                if type(result) is list:
-                    evidence["worker_reply"]["result_count"] = len(result)
-    if type(current) in (WorkerReportedFailure, PredictionExecutionFailed, ModelCallFailed):
+    if type(current) is WorkerReportedFailure:
         evidence["native_worker_reported_diagnostic"] = diagnostic_window(current.diagnostic)
     if type(current) is InputRejected and current.diagnostic is not None:
         evidence["input_rejection_diagnostic"] = diagnostic_window(current.diagnostic)

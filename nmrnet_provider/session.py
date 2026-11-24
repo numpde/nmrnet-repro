@@ -2,7 +2,8 @@
 
 The protocol owner is provider_core.analysis.AnalysisSession. Core owns current
 server observations, execution entry, terminal choice and delivery handoff.
-This binding owns the scientific handle, result admission and worker cleanup.
+This binding owns prepared scientific input and result admission; the SDK owns
+worker startup, recovery and retirement.
 The required preparation owner supplies admitted sources and owns their cleanup.
 """
 
@@ -14,16 +15,15 @@ import asyncio
 import copy
 import hashlib
 import json
-import math
 from dataclasses import dataclass
 from enum import Enum, auto
 
+from nmrnet_inference.prediction_contribution import PredictionBatch
 from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.input_preparation import PreparationRetirementFailed
 from nmrnet_provider.native_session import NativeWorkerExited
 from nmrnet_provider.prepared_input import GeneratedJobInput, PreparedJobInput
 from nmrnet_provider.result import RESULT_SCHEMA_ID, ResultCapacityExceeded, ResultPlan
-from nmrnet_provider.worker_client import ModelCallFailed, WorkerExchangeTimedOut, WorkerResultRejected
 from provider_core.analysis import (
     AnalysisFailure,
     AnalysisOutcomeUnresolved,
@@ -32,8 +32,8 @@ from provider_core.analysis import (
     PreparedAnalysis,
 )
 from provider_core.attempt_record import AcknowledgedAttempt, LocalExecutionPhase, ProtectedEvidence
+from provider_core.execution import ExecutionStopped
 from provider_core.validation.upstream.nmr.v1.job_input import VerifiedJobInput
-from provider_core.task_boundary import contain_task_exit
 
 
 class ResultAssemblyFailed(RuntimeError):
@@ -158,42 +158,22 @@ class _PreparedExecution:
 class NMRNetSession:
     """A single-use session created before preparation acquires worker resources.
 
-    Composition supplies a Job-bound allocator used only after input succeeds.
-    Its returned runtime is observed at acquisition. Metadata is copied so later
-    caller mutation cannot alter result planning. This object has no API
+    Composition supplies an unstarted SDK prediction owner, started only after
+    input succeeds. Its runtime evidence is captured at startup. Metadata is copied
+    so later caller mutation cannot alter result planning. This object has no API
     credentials or publication authority.
     """
 
     def __init__(
         self,
         *,
-        allocate_prediction,
+        prediction,
         execution_identity,
         selected_artifacts,
         input_preparation,
-        on_prediction_failure=None,
-        max_retries,
-        prediction_seconds=None,
     ):
-        if not callable(allocate_prediction):
-            raise ValueError("Scientific session requires a prediction allocation owner.")
-        if type(max_retries) is not int or max_retries not in (0, 1):
-            raise ValueError("Scientific session permits zero or one prediction retry.")
-        if max_retries and (
-            type(prediction_seconds) not in (int, float)
-            or not prediction_seconds > 0
-            or not math.isfinite(2 * prediction_seconds)
-        ):
-            raise ValueError("Prediction retry requires a finite positive prediction deadline.")
-        self._max_retries = max_retries
-        self._prediction_seconds = prediction_seconds
-        self._allocate_prediction = allocate_prediction
-        self._worker = self._retirement = None
-        self._prediction_retirement_task = None
-        self._prediction_setup = None
+        self._prediction = prediction
         self._input_preparation = input_preparation
-        self._on_prediction_failure = on_prediction_failure
-        self._prediction_pending = False
         self._acknowledged = None
         self._facts = copy.deepcopy(
             {
@@ -234,11 +214,15 @@ class NMRNetSession:
             raise ValueError("Input preparation finished after retirement began; scientific dispatch is blocked.")
         if type(prepared) not in (PreparedJobInput, GeneratedJobInput):
             raise TypeError("Scientific preparation requires the input owner's frozen supplied or generated geometry collection.")
-        try:
-            report_condition.require_execution()
-            self._facts["runtime_expectations"] = await self._acquire_prediction(_Phase.PREPARING)
-        except NativeWorkerExited as cause:
-            raise self._worker_crash(cause, cause=cause) from None
+        report_condition.require_execution()
+        await self._prediction.start()
+        if self._phase is not _Phase.PREPARING:
+            raise ValueError("Scientific startup finished after retirement began; prediction dispatch is blocked.")
+        runtime = self._prediction.runtime_identity
+        self._facts["runtime_expectations"] = {
+            "python": runtime.python,
+            "installed_distributions": runtime.installed_distributions,
+        }
         try:
             plan = ResultPlan(
                 prepared,
@@ -260,10 +244,10 @@ class NMRNetSession:
         # Core binds this identity to the live Attempt before execute(). Keep
         # the admitted bytes here so the worker receives that same preparation.
         if type(prepared) is GeneratedJobInput:
-            # repo-check: allow-tuple-generator -- PredictionClient.prepare requires a tuple of exact bytes; retain the generated batch for execution; proof=tests/integration/provider_core/normative/test_nmrnet_smiles_session.py::SmilesSessionTests.test_generated_batch_keeps_order_and_diagnostics_through_one_prediction_path
+            # repo-check: allow-tuple-generator -- PredictionBatch requires a tuple of exact bytes; retain the generated batch for execution; proof=tests/integration/provider_core/normative/test_nmrnet_smiles_session.py::SmilesSessionTests.test_generated_batch_keeps_order_and_diagnostics_through_one_prediction_path
             requests = tuple(item.request_bytes for item in prepared.generated.conformers)
         else:
-            # repo-check: allow-tuple-generator -- PredictionClient.prepare requires a tuple of exact bytes; retain the supplied batch for execution; proof=tests/integration/provider_core/test_nmrnet_session.py::NMRNetSessionTests.test_preparation_owner_supplies_one_ordered_batch_and_retires_with_session
+            # repo-check: allow-tuple-generator -- PredictionBatch requires a tuple of exact bytes; retain the supplied batch for execution; proof=tests/integration/provider_core/test_nmrnet_session.py::NMRNetSessionTests.test_preparation_owner_supplies_one_ordered_batch_and_retires_with_session
             requests = tuple(geometry.request_bytes for geometry in prepared.geometries)
         self._prepared = _PreparedExecution(handle, requests, plan)
         self._phase = _Phase.PREPARED
@@ -296,7 +280,18 @@ class NMRNetSession:
         prepared = self._prepared
         self._prepared = None
         self._phase = _Phase.EXECUTING
-        result = await self._predict(prepared.requests, report_condition.require_execution)
+        try:
+            result = await self._prediction(
+                scientific_input=PredictionBatch(requests=prepared.requests),
+                require_execution=report_condition.require_execution,
+            )
+            result = result.outcomes
+        except ExecutionStopped:
+            raise
+        except Exception as cause:
+            # A worker exception establishes no reviewed public scientific
+            # failure; retain the Attempt and its original SDK evidence
+            raise AnalysisOutcomeUnresolved("NMRNet did not return a complete prediction result") from cause
         try:
             if self._phase is not _Phase.EXECUTING:
                 raise ValueError("Scientific result arrived after retirement began; it cannot be accepted.")
@@ -313,143 +308,13 @@ class NMRNetSession:
         self._phase = _Phase.FINISHED
         return AnalysisSuccess(RESULT_SCHEMA_ID, content, evidence)
 
-    def _require_prediction_active(self, require_execution):
-        if self._phase is not _Phase.EXECUTING:
-            raise ValueError("Scientific retirement has begun; prediction dispatch is blocked.")
-        require_execution()
-
-    async def _predict(self, requests, require_execution):
-        """Execute the frozen batch, retaining original owners across a permitted retry."""
-        try:
-            if not self._max_retries:
-                return await self._predict_once(requests, require_execution)
-            deadline = asyncio.get_running_loop().time() + 2 * self._prediction_seconds
-            try:
-                async with asyncio.timeout_at(deadline):
-                    return await self._predict_once(requests, require_execution)
-            # silent-defaults: allow-exception-outcome -- Only an exact ModelCallFailed enters the bounded retry, retaining the first failure through retirement and replacement.
-            except ModelCallFailed as first:
-                if type(first) is not ModelCallFailed:
-                    raise
-                return await self._retry_prediction(requests, first, deadline, require_execution)
-        except NativeWorkerExited as cause:
-            raise self._worker_crash(cause, cause=cause) from None
-
-    async def _retry_prediction(self, requests, first, deadline, require_execution):
-        self._require_prediction_active(require_execution)
-        failures = await self._retire_prediction(self._worker, self._retirement)
-        if failures:
-            try:
-                self._raise_retirement_failure(failures)
-            except asyncio.CancelledError as cleanup:
-                previous = cleanup.__cause__
-                raise cleanup from BaseExceptionGroup("Prediction and retirement interruption", (first, previous))
-            except Exception as cleanup:
-                raise BaseExceptionGroup("Prediction and its retirement both failed", (first, cleanup)) from None
-        self._require_prediction_active(require_execution)
-        if asyncio.get_running_loop().time() >= deadline:
-            first.retry_not_started = "The execution budget expired during worker retirement."
-            raise first
-        self._worker = self._retirement = self._prediction_retirement_task = None
-        acquisition_budget = asyncio.timeout_at(deadline)
-        try:
-            async with acquisition_budget:
-                runtime = await self._acquire_prediction(_Phase.EXECUTING)
-        except NativeWorkerExited:
-            raise
-        except asyncio.CancelledError as interruption:
-            previous = interruption.__cause__
-            if previous is None:
-                raise interruption from first
-            raise interruption from BaseExceptionGroup("Prediction and replacement interruption", (first, previous))
-        except TimeoutError as acquisition:
-            cancelled = acquisition.__cause__
-            if acquisition_budget.expired() and isinstance(cancelled, asyncio.CancelledError) and cancelled.__cause__ is None:
-                first.retry_not_started = "The execution budget expired during replacement setup."
-                raise first from acquisition
-            raise ExceptionGroup("Prediction failed and replacement could not be acquired", (first, acquisition)) from None
-        except Exception as acquisition:
-            raise BaseExceptionGroup("Prediction failed and replacement could not be acquired", (first, acquisition)) from None
-        if runtime != self._facts["runtime_expectations"]:
-            raise ValueError("Cannot retry prediction: replacement runtime differs from the admitted runtime.") from first
-        self._require_prediction_active(require_execution)
-        if asyncio.get_running_loop().time() >= deadline:
-            first.retry_not_started = "The execution budget expired during replacement setup."
-            raise first
-        preparation_budget = asyncio.timeout_at(deadline)
-        try:
-            async with preparation_budget:
-                worker_handle = await self._worker.prepare(requests)
-        except TimeoutError as preparation:
-            cancelled = preparation.__cause__
-            if preparation_budget.expired() and isinstance(cancelled, asyncio.CancelledError) and cancelled.__cause__ is None:
-                first.retry_not_started = "The execution budget expired during replacement preparation."
-                raise first from preparation
-            raise ExceptionGroup("Prediction failed and replacement preparation failed", (first, preparation)) from None
-        self._require_prediction_active(require_execution)
-        if asyncio.get_running_loop().time() >= deadline:
-            first.retry_not_started = "The execution budget expired during replacement preparation."
-            raise first
-        if self._on_prediction_failure is not None:
-            self._on_prediction_failure(first, self._acknowledged)
-        self._require_prediction_active(require_execution)
-        if asyncio.get_running_loop().time() >= deadline:
-            first.retry_not_started = "The execution budget expired before retry dispatch."
-            raise first
-        async with asyncio.timeout_at(deadline):
-            return await self._execute_prediction(worker_handle, first_failure=first)
-
-    async def _predict_once(self, requests, require_execution):
-        self._require_prediction_active(require_execution)
-        worker_handle = await self._worker.prepare(requests)
-        self._require_prediction_active(require_execution)
-        return await self._execute_prediction(worker_handle)
-
-    async def _execute_prediction(self, worker_handle, *, first_failure=None):
-        try:
-            return await self._worker.execute(worker_handle)
-        except WorkerExchangeTimedOut as cause:
-            if type(cause) is not WorkerExchangeTimedOut or not cause.send_started:
-                raise
-            timeout = cause.__cause__
-            if timeout is not None:
-                interruption = timeout.__cause__
-                if (
-                    type(timeout) is not TimeoutError
-                    or type(interruption) is not asyncio.CancelledError
-                    or interruption.__cause__ is not None
-                    or (interruption.__context__ is not None and interruption.__context__ is not first_failure)
-                ):
-                    raise
-            raise AnalysisOutcomeUnresolved(
-                "Prediction was sent, but its response was not confirmed before the exchange deadline."
-            ) from cause
-        except WorkerResultRejected as cause:
-            if type(cause) is not WorkerResultRejected:
-                raise
-            raise AnalysisOutcomeUnresolved(
-                "Prediction returned a reply that could not be admitted as a complete result."
-            ) from cause
-        except (asyncio.IncompleteReadError, BrokenPipeError, ConnectionResetError) as cause:
-            if (
-                type(cause) not in (asyncio.IncompleteReadError, BrokenPipeError, ConnectionResetError)
-                or cause.__cause__ is not None
-                or (cause.__context__ is not None and cause.__context__ is not first_failure)
-            ):
-                raise
-            raise AnalysisOutcomeUnresolved("Prediction's connection ended before its response was confirmed.") from cause
-
     def _worker_crash(self, failure, *, cause):
-        if self._phase is _Phase.PREPARING:
-            phase = "preparing"
-        elif self._phase is _Phase.EXECUTING:
-            phase = "running"
-        else:
-            raise ValueError("Native exit arrived outside active scientific preparation or execution.") from failure
+        if self._phase is not _Phase.PREPARING:
+            raise ValueError("Native source exit arrived outside active input preparation.") from failure
         runner = failure.runner
         return ObservedWorkerCrash.from_session(
             self._acknowledged,
-            phase=phase,
+            phase="preparing",
             owner=self,
             runner=runner,
             evidence=_evidence(
@@ -464,23 +329,8 @@ class NMRNetSession:
             cause=cause,
         )
 
-    async def _acquire_prediction(self, phase):
-        self._prediction_pending = True
-        try:
-            worker, retirement, runtime = await self._allocate_prediction()
-            # No await separates handoff from adoption. Even a late return after
-            # retirement began remains owned here and must be retired later.
-            self._worker, self._retirement = worker, retirement
-            if self._phase is not phase:
-                raise ValueError("Prediction acquisition finished after retirement began; scientific dispatch is blocked.")
-            return copy.deepcopy(runtime)
-        except NativeWorkerExited as cause:
-            self._prediction_setup = cause.native_operation
-            raise
-        finally:
-            self._prediction_pending = False
-
     async def retire(self):
+        """Retire input resources and the SDK-owned prediction process independently."""
         if self._phase is _Phase.RETIRED:
             return
         self._phase = _Phase.RETIRING
@@ -488,44 +338,15 @@ class NMRNetSession:
         failures = []
         try:
             await self._input_preparation.retire()
-        except (Exception, asyncio.CancelledError) as cause:
+        except (Exception, asyncio.CancelledError, BaseExceptionGroup) as cause:
             failures.append(("input_retirement", cause))
-        if self._prediction_setup is not None:
-            try:
-                await self._prediction_setup.retire()
-            except (Exception, asyncio.CancelledError) as cause:
-                failures.append(("prediction_setup_retirement", cause))
-            else:
-                self._prediction_setup = None
-        worker, retirement = self._worker, self._retirement
-        if retirement is not None:
-            failures.extend(await self._retire_prediction(worker, retirement, retry=True))
-        if (
-            self._prediction_pending
-            or self._prediction_setup is not None
-            or self._worker is not worker
-            or self._retirement is not retirement
-        ):
-            failures.append(
-                (
-                    "prediction_acquisition",
-                    RuntimeError(
-                        "Prediction acquisition changed or is still completing its handoff; settle the current worker before confirming retirement."
-                    ),
-                )
-            )
+        try:
+            await self._prediction.close()
+        except (Exception, asyncio.CancelledError, BaseExceptionGroup) as cause:
+            failures.append(("prediction_retirement", cause))
         if failures:
             self._raise_retirement_failure(failures)
         self._phase = _Phase.RETIRED
-
-    # silent-defaults: allow-contract -- Join the original prediction retirement task; only final session retirement may retry a failed cleanup task.
-    async def _retire_prediction(self, worker, retirement, *, retry=False):
-        task = self._prediction_retirement_task
-        failed = task is not None and task.done() and (task.cancelled() or task.exception() is not None or bool(task.result()))
-        if task is None or (retry and failed):
-            task = asyncio.create_task(contain_task_exit(retirement.retire_channel, worker))
-            self._prediction_retirement_task = task
-        return await asyncio.shield(task)
 
     def _raise_retirement_failure(self, failures):
         self.last_retirement_failure = SessionRetirementFailed(failures)

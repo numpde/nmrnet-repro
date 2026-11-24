@@ -6,9 +6,6 @@ override .DEFAULT_GOAL := help
 .PHONY: packages/base-images/python/download
 .PHONY: test/unit/prediction-input test/unit/baseline-prepare test/unit/baseline-run test/unit/baseline-launcher
 .PHONY: test/unit/provider test/unit/provider/pdb test/unit/provider/mol2
-.PHONY: test/unit/provider/worker
-test/unit/provider/worker:
-	bash tools/container.sh $@
 .PHONY: test/unit/provider-geometry-worker
 .PHONY: test/unit/smiles-protocol test/unit/smiles-worker
 
@@ -33,9 +30,6 @@ test/unit/smiles-worker:
 .PHONY: test/integration/provider-core/lifecycle
 .PHONY: test/integration/provider-core
 
-.PHONY: test/integration/provider/prediction-crash
-test/integration/provider/prediction-crash:
-	bash tools/prediction_crash_qualification.sh
 
 .PHONY: test/integration/rdkit-runtime
 .PHONY: geometry/image/build
@@ -369,8 +363,6 @@ help:
 		'make test/integration/sdf-reader        Check selected SDF records and all-or-nothing reading in the recorded RDKit image.' \
 		'make test/integration/native-geometry-worker Check real MOL/SDF parsing across the private worker channel in the recorded RDKit image.' \
 		'make test/integration/provider-core/runner Test native task cancellation and lost-control recovery offline.' \
-		'make test/unit/provider/worker Test prediction worker framing and exchange failures.' \
-		'make test/integration/provider/prediction-crash Opt in to one kernel OOM, one worker_crashed FAIL and no prediction retry.' \
 		'make test/integration/provider-core/prepared-identity Test retained inputs across real consumer sessions.' \
 		'make test/integration/provider-core/smiles Test Job-bound SMILES choices with installed core.' \
 		'make test/integration/provider-core/pasted Test exact pasted Job coordinates, units and source mapping.' \
@@ -435,11 +427,9 @@ help:
 		'make baseline/prepare                  Prepare two intact labelled records per element offline.' \
 		'make baseline/run RUN_ID=run-1 LABEL_ATOL=0.0001 ATOL=0 RTOL=0  Execute and verify the reference offline.' \
 		'make prediction/tensor-parity           Compare label-free inputs with four upstream reference records offline.' \
-		'make prediction/worker-parity           Compare released-model worker output with direct and reference results offline.' \
-		'make prediction/worker-parity/batch     Compare batch predictions with the direct callable offline.' \
 		'make prediction/model-parity            Load real released models and compare reference predictions offline.' \
 		'make prediction/model-parity/state      Compare actual loaded H/C tensors with verified checkpoint state offline.' \
-		'make prediction/qualify                 Compare tensors, released-model predictions and worker results offline.'
+		'make prediction/qualify                 Compare tensors and released-model predictions offline.'
 
 packages/base-images/python/download:
 	bash tools/container.sh download-base-image
@@ -635,18 +625,9 @@ prediction/model-parity:
 prediction/model-parity/state:
 	bash tools/baseline.sh state-parity
 
-.PHONY: prediction/worker-parity
-.PHONY: prediction/worker-parity/batch
-prediction/worker-parity:
-	bash tools/baseline.sh worker-parity
-
-prediction/worker-parity/batch:
-	bash tools/baseline.sh batch-worker-parity
-
 prediction/qualify:
 	$(MAKE) prediction/tensor-parity
 	$(MAKE) prediction/model-parity
-	$(MAKE) prediction/worker-parity
 
 .PHONY: test/unit/bond-distances
 test/unit/bond-distances:

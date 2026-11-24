@@ -32,8 +32,8 @@ from nmrnet_provider.upload_archive import inspect_upload, select_member
 from nmrnet_provider.xyz import prepare_xyz
 from provider_core.chat_errors import ChatFailed
 from provider_core.interpreter import InterpretationFailed, ModelReportedInterpretationProblem
-from provider_core.validation.upstream.nmr.v1.upload_response import UploadMember, UploadSet
 from provider_core.uploads import VerifiedUpload
+from provider_core.validation.upstream.nmr.v1.upload_response import UploadMember, UploadSet
 
 
 class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):

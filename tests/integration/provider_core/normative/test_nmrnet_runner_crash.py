@@ -9,7 +9,6 @@ import json
 import sys
 import unittest
 from dataclasses import replace
-from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -18,18 +17,18 @@ from tests.fakes.attempts import observation, progress_response, start_response
 from tests.fakes.checkpoint_execution import RecordingDelivery
 from tests.fakes.job_input import facts, response
 from tests.fakes.runner import RunningSupervisor
+from tests.integration.nmrnet.session_ports import RecordingPredictionCall
 from tests.integration.nmrnet.smiles_ports import SessionPorts
 
 from nmrnet_provider.geometry_client import GeometryClient
 from nmrnet_provider.native_factory import NativeAttemptFactory, NativePolicy
 from nmrnet_provider.native_session import NativeOperation, NativeWorkerExited
 from nmrnet_provider.session import NMRNetSession
-from nmrnet_provider.worker_client import ModelCallFailed
 from provider_core.controller import AttemptController, LiveStartPolicy
 from provider_core.execution import ConditionRecovery, ObservationRecovery
-from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 from provider_core.ownership import AttemptClaims
 from provider_core.producer_checkpoint import DeliveryAcceptedCheckpoint
+from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 
 PARTIAL_REPLY_CHILD = r"""
 import argparse, socket
@@ -52,75 +51,8 @@ with socket.socket(fileno=args.session_fd) as channel:
     raise SystemExit(17)
 """
 
-MODEL_FAILURE_CHILD = r"""
-import argparse, json, socket
-parser = argparse.ArgumentParser()
-parser.add_argument('--session-fd', type=int)
-parser.add_argument('--lease-fd', type=int)
-parser.add_argument('--operation')
-args = parser.parse_args()
-with socket.socket(fileno=args.session_fd) as channel:
-    def receive(size):
-        result = b''
-        while len(result) < size:
-            part = channel.recv(size - len(result))
-            if not part: raise SystemExit(29)
-            result += part
-        return result
-    def send(document):
-        raw = json.dumps(document, separators=(',', ':')).encode()
-        channel.sendall(len(raw).to_bytes(4, 'big') + raw)
-    send({'kind': 'startup', 'allocation': args.operation, 'runtime': {'python': 'fixture'}})
-    request = json.loads(receive(int.from_bytes(receive(4), 'big')))
-    assert request['operation'] == 'prepare'
-    send({'kind': 'prepared', 'allocation': args.operation, 'token': 'a' * 32, 'declaration_sha256': 'd' * 64})
-    request = json.loads(receive(int.from_bytes(receive(4), 'big')))
-    assert request['operation'] == 'execute'
-    send({'kind': 'model_call_failed', 'allocation': args.operation, 'diagnostic': 'authored model-call failure'})
-"""
-
 
 class NativeCrashTests(unittest.IsolatedAsyncioTestCase):
-    async def test_two_native_model_failures_preserve_both_causes_and_retire_both_children(self):
-        ports, claims = SessionPorts(), AttemptClaims.live()
-        runner = RunningSupervisor(role="prediction", worker_argv=[sys.executable, "-c", MODEL_FAILURE_CHILD])
-        self.addCleanup(runner.close)
-        factory = self.factory(ports, claims)
-        factory.execution_identity["prediction_declaration_sha256"] = "d" * 64
-        operations = []
-        notices = []
-
-        def operation(**arguments):
-            owned = NativeOperation(**(arguments | {"endpoint": runner.path}))
-            operations.append(owned)
-            return owned
-
-        session = NMRNetSession(
-            allocate_prediction=partial(factory.allocate_prediction, job_ref=ports.instructions.job_ref),
-            execution_identity={"image_id": "fixture"},
-            selected_artifacts=ports.worker.artifacts,
-            input_preparation=ports.preparation,
-            max_retries=1,
-            prediction_seconds=2,
-            on_prediction_failure=lambda failure, _attempt: notices.append(failure),
-        )
-        with patch("nmrnet_provider.native_factory.NativeOperation", side_effect=operation):
-            try:
-                prepared = await session.prepare(ports.acknowledged, ports.instructions, report_condition=Mock())
-                with self.assertRaises(ModelCallFailed) as caught:
-                    await session.execute(prepared, report_condition=Mock())
-            finally:
-                await session.retire()
-        self.assertEqual(1, len(notices))
-        self.assertIsInstance(notices[0], ModelCallFailed)
-        self.assertIsNot(caught.exception, notices[0])
-        self.assertIs(caught.exception.__context__, notices[0])
-        self.assertEqual("authored model-call failure", caught.exception.diagnostic)
-        self.assertEqual(2, len(operations))
-        self.assertNotEqual(operations[0].allocation, operations[1].allocation)
-        self.assertTrue(all(item._retirement.done() for item in operations))
-        self.assertTrue(factory.shutdown_ready)
-
     def factory(self, ports, claims):
         return NativeAttemptFactory(
             admission_stopping=asyncio.Event(),
@@ -166,7 +98,7 @@ class NativeCrashTests(unittest.IsolatedAsyncioTestCase):
 
     async def startup_failure(self, *, hold_cleanup):
         ports, claims, stopping, retry = SessionPorts(), AttemptClaims.live(), asyncio.Event(), Mock()
-        runner = RunningSupervisor(role="prediction", worker_argv=[sys.executable, "-c", "raise SystemExit(17)"])
+        runner = RunningSupervisor(role="reader", worker_argv=[sys.executable, "-c", "raise SystemExit(17)"])
         self.addCleanup(runner.close)
         cleanup_entered, release = asyncio.Event(), asyncio.Event()
         if not hold_cleanup:
@@ -180,17 +112,20 @@ class NativeCrashTests(unittest.IsolatedAsyncioTestCase):
                 await super().retire()
 
         def operation(**arguments):
-            owned = HeldCleanup(**(arguments | {"endpoint": runner.path}))
+            owned = HeldCleanup(**(arguments | {"endpoint": runner.socket_path}))
             operations.append(owned)
             return owned
 
         factory = self.factory(ports, claims)
+
+        async def choose(_instructions, capability):
+            await capability.prepare_pasted(source_text="H 0 0 0\n", source_format="table", source_unit="angstrom")
+
         session = NMRNetSession(
-            allocate_prediction=partial(factory.allocate_prediction, job_ref=ports.instructions.job_ref),
+            prediction=RecordingPredictionCall(AsyncMock(side_effect=AssertionError("Prediction must not start"))),
             execution_identity={"image_id": "fixture"},
             selected_artifacts=ports.worker.artifacts,
-            input_preparation=ports.preparation,
-            max_retries=0,
+            input_preparation=ports.owner(choose, allocate_reader=factory.allocate_reader),
         )
         controller, transport, delivery = self.controller(ports, session, claims, stopping, retry)
         with patch("nmrnet_provider.native_factory.NativeOperation", side_effect=operation):
@@ -204,15 +139,15 @@ class NativeCrashTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(cleanup_entered.wait(), 1)
                     self.assertFalse(controller.shutdown_ready)
                     self.assertTrue(claims.owns_job(ports.pending.scope, ports.instructions.job_ref))
-                self.assertEqual("worker_crashed", json.loads(delivery.items[0].body)["failure_code"])
-                self.assertIn("exit status 17", json.loads(delivery.items[0].body)["failure_message"])
+                self.assertEqual("worker_crashed", json.loads(delivery.delivery_outcomes[0].body)["failure_code"])
+                self.assertIn("return_code = 17", json.loads(delivery.delivery_outcomes[0].body)["failure_message"])
             finally:
                 release.set()
                 accepted = await asyncio.wait_for(task, 3)
         self.assertIs(type(accepted), DeliveryAcceptedCheckpoint)
         self.assertTrue(controller.shutdown_ready)
         self.assertEqual((), claims.live_owners())
-        self.assertEqual(1, len(delivery.items))
+        self.assertEqual(1, len(delivery.delivery_outcomes))
         self.assertEqual(4, len(transport.calls))
         retry.assert_not_called()
         crash = controller.operation.observed_crash
@@ -222,7 +157,7 @@ class NativeCrashTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("preparing", crash.phase)
         self.assertEqual(17, crash.native_exit.returncode)
 
-    async def test_prediction_exit_before_startup_document_reports_once(self):
+    async def test_reader_exit_before_request_reports_once(self):
         await self.startup_failure(hold_cleanup=False)
 
     async def test_report_reaches_delivery_while_failed_startup_grant_still_needs_cleanup(self):
@@ -245,7 +180,7 @@ class NativeCrashTests(unittest.IsolatedAsyncioTestCase):
                 await super().retire()
 
         def operation(**arguments):
-            return HeldCleanup(**(arguments | {"endpoint": runner.path}))
+            return HeldCleanup(**(arguments | {"endpoint": runner.socket_path}))
 
         async def choose(_instructions, capability):
             await capability.prepare_pasted(source_text="H 0 0 0\n", source_format="table", source_unit="angstrom")
@@ -253,11 +188,10 @@ class NativeCrashTests(unittest.IsolatedAsyncioTestCase):
         preparation = ports.owner(choose, allocate_reader=factory.allocate_reader)
         no_prediction = AsyncMock(side_effect=AssertionError("Prediction cannot follow a failed structure read"))
         session = NMRNetSession(
-            allocate_prediction=no_prediction,
+            prediction=RecordingPredictionCall(no_prediction),
             execution_identity={"image_id": "fixture"},
             selected_artifacts=ports.worker.artifacts,
             input_preparation=preparation,
-            max_retries=0,
         )
         controller, transport, delivery = self.controller(ports, session, claims, stopping, retry)
         with patch("nmrnet_provider.native_factory.NativeOperation", side_effect=operation):
@@ -266,13 +200,13 @@ class NativeCrashTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(delivery.accepted.wait(), 3)
                 await asyncio.wait_for(cleanup_entered.wait(), 1)
                 self.assertFalse(controller.shutdown_ready)
-                self.assertEqual("worker_crashed", json.loads(delivery.items[0].body)["failure_code"])
+                self.assertEqual("worker_crashed", json.loads(delivery.delivery_outcomes[0].body)["failure_code"])
                 self.assertEqual("reader", controller.operation.observed_crash.native_exit.role)
             finally:
                 release.set()
                 await asyncio.wait_for(task, 3)
         self.assertTrue(controller.shutdown_ready)
-        self.assertEqual(1, len(delivery.items))
+        self.assertEqual(1, len(delivery.delivery_outcomes))
         self.assertEqual(4, len(transport.calls))
         no_prediction.assert_not_awaited()
         retry.assert_not_called()
@@ -281,7 +215,7 @@ class NativeCrashTests(unittest.IsolatedAsyncioTestCase):
         runner = RunningSupervisor(role="reader", worker_argv=[sys.executable, "-c", PARTIAL_REPLY_CHILD])
         self.addCleanup(runner.close)
         operation = NativeOperation(
-            role="reader", endpoint=runner.path, operation_seconds=2, observation_seconds=0.4, on_notice=Mock()
+            role="reader", endpoint=runner.socket_path, operation_seconds=2, observation_seconds=0.4, on_notice=Mock()
         )
         reader, writer = await operation.start()
         client = GeometryClient(reader, writer, allocation=operation.allocation, operation_seconds=2, native=operation)

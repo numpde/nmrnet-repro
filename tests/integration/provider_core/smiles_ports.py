@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, Mock
 from tests.fakes.attempt_store import admission, record
 from tests.fakes.job_input import facts, response
 from tests.fakes.uploads import UPLOAD_REF
+from tests.integration.nmrnet.session_ports import RecordingPredictionCall
 from tests.integration.nmrnet.test_nmrnet_session import HostOwner, ScientificWorker
 
 from nmrnet_provider.input_preparation import InputPreparation
@@ -20,8 +21,8 @@ from nmrnet_provider.session import NMRNetSession
 from nmrnet_provider.smiles import GeneratedConformer, GeneratedConformers, GenerationSettings
 from nmrnet_provider.xyz import prepare_xyz
 from provider_core.attempt_record import acknowledge_start
-from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 from provider_core.uploads import VerifiedUpload
+from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 
 
 class InputPorts:
@@ -126,11 +127,10 @@ class SessionPorts(InputPorts):
 
     def make_session(self, preparation):
         return NMRNetSession(
-            allocate_prediction=self.allocate_prediction,
+            prediction=RecordingPredictionCall(self.allocate_prediction),
             execution_identity={"image_id": "fixture"},
             selected_artifacts=self.worker.artifacts,
             input_preparation=preparation,
-            max_retries=0,
         )
 
     async def allocate_prediction(self):

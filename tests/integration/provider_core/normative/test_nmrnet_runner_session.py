@@ -113,7 +113,7 @@ class NativeOperationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_observed_channel_failure_while_child_lives_stops_and_joins_original_reader(self):
         operation = NativeOperation(
-            role="reader", endpoint=self.runner.path, operation_seconds=0.3, observation_seconds=0.06, on_notice=Mock()
+            role="reader", endpoint=self.runner.socket_path, operation_seconds=0.3, observation_seconds=0.06, on_notice=Mock()
         )
         await operation.start()
         try:
@@ -187,8 +187,8 @@ class NativeOperationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(self.notices.call_args.args[0], RunnerStartupStopped)
 
     async def test_never_connected_readiness_expiry_retires_without_a_proof_child(self):
-        self.runner.process.kill()
-        await asyncio.to_thread(self.runner.process.wait, timeout=2)
+        self.runner.supervisor_process.kill()
+        await asyncio.to_thread(self.runner.supervisor_process.wait, timeout=2)
         operation = self.operation()
         operation._seconds = 0.2
         try:
@@ -366,7 +366,7 @@ class NativeOperationTests(unittest.IsolatedAsyncioTestCase):
     def operation(self):
         self.notices = Mock()
         return NativeOperation(
-            role="reader", endpoint=self.runner.path, operation_seconds=2, observation_seconds=0.4, on_notice=self.notices
+            role="reader", endpoint=self.runner.socket_path, operation_seconds=2, observation_seconds=0.4, on_notice=self.notices
         )
 
     async def test_opening_cancellation_stops_before_waiting_for_its_original_thread(self):
@@ -476,8 +476,8 @@ class NativeOperationTests(unittest.IsolatedAsyncioTestCase):
             if asyncio.get_running_loop().time() >= deadline:
                 self.fail("Fixture child did not finish before controlled supervisor replacement")
             await asyncio.sleep(0.01)
-        self.runner.process.kill()
-        await asyncio.to_thread(self.runner.process.wait, timeout=2)
+        self.runner.supervisor_process.kill()
+        await asyncio.to_thread(self.runner.supervisor_process.wait, timeout=2)
         original.control.close()
         retrying = threading.Event()
         connect = socket.socket.connect
@@ -486,7 +486,7 @@ class NativeOperationTests(unittest.IsolatedAsyncioTestCase):
             try:
                 return connect(channel, address)
             except OSError as cause:
-                if address == str(self.runner.path) and cause.errno in (errno.ENOENT, errno.ECONNREFUSED):
+                if address == str(self.runner.socket_path) and cause.errno in (errno.ENOENT, errno.ECONNREFUSED):
                     retrying.set()
                 raise
 
@@ -534,7 +534,7 @@ class NativeOperationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_expired_cleanup_does_not_acquire_a_fresh_proof_child(self):
         operation = NativeOperation(
-            role="reader", endpoint=self.runner.path, operation_seconds=0.3, observation_seconds=0.06, on_notice=Mock()
+            role="reader", endpoint=self.runner.socket_path, operation_seconds=0.3, observation_seconds=0.06, on_notice=Mock()
         )
         await operation.start()
         entered, release = threading.Event(), threading.Event()

@@ -15,19 +15,20 @@ from tests.integration.nmrnet.interpreter_ports import UploadPorts, tool_reply
 from tests.integration.nmrnet.pasted_ports import PastedPorts
 from tests.integration.nmrnet.runtime_ports import RuntimePeers
 from tests.integration.nmrnet.smiles_ports import SessionPorts
-from tests.integration.nmrnet.test_nmrnet_session import HostOwner, ScientificWorker
 
+from nmrnet_inference.model import ModelCallFailed
 from nmrnet_provider.process_reports import failure_evidence
 from nmrnet_provider.runtime import assemble_attempt
 from nmrnet_provider.smiles import ConformerShortfall
 from nmrnet_provider.smiles_protocol import ConformerOutputLimit, conformer_evidence
-from nmrnet_provider.worker_client import ModelCallFailed, WorkerExchangeTimedOut, WorkerResultRejected
+from nmrnet_provider.worker_client import WorkerExchangeTimedOut
 from provider_core.attempt_record import AcknowledgedAttempt
 from provider_core.controller import ControllerFailed, StartDeferred
 from provider_core.execution import ExecutionFailed
-from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
+from provider_core.process_wire import pack, unpack
 from provider_core.producer_checkpoint import DeliveryAcceptedCheckpoint
 from provider_core.uploads import UploadInputRejected
+from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 
 
 class ConfiguredRuntimeTests(unittest.IsolatedAsyncioTestCase):
@@ -73,7 +74,7 @@ class ConfiguredRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_malformed_prediction_reply_retains_attempt_and_original_evidence(self):
         ports = SessionPorts()
-        rejected = WorkerResultRejected({"kind": "result", "result": "PRIVATE_INCOMPLETE"})
+        rejected = ValueError("Prediction reply is not a complete typed result")
         ports.worker.execute = AsyncMock(side_effect=rejected)
         async with RuntimePeers(ports, "smiles") as fixture:
             pending = await fixture.discover()
@@ -104,42 +105,6 @@ class ConfiguredRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ports.worker.execute.assert_awaited_once()
             requests = [request.split(b"\r\n", 1)[0] for request in fixture.api_peer.requests]
             self.assertFalse(any(b"/fail HTTP/" in request or b"/complete HTTP/" in request for request in requests))
-
-    async def test_retry_timeout_retains_first_failure_and_does_not_run_again(self):
-        ports = SessionPorts()
-        first = ModelCallFailed("PRIVATE_FIRST_MODEL_FAILURE")
-        ports.worker.execute = AsyncMock(side_effect=first)
-        replacement = ScientificWorker(ports.worker.artifacts, ports.worker.runtime)
-        replacement_host = HostOwner()
-
-        async def timed_out(_handle):
-            try:
-                async with asyncio.timeout(0.001):
-                    await asyncio.Event().wait()
-            except TimeoutError as cause:
-                raise WorkerExchangeTimedOut("Prediction response was not confirmed.", send_started=True) from cause
-
-        replacement.execute = AsyncMock(side_effect=timed_out)
-
-        async def allocate():
-            if not ports.host.confirmed:
-                return ports.worker, ports.host, ports.worker.runtime
-            return replacement, replacement_host, replacement.runtime
-
-        async with RuntimePeers(ports, "smiles") as fixture:
-            fixture.config = replace(fixture.config, scientific_max_retries=1)
-            fixture.allocate_prediction.side_effect = allocate
-            pending = await fixture.discover()
-            controller = await assemble_attempt(**fixture.arguments(pending))
-            fixture.stack.push_async_callback(fixture.settle_controller, controller)
-            (failure,) = await asyncio.gather(controller.run(pending), return_exceptions=True)
-            self.assertIs(controller.require_held_failure(pending, failure), failure)
-            evidence = json.dumps(failure_evidence(failure, secrets=()))
-            self.assertIn("ModelCallFailed", evidence)
-            self.assertIn("WorkerExchangeTimedOut", evidence)
-            self.assertTrue(replacement_host.confirmed)
-            self.assertEqual(2, fixture.allocate_prediction.await_count)
-            replacement.execute.assert_awaited_once()
 
     async def test_controller_stop_during_generation_blocks_prediction_allocation(self):
         ports = SessionPorts()
@@ -257,94 +222,9 @@ class ConfiguredRuntimeTests(unittest.IsolatedAsyncioTestCase):
             requests = [request.split(b"\r\n", 1)[0] for request in fixture.api_peer.requests]
             self.assertFalse(any(b"/fail HTTP/" in request or b"/complete HTTP/" in request for request in requests))
 
-    async def test_stop_during_first_retirement_blocks_retry_dispatch(self):
-        await self.check_stop_during_first_retirement(request_controller_stop=False)
-
-    async def test_controller_stop_during_first_retirement_blocks_retry_dispatch(self):
-        await self.check_stop_during_first_retirement(request_controller_stop=True)
-
-    async def check_stop_during_first_retirement(self, *, request_controller_stop):
-        ports = SessionPorts()
-        ports.worker.execute = AsyncMock(side_effect=ModelCallFailed("PRIVATE_FIRST_MODEL_FAILURE"))
-        replacement = ScientificWorker(ports.worker.artifacts, ports.worker.runtime)
-
-        async def blocked_execution(_handle):
-            await asyncio.Event().wait()
-
-        replacement.execute = AsyncMock(side_effect=blocked_execution)
-        replacement_host = HostOwner()
-        entered, release = asyncio.Event(), asyncio.Event()
-        retire = ports.host.retire_channel
-
-        async def held_retirement(worker):
-            entered.set()
-            await release.wait()
-            return await retire(worker)
-
-        async def allocate():
-            if not ports.host.confirmed:
-                return ports.worker, ports.host, ports.worker.runtime
-            return replacement, replacement_host, replacement.runtime
-
-        async with RuntimePeers(ports, "smiles") as fixture:
-            fixture.config = replace(fixture.config, scientific_max_retries=1)
-            fixture.allocate_prediction.side_effect = allocate
-            pending = await fixture.discover()
-            controller = await assemble_attempt(**fixture.arguments(pending))
-            fixture.stack.push_async_callback(fixture.settle_controller, controller)
-            with patch.object(ports.host, "retire_channel", side_effect=held_retirement):
-                task = asyncio.create_task(controller.run(pending))
-                await asyncio.wait_for(entered.wait(), 3)
-                if request_controller_stop:
-                    controller.request_stop()
-                else:
-                    fixture.stop.set()
-                release.set()
-                (failure,) = await asyncio.gather(task, return_exceptions=True)
-            replacement.execute.assert_not_awaited()
-            fixture.allocate_prediction.assert_awaited_once()
-            evidence = json.dumps(failure_evidence(failure, secrets=()))
-            self.assertIn("ModelCallFailed", evidence)
-            self.assertIn("ExecutionStopRequested", evidence)
-            requests = [request.split(b"\r\n", 1)[0] for request in fixture.api_peer.requests]
-            self.assertFalse(any(b"/fail HTTP/" in request or b"/complete HTTP/" in request for request in requests))
-
-    async def test_configured_model_retry_delivers_one_result_for_same_attempt(self):
-        ports = SessionPorts()
-        failure = ModelCallFailed("PRIVATE_FIRST_MODEL_FAILURE")
-        ports.worker.execute = AsyncMock(side_effect=failure)
-        replacement = ScientificWorker(ports.worker.artifacts, ports.worker.runtime)
-        replacement_host = HostOwner()
-
-        async def allocate():
-            if not ports.host.confirmed:
-                return ports.worker, ports.host, ports.worker.runtime
-            return replacement, replacement_host, replacement.runtime
-
-        async with RuntimePeers(ports, "smiles") as fixture:
-            fixture.config = replace(fixture.config, scientific_max_retries=1)
-            fixture.allocate_prediction.side_effect = allocate
-            pending = await fixture.discover()
-            controller = await assemble_attempt(**fixture.arguments(pending))
-            fixture.stack.push_async_callback(fixture.settle_controller, controller)
-            outcome = await controller.run(pending)
-            self.assertIsInstance(outcome, DeliveryAcceptedCheckpoint)
-            await fixture.wait_published()
-            requests = [request.split(b"\r\n", 1)[0] for request in fixture.api_peer.requests]
-            self.assertEqual(1, sum(b"/start HTTP/" in request for request in requests))
-            self.assertEqual(0, sum(b"/fail HTTP/" in request for request in requests))
-            self.assertEqual(1, sum(b"/complete HTTP/" in request for request in requests))
-            self.assertEqual(ports.worker.requests, replacement.requests)
-            self.assertTrue(ports.host.confirmed)
-            self.assertTrue(replacement_host.confirmed)
-            self.assertEqual(1, replacement.events.count("execute"))
-            notices = [item for item in fixture.operator_notices if item[0] == "prediction_failed"]
-            self.assertEqual(1, len(notices))
-            self.assertIs(notices[0][1], failure)
-
     async def test_prediction_operator_failure_retains_attempt_and_original_diagnostic_without_terminal_report(self):
         ports = SessionPorts()
-        original = ModelCallFailed("Authored prediction failure; api_key=PRIVATE_PREDICTION_DIAGNOSTIC; " + "💧" * 300000)
+        original = unpack(pack(ModelCallFailed("Authored prediction failure; api_key=PRIVATE_PREDICTION_DIAGNOSTIC")))
         ports.worker.execute = AsyncMock(side_effect=original)
         async with RuntimePeers(ports, "smiles") as fixture:
             pending = await fixture.discover()
@@ -354,7 +234,7 @@ class ConfiguredRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsInstance(failure, ControllerFailed)
             self.assertIs(controller.last_failure, failure)
             self.assertTrue(controller.shutdown_ready)
-            self.assertIs(failure.cause.cause, original)
+            self.assertIs(failure.cause.cause.__cause__, original)
             self.assertTrue(ports.host.confirmed)
             self.assertTrue(fixture.claims.owns_job(pending.scope, pending.input.job_ref))
             fixture.allocate_prediction.assert_awaited_once()
@@ -363,7 +243,6 @@ class ConfiguredRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(any(b"/fail HTTP/" in request or b"/complete HTTP/" in request for request in requests))
             rendered = json.dumps(failure_evidence(failure, secrets=("PRIVATE_PREDICTION_DIAGNOSTIC",)))
             self.assertIn("Authored prediction failure", rendered)
-            self.assertIn("omitted_characters", rendered)
             self.assertNotIn("PRIVATE_PREDICTION_DIAGNOSTIC", rendered)
 
     async def test_late_start_ack_after_admission_stop_does_not_enter_science(self):

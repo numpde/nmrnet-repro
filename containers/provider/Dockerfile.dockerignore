@@ -15,6 +15,9 @@ nmrnet_provider/geometry_worker.py
 nmrnet_provider/smiles_worker.py
 !nmrnet_inference/
 !nmrnet_inference/predict.py
+!nmrnet_inference/model.py
+!nmrnet_inference/release.py
+!nmrnet_inference/prediction_contribution.py
 !tools/
 !tools/container_guard.py
 !tools/artifacts.py

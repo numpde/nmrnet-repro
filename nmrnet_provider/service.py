@@ -25,10 +25,10 @@ from provider_core.analysis import AnalysisOutcomeUnresolved
 from provider_core.api import ApiFailure, ProviderAPI
 from provider_core.controller import ControllerFailed
 from provider_core.execution import AttemptExecutor, ExecutionFailed, ObservationGapExpired
-from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 from provider_core.ownership import AttemptClaims, LiveCapacityFull
 from provider_core.task_boundary import contain_task_exit
 from provider_core.uploads import UploadRecoveryExhausted
+from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 
 # This module retains its process-local logger handle; entrypoints configure logging.
 # repo-check: allow-module-constant

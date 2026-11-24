@@ -308,25 +308,6 @@ class BaselineReleasedModelLauncherTests(unittest.TestCase):
             focused_args[-1],
         )
 
-    def test_batch_worker_lane_selects_one_fixed_test_with_the_same_containment(self):
-        (self.root / "nmrnet_provider").mkdir()
-        (self.root / "tests/integration/prediction_parity/test_prediction_worker_release.py").write_text("fixture")
-        whole = BaselineLauncherTests.command(self, "worker-parity")
-        focused = BaselineLauncherTests.command(self, "batch-worker-parity")
-        self.assertEqual(0, whole.returncode, msg=whole.stderr)
-        self.assertEqual(0, focused.returncode, msg=focused.stderr)
-        whole_args, focused_args = decode_command(whole.stdout), decode_command(focused.stdout)
-        whole_mounts = {whole_args[index + 1] for index, value in enumerate(whole_args) if value == "--mount"}
-        focused_mounts = {focused_args[index + 1] for index, value in enumerate(focused_args) if value == "--mount"}
-        self.assertEqual(whole_mounts, focused_mounts)
-        for flag in ("--network", "--pull", "--memory", "--memory-swap", "--user", "--pids-limit"):
-            self.assertEqual(whole_args[whole_args.index(flag) + 1], focused_args[focused_args.index(flag) + 1])
-        self.assertEqual(
-            "test_prediction_worker_release.ReleasedWorkerTests.test_released_batch_matches_direct_results_with_geometry_specific_provenance",
-            focused_args[-1],
-        )
-        self.assertIn("--read-only", focused_args)
-
     def setUp(self):
         BaselinePredictionParityLauncherTests.setUp(self)
         for name in ("checkpoints", "weight"):
@@ -367,33 +348,6 @@ class BaselineReleasedModelLauncherTests(unittest.TestCase):
             self.assertEqual(value, args[args.index(flag) + 1])
         self.assertIn("test_prediction_release.py", args)
         self.assertFalse((self.root / ".work/baseline/runs").exists())
-
-    def test_worker_parity_adds_only_readonly_binding_and_requires_it(self):
-        binding = self.root / "nmrnet_provider"
-        binding.mkdir()
-        (self.root / "tests/integration/prediction_parity/test_prediction_worker_release.py").write_text("fixture")
-        direct = BaselineLauncherTests.command(self, "model-parity")
-        worker = BaselineLauncherTests.command(self, "worker-parity")
-        self.assertEqual(0, worker.returncode, msg=worker.stderr)
-        direct_args, worker_args = decode_command(direct.stdout), decode_command(worker.stdout)
-        direct_mounts = {direct_args[i + 1] for i, item in enumerate(direct_args) if item == "--mount"}
-        worker_mounts = {worker_args[i + 1] for i, item in enumerate(worker_args) if item == "--mount"}
-        self.assertEqual(
-            worker_mounts,
-            direct_mounts
-            | {
-                f"type=bind,src={binding},dst=/workspace/nmrnet_provider,readonly",
-            },
-        )
-        for flag in ("--network", "--pull", "--memory", "--memory-swap", "--user", "--pids-limit"):
-            self.assertEqual(worker_args[worker_args.index(flag) + 1], direct_args[direct_args.index(flag) + 1])
-        self.assertIn("test_prediction_worker_release.py", worker_args)
-        self.assertIn("--read-only", worker_args)
-        self.assertFalse((self.root / ".work/baseline/runs").exists())
-        binding.rmdir()
-        refused = BaselineLauncherTests.command(self, "worker-parity")
-        self.assertNotEqual(refused.returncode, 0)
-        self.assertIn("nmrnet_provider", refused.stderr)
 
 
 class BaselineRunLauncherTests(unittest.TestCase):

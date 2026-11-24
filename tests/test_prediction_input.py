@@ -463,6 +463,7 @@ class PredictionSessionTests(unittest.TestCase):
                 with mock.patch.object(prediction_model, "compose_net_input", return_value=object()):
                     handle = session.prepare(raw)
                 cause = prediction_model.ModelCallFailed("later geometry model failure")
+                # silent-defaults: allow-contract -- A headless geometry has no model call; only a completed head consumes the first deterministic response.
                 effects = [cause] if first_predictions is None else [first_predictions, cause]
                 with mock.patch.object(prediction_model, "predict_composed_element", side_effect=effects):
                     results = session.execute(handle)
@@ -600,11 +601,11 @@ class SelectedReleaseTests(unittest.TestCase):
             with self.assertRaises(RuntimeError) as failure:
                 session.execute(handle)
         self.assertIs(cause, failure.exception)
-        evidence = json.loads(cause.__notes__[-1])
+        evidence = json.loads(cause.__notes__[0])
         self.assertEqual(2, evidence["failed_geometry"])
         self.assertEqual(1, evidence["completed_geometries"])
-        self.assertEqual([hashlib.sha256(raw[0]).hexdigest()], evidence["completed_request_sha256"])
-        self.assertNotIn("shift_ppm", cause.__notes__[-1])
+        self.assertEqual([hashlib.sha256(raw[0]).hexdigest()], json.loads(cause.__notes__[1])["completed_request_sha256"])
+        self.assertNotIn("shift_ppm", " ".join(cause.__notes__))
         with self.assertRaisesRegex(ValueError, "current prepared"):
             session.execute(handle)
 

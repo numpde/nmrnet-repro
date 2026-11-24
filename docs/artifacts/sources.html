@@ -85,7 +85,11 @@ complete observed source hashes, stderr and zero exit status are retained under
 <code>.work/qualification/source-closure-20261014/</code>; the public supplement records their
 byte identities. Ordinary repository checks consume the reviewed public record
 without requiring ignored local captures or access to a container engine.</p>
-<h2 id="worker-parity">Worker parity and result construction</h2>
+<h2 id="worker-parity">Archived process-worker parity record</h2>
+<p>This record describes the former custom prediction socket protocol. Its worker,
+client and parity command were removed when prediction moved to the shared SDK
+process call. Keep the packet as historical scientific evidence; it does not
+qualify the current SDK-backed process path.</p>
 <p><a href="https://github.com/numpde/nmrnet-repro/blob/0f748fc4a3dfaba11976f0d02803febf9e8a3c2b/artifacts/prediction-worker-cpu-float32.json"><code>prediction-worker-cpu-float32.json</code></a>
 records the offline
 <code>make prediction/worker-parity</code> qualification. Its four label-free requests come
@@ -124,12 +128,13 @@ This is result-construction evidence, not an authenticated API/GUI transaction o
 proof that multi-geometry execution is enabled.</p>
 <h2 id="separate-container-lifecycle">Separate-container lifecycle evidence</h2>
 <p><a href="https://github.com/numpde/nmrnet-repro/blob/0f748fc4a3dfaba11976f0d02803febf9e8a3c2b/artifacts/provider-lifecycle-cpu-float32.json"><code>provider-lifecycle-cpu-float32.json</code></a>
-records the separate-container direct-Job
-qualification produced by <code>make test/integration/provider-scientific-worker</code>.
+records historical separate-container direct-Job
+qualification produced by the former <code>make test/integration/provider-scientific-worker</code> lane.
+It does not qualify the SDK-managed prediction path.
 SHA-256: <code>1572850856cb71a6a766086043e7cfbcd4bc3bb6742ee28b8e61a817cc7dabeb</code>.
-Its producer is <code>tests/integration/provider_core/test_live_worker.py</code>, with the
+Its historical producer was <code>tests/integration/provider_core/test_live_worker.py</code>, with the
 released endpoint in <code>tests/integration/provider_worker/scientific_probe.py</code> and
-host ownership in <code>tools/worker_qualification.sh</code>. These reuse installed core,
+host ownership in <code>tools/worker_qualification.sh</code>. That implementation used installed core,
 <code>NMRNetSession</code>, <code>PredictionClient</code>, <code>HostRetirement</code> and <code>worker_retirement.sh</code>.
 The geometry is a self-authored chloromethane wiring fixture, not experimental
 structural data or an independent prediction reference. Existing worker-parity

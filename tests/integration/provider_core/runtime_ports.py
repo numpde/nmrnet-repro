@@ -29,12 +29,13 @@ from tests.fakes.tls_peer import TlsPeer
 from tests.fakes.uploads import UPLOAD_REF, encoded, grant, member, membership
 from tests.integration.nmrnet.config_ports import ConfigFiles
 from tests.integration.nmrnet.interpreter_ports import tool_reply
+from tests.integration.nmrnet.session_ports import RecordingPredictionCall
 
 from nmrnet_provider.config import ANALYSIS_KIND_REF, load_provider_config
 from nmrnet_provider.runtime import capture_prose_services
+from provider_core.adapters.nmr.v1.attempt_request import start_body
 from provider_core.api import ProviderAPI
 from provider_core.attempt_record import StartPending
-from provider_core.adapters.nmr.v1.attempt_request import start_body
 from provider_core.controller import ControllerFailed, LiveStartPolicy
 from provider_core.delivery_store import QueueLimits
 from provider_core.execution import ObservationRecovery
@@ -261,10 +262,7 @@ class RuntimePeers:
             ),
             "execution_identity": {"image_id": "fixture"},
             "selected_artifacts": self.ports.worker.artifacts,
-            "allocate_prediction": self.allocate_prediction,
-            "on_prediction_failure": lambda failure, attempt: self.operator_notices.append(
-                ("prediction_failed", failure, attempt)
-            ),
+            "open_prediction": lambda: RecordingPredictionCall(self.allocate_prediction),
             "on_interpreter_failure": lambda index, failure: self.operator_notices.append((index, failure)),
             "on_source_retry": lambda failure, seconds: self.operator_notices.append(("source_retry", failure, seconds)),
             "on_source_observation": lambda failure: self.operator_notices.append(("source_observation", failure)),

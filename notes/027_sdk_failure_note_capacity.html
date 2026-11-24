@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>SDK failure-note capacity qualification</title>
+<main>
+<h1>SDK failure-note capacity qualification</h1>
+<p>Status: resolved in NMRNet's scientific evidence projection without an SDK
+change. The earlier conclusion that this required SDK capacity work was too broad.
+Transport, immutable evidence, omission markers and retry authority remain SDK-owned.</p>
+<p>Candidate: provider-core 0.7.6, source
+<code>31f78f4636faf17a5abb1b56e421d77afdb2c41b</code>.
+Its SDK-owned immutable evidence and protected renderer preserve exception
+notes, replacing the earlier transport gap. No SDK files were changed here.</p>
+<p>The per-note ceiling is 2,048 characters. An overlong note is omitted whole
+and <code>notes_omitted</code> is reported. The scientific owner currently
+recorded failed geometry, completed count, completed request hashes and observed
+artifacts in one JSON note. With the actual released artifact identities, that
+note is 1,939 characters after one completed geometry but 10,511 characters
+after 127 completed geometries. The admitted batch limit is 128.</p>
+<p>NMRNet now emits one failure summary and groups of twenty completed request
+hashes as scientific notes. The summary unions artifact identities observed in
+completed geometries and the failed geometry. At most seven hash groups plus
+the summary cover all 128 admitted geometries within SDK 0.7.6's eight-note
+allowance. Scientific notes precede original diagnostics so excess diagnostics
+receive explicit SDK omission markers without displacing those facts. This is
+scientific evidence formatting, not a replacement transport or retry protocol.</p>
+<p>Qualification must distinguish the typical retained-note case from the
+large-batch omission case. An omission marker is truthful evidence of loss; it
+does not establish retention of the omitted scientific observations.</p>
+</main>
+</html>

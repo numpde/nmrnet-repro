@@ -104,7 +104,8 @@ class ConfiguredRuntimeRefusalTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(ControllerFailed) as caught:
                     await controller.run(pending)
                 self.assertNotIn("PRIVATE", str(caught.exception))
-                self.assertEqual(controller.session.last_retirement_failure.failures, (("native_retirement", cleanup),))
+                prediction_failure = dict(controller.session.last_retirement_failure.failures)["prediction_retirement"]
+                self.assertIn(cleanup, prediction_failure.exceptions)
                 self.assertFalse(ports.host.confirmed)
                 await fixture.wait_published()
                 self.assertIsNotNone(fixture.result)

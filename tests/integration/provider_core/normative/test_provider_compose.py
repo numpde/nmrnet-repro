@@ -88,15 +88,15 @@ class ComposePlanTests(ComposeFixture, unittest.TestCase):
                 float(services[role]["stop_grace_period"].removesuffix("s")),
             )
 
-    def test_prediction_profile_excludes_pre_acquisition_preparation_without_changing_client_budget(self):
+    def test_prediction_profile_excludes_pre_acquisition_preparation_and_source_io(self):
         command = self.plan()["services"]["prediction"]["command"]
-        io = float(command[command.index("--io-seconds") + 1])
+        self.assertNotIn("--io-seconds", command)
         lifetime = float(command[command.index("--operation-seconds") + 1])
-        self.assertGreater(io, 2 * self.config.service.native.prediction_seconds)
+        self.assertGreater(lifetime, 2 * self.config.service.native.prediction_seconds)
         self.config = replace(self.config, preparation=replace(self.config.preparation, seconds=45000))
         changed = self.plan()["services"]["prediction"]["command"]
-        self.assertEqual(float(changed[changed.index("--io-seconds") + 1]), io)
-        self.assertEqual(io, lifetime)
+        self.assertNotIn("--io-seconds", changed)
+        self.assertEqual(float(changed[changed.index("--operation-seconds") + 1]), lifetime)
         self.assertEqual(5, self.config.service.native.prediction_seconds)
 
     def test_project_identity_survives_bundle_refresh_with_shared_grants(self):

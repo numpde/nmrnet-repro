@@ -786,7 +786,7 @@ fence an independently deployed provider. Source:
 <a href="https://github.com/numpde/nmr-provider-tools/blob/a30ec2ff8f5cf60a464408309781b7996baae3ad/packages/provider-core/src/provider_core/execution.py"><code>ConditionRecovery</code> and <code>AttemptExecutor</code></a>,
 <a href="https://github.com/numpde/nmr-provider-tools/blob/a30ec2ff8f5cf60a464408309781b7996baae3ad/packages/provider-core/src/provider_core/api.py"><code>can_retry_condition</code></a>, and
 the same pinned progress PUT recovery contract above.</p>
-<p>When the original worker exits during preparation or prediction, a positive
+<p>When a reader or conformer-generation worker exits during input preparation, a positive
 observation made before local stop and within the Attempt's execution permission
 produces a <code>worker_crashed</code> failure for that exact acknowledged Attempt.
 The provider does not repeat its calculation. The public failure gives the phase
@@ -794,32 +794,23 @@ and verified exit status or signal. The provider attempts to log the underlying
 diagnostic for the operator. A signal alone does not establish an out-of-memory diagnosis. Local stop
 requests, channel loss and missing records do not establish a crash. An already
 selected completion or failure keeps its own delivery responsibility.</p>
+<p>A prediction error without a complete result remains an unresolved Attempt with
+its protected SDK cause. Channel loss and prediction-worker exit do not establish
+a reviewed public scientific failure and do not permit whole-batch replay.</p>
 <p>With <code>scientific_retry.max_retries = 0</code>, an Attempt dispatches
-prediction at most once. The provider attempts to retire the worker after a failure;
-if retirement cannot be confirmed, it retains the cleanup responsibility.
+prediction at most once. The SDK owns prediction-worker retirement after a failure;
+if retirement cannot be confirmed, its process-call owner retains that responsibility.
 It writes bounded diagnostics to Docker logs on a best-effort basis. If the log
 sink cannot accept a notice, the provider keeps the latest failed notice in memory
 and tries to report it during shutdown; that report can also fail. A process
 restart loses the in-memory notice.</p>
-<p>The policy is implemented by
+<p>The prediction path is implemented by
 <a href="https://github.com/numpde/nmrnet-repro/blob/main/nmrnet_provider/session.py"><code>NMRNetSession</code></a>,
 <a href="https://github.com/numpde/nmrnet-repro/blob/main/nmrnet_provider/native_factory.py"><code>NativeAttemptFactory</code></a> and
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/nmrnet_provider/native_session.py"><code>NativeOperation</code></a>.
-The installed consumer tests exercise real child exits during reader preparation
-and prediction startup, exact failure handoff before delayed cleanup, and the
-absence of a scientific rerun.</p>
-<p>The opt-in offline target
-<code>make test/integration/provider/prediction-crash</code> runs a synthetic child
-under a fixed 512 MiB limit. It checks one original SIGKILL observation, one
-SDK-selected failure, no replacement execution, completed native cleanup and
-exactly one additional kernel OOM kill in the runner's cgroup. The public failure
-uses the verified signal and phase; the cgroup counter supplies the separate
-OOM evidence. API and relay receipts are authored local fixtures, so this probe
-establishes neither deployed API delivery nor durable queue storage. It uses the
-recorded provider image and loads no released models. The
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/tests/integration/provider_worker/prediction_crash_probe.py">probe</a>
-and <a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/prediction_crash_qualification.sh">launcher</a>
-define its checks and retained qualification evidence.</p>
+<a href="https://github.com/numpde/nmrnet-repro/blob/main/nmrnet_inference/prediction_contribution.py"><code>PredictionContribution</code></a>.
+The provider retains ordered coordinate-request bytes and the SDK owns process
+startup, scientific invocation, eligible replacement and worker retirement.
+Reader and SMILES workers retain their existing source-specific lifecycle.</p>
 <p>The Job's own <code>preparation.seconds</code> limit is different. Once its original model,
 source and native resources have retired, expiry produces the public failure
 <code>input_selection_time_limit</code>. Protected evidence retains the configured limit,

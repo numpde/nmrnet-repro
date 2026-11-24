@@ -15,9 +15,9 @@ from nmrnet_provider.xyz import prepare_xyz
 from provider_core.attempt_record import acknowledge_start
 from provider_core.chat import ChatEndpoint, ChatEndpointSpec
 from provider_core.interpreter import EndpointFactory
-from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 from provider_core.transport import HttpTransport
 from provider_core.uploads import VerifiedUpload
+from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 
 
 class UploadPorts(SessionPorts):

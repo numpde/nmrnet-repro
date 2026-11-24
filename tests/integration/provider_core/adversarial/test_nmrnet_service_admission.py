@@ -73,8 +73,15 @@ class ServiceAdmissionRefusalTests(unittest.IsolatedAsyncioTestCase):
             await ports.session.retire()
 
     def test_invalid_page_work_bounds_are_refused(self):
-        for size, pages in ((0, 1), (101, 1), (True, 1), (1, 0), (1, True), (1, 1.5)):
-            with self.subTest(size=size, pages=pages), self.assertRaises(ValueError):
+        for size, pages, error in (
+            (0, 1, ValueError),
+            (101, 1, ValueError),
+            (True, 1, TypeError),
+            (1, 0, ValueError),
+            (1, True, ValueError),
+            (1, 1.5, ValueError),
+        ):
+            with self.subTest(size=size, pages=pages), self.assertRaises(error):
                 AdmissionPolicy(size, pages)
 
     async def test_cancelled_discovery_preserves_the_original_api_failure_without_retry(self):

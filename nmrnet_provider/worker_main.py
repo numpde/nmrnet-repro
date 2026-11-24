@@ -1,8 +1,8 @@
-"""Compose the shared persistent supervisor with NMRNet's fixed scientific child.
+"""Compose the shared persistent supervisor with NMRNet's fixed role child.
 
 The deployment supplies admitted role budgets and endpoint grants. Core owns
-control, lease, process and scratch lifetimes; native_child owns scientific
-startup and wire semantics. This entrypoint performs no model loading or API I/O.
+control, lease, process and scratch lifetimes. Prediction uses provider-core's
+process worker; geometry and SMILES use the NMRNet source child.
 """
 
 from tools.container_guard import require_container
@@ -22,23 +22,32 @@ def main(arguments=None):
     parser.add_argument("role", choices=("prediction", "reader", "smiles"))
     for name in ("socket", "scratch"):
         parser.add_argument("--" + name, required=True)
-    for name in ("io", "operation", "startup", "terminate", "kill", "cleanup"):
+    for name in ("operation", "startup", "terminate", "kill", "cleanup"):
         parser.add_argument("--" + name + "-seconds", type=float, required=True)
+    parser.add_argument("--io-seconds", type=float)
     for name in ("seed", "max-iterations", "embedding-seconds"):
         parser.add_argument("--" + name, type=int)
     options = parser.parse_args(arguments)
-    for name in ("io", "operation", "startup", "terminate", "kill", "cleanup"):
+    for name in ("operation", "startup", "terminate", "kill", "cleanup"):
         require_seconds(getattr(options, name + "_seconds"))
-    child = [
-        sys.executable,
-        "-I",
-        "-B",
-        "-m",
-        "nmrnet_provider.native_child",
-        options.role,
-        "--io-seconds",
-        str(options.io_seconds),
-    ]
+    if options.role == "prediction":
+        if options.io_seconds is not None:
+            parser.error("--io-seconds belongs to reader and smiles workers; prediction uses SDK policy.")
+        child = [sys.executable, "-I", "-B", "-m", "provider_core.process_worker"]
+    else:
+        if options.io_seconds is None:
+            parser.error("Reader and smiles workers require --io-seconds.")
+        require_seconds(options.io_seconds)
+        child = [
+            sys.executable,
+            "-I",
+            "-B",
+            "-m",
+            "nmrnet_provider.native_child",
+            options.role,
+            "--io-seconds",
+            str(options.io_seconds),
+        ]
     generation = options.seed, options.max_iterations, options.embedding_seconds
     if options.role == "smiles":
         if any(value is None for value in generation):

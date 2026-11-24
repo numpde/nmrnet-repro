@@ -318,10 +318,6 @@ or a benchmark accuracy claim.</p>
 </tr>
 </thead>
 <tbody>
-<tr>
-<td><code>make prediction/worker-parity</code></td>
-<td>Direct and process/socket predictions on four retained geometries, with zero absolute and relative tolerances</td>
-</tr>
 <tr><td><code>make test/integration/provider/deployment</code></td>
 <td>Supplied chloromethane nm table, atom order, independent binary64 unit-conversion bound and complete finite H/C rows</td></tr>
 <tr><td><code>make test/integration/provider/deployment/references</code></td>
@@ -343,7 +339,8 @@ The <a href="provider.html">operator reference</a> covers deployed API checks an
 run outcomes and source/image identities.</p>
 <p>Prediction and input preparation run in separate offline containers. Only the
 prediction worker receives checkpoints; the controller owns API credentials and
-durable state. The native supervisors own child termination, reaping and scratch cleanup; the host controls the retained runtime containers.
+durable state. The SDK process-call owner confirms prediction-worker termination and scratch cleanup through the native supervisor.
+Reader and conformer workers retain their source-specific protocols. The host controls the retained runtime containers.
 Successful runs retain source-hashed summaries under <code>.work/qualification/</code>;
 failed runs retain private receipts and diagnostic evidence at the reported
 paths. Runtime output stays in bounded Docker logs; it is not exported beside

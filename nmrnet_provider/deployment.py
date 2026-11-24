@@ -250,8 +250,6 @@ def render_compose(config, *, deployment, checkout, bundle, uid, gid, prepared, 
             f"/native/{role}/runner.sock",
             "--scratch",
             "/scratch",
-            "--io-seconds",
-            str(seconds),
             "--operation-seconds",
             str(lifetime),
             "--startup-seconds",
@@ -263,6 +261,8 @@ def render_compose(config, *, deployment, checkout, bundle, uid, gid, prepared, 
             "--cleanup-seconds",
             str(grace),
         ]
+        if not prediction:
+            service["command"] += ["--io-seconds", str(seconds)]
         if role == "smiles":
             generation = config.preparation.generation_settings
             service["command"] += [

@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from tests.test_provider_worker import RecordingConnection
+from tests.unit.recording_connection import RecordingConnection
 
 from nmrnet_provider.geometry_client import GeometryClient
 from nmrnet_provider.geometry_protocol import prepared_reply, read_member_source, read_source, source_request

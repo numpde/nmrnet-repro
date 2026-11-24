@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpcore
+from tests.integration.nmrnet.session_ports import RecordingPredictionCall
 from tests.integration.nmrnet.smiles_ports import SessionPorts
 
 from nmrnet_provider.native_factory import NativeAttemptFactory
@@ -49,15 +50,7 @@ async def recording_factory(factory, pending, *, stopping):
             start_policy=factory.start_policy,
             execution_identity=factory.execution_identity,
             selected_artifacts=factory.selected_artifacts,
-            allocate_prediction=ports.allocate_prediction,
-            on_prediction_failure=lambda failure, attempt: factory.on_operator_notice(
-                failure,
-                {
-                    "event": "prediction_failed",
-                    "job_ref": pending.input.job_ref,
-                    "execution_attempt_ref": attempt.admission.execution_attempt_ref,
-                },
-            ),
+            open_prediction=lambda: RecordingPredictionCall(ports.allocate_prediction),
             on_interpreter_failure=lambda index, failure: factory.on_operator_notice(
                 failure, {"event": "interpreter_endpoint_failed", "job_ref": pending.input.job_ref, "endpoint_index": index}
             ),

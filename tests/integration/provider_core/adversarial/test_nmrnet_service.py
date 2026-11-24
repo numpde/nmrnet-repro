@@ -9,12 +9,10 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from tests.fakes.api import response_headers, signature_window_problem
 from tests.integration.nmrnet.service_ports import ServicePeers
-from tests.integration.nmrnet.test_nmrnet_session import ScientificWorker
 
 from nmrnet_provider.service import Announcement, ServiceFailed, ServiceRefused
 from provider_core.api import ApiFailure
-from provider_core.controller import ControllerFailed
-from provider_core.execution import AttemptExecutor, ExecutionFailed
+from provider_core.execution import AttemptExecutor
 from provider_core.transport import ExchangeFailed
 
 
@@ -221,37 +219,6 @@ class ProviderServiceFailureTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual([], fixture.allocations)
                     self.assertEqual([], fixture.api_notices)
 
-    async def test_operational_science_failure_keeps_its_cause_without_publishing_an_input_failure(self):
-        primary = OSError("PRIVATE_SCIENTIFIC_PROCESS_FAILURE")
-        async with ServicePeers() as fixture:
-            service = fixture.service()
-            fixture.stack.push_async_callback(fixture.settle_service, service)
-            with patch.object(ScientificWorker, "outcome", side_effect=primary), self.assertRaises(ServiceFailed) as caught:
-                await asyncio.wait_for(service.run(fixture.stop), 3)
-            work = [cause for operation, cause in caught.exception.failures if operation == "Attempt work"]
-            self.assertEqual(1, len(work))
-            self.assertIsInstance(work[0], ControllerFailed)
-            self.assertIsInstance(work[0].cause, ExecutionFailed)
-            self.assertIs(work[0].cause.cause, primary)
-            self.assertNotIn("PRIVATE_SCIENTIFIC_PROCESS_FAILURE", str(caught.exception))
-            self.assertNotIn("PRIVATE_SCIENTIFIC_PROCESS_FAILURE", str(work[0]))
-            self.assertTrue(fixture.allocations[0].host.confirmed)
-            self.assertEqual(["prepare", "execute", "close", "closed"], fixture.allocations[0].worker.events)
-            fixture.allocations[0].generator_host.retire.assert_awaited_once()
-            self.assertTrue(fixture.claims.owns_job(fixture.config.lifecycle.scope, fixture.ports.instructions.job_ref))
-            self.assertIsNone(fixture.result)
-            self.assertFalse(
-                any(
-                    request.split(b"\r\n", 1)[0].endswith((b"/fail HTTP/1.1", b"/complete HTTP/1.1"))
-                    for request in fixture.api_peer.requests
-                )
-            )
-            self.assertTrue(all(b"PRIVATE_SCIENTIFIC_PROCESS_FAILURE" not in body for body in fixture.api_peer.request_bodies))
-            await fixture.settle_service(service)
-            self.assertTrue(fixture.claims.owns_job(fixture.config.lifecycle.scope, fixture.ports.instructions.job_ref))
-            self.assertEqual(1, len(fixture.allocations))
-            self.assertEqual(1, fixture.allocations[0].worker.events.count("execute"))
-
     async def test_caller_cancellation_keeps_original_api_cause_and_allocates_nothing(self):
         async with ServicePeers() as fixture:
             fixture.api_peer.mode = "headers-stall"
@@ -431,7 +398,8 @@ class ProviderServiceFailureTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsInstance(caught.exception.cause, ApiFailure)
                 self.assertGreaterEqual(len(caught.exception.failures), 2)
                 self.assertNotIn("PRIVATE", str(caught.exception))
-                self.assertIn(("native_retirement", private), service.controller.session.last_retirement_failure.failures)
+                prediction_failure = dict(service.controller.session.last_retirement_failure.failures)["prediction_retirement"]
+                self.assertIn(private, prediction_failure.exceptions)
                 self.assertFalse(fixture.allocations[0].host.confirmed)
                 self.assertTrue(service.hello_api.retirement_confirmed)
                 with self.assertRaises(ServiceRefused):

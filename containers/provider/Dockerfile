@@ -11,7 +11,7 @@ COPY host/bootstrap/acquisition/acquisition_tool/installer/tools/ ./acquisition_
 COPY host/bootstrap/acquisition/acquisition_tool/installer/requirements/installer-release.json /opt/provider-tools/installer/release.json
 COPY host/bootstrap/acquisition/acquisition_tool/installer/wheels/ /opt/provider-tools/installer/wheels/
 COPY nmrnet_provider/ ./nmrnet_provider/
-COPY nmrnet_inference/predict.py ./nmrnet_inference/predict.py
+COPY nmrnet_inference/predict.py nmrnet_inference/model.py nmrnet_inference/release.py nmrnet_inference/prediction_contribution.py ./nmrnet_inference/
 # The caller freezes both contexts and disables build networking. Only locked
 # dependency wheels and the released core wheel can enter the runtime.
 RUN --mount=type=bind,from=runtime_wheels,source=/wheels,target=/runtime-wheels \

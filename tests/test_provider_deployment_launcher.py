@@ -770,8 +770,24 @@ esac
             self.assertTrue(args[4].endswith("/retired"))
             self.assertEqual(
                 args[-16:],
-                ["--map", "uid", "forward", str(os.getuid()), "--map", "uid", "forward", "0",
-                 "--map", "gid", "forward", str(os.getgid()), "--map", "gid", "forward", "0"],
+                [
+                    "--map",
+                    "uid",
+                    "forward",
+                    str(os.getuid()),
+                    "--map",
+                    "uid",
+                    "forward",
+                    "0",
+                    "--map",
+                    "gid",
+                    "forward",
+                    str(os.getgid()),
+                    "--map",
+                    "gid",
+                    "forward",
+                    "0",
+                ],
             )
         self.assertIn("--interpreter /opt/provider/environment/bin/python --user-uid 0 --user-gid 0", probes[0])
         self.assertIn(f"--interpreter /usr/local/bin/python --user-uid {os.getuid()} --user-gid {os.getgid()}", probes[1])
@@ -823,7 +839,9 @@ fi
         self.assertIn("Installed provider configuration.", result.stdout)
         mapping = (self.root / "model-mapping").read_text()
         self.assertIn("--map uid forward " + str(os.getuid()), mapping)
-        self.assertIn(f"--map uid forward {os.getuid()} --map uid forward 0 --map gid forward {os.getgid()} --map gid forward 0", mapping)
+        self.assertIn(
+            f"--map uid forward {os.getuid()} --map uid forward 0 --map gid forward {os.getgid()} --map gid forward 0", mapping
+        )
         self.assertIn("--memory-bytes 67108864 --pids-limit 8 --nano-cpus 250000000", mapping)
         for name in ("weight", "checkpoints"):
             acl = (self.root / ".work/prepared" / name / ".fixture-acl").read_text()

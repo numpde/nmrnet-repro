@@ -40,7 +40,7 @@ class ImageSource:
             "nmrnet_inference/predict.py",
             "nmrnet_inference/model.py",
             "nmrnet_inference/release.py",
-            "nmrnet_inference/worker.py",
+            "nmrnet_inference/prediction_contribution.py",
             "tools/artifacts.py",
             "tools/container_guard.py",
             "tools/container_resources.py",

@@ -60,7 +60,9 @@ class ProviderServiceTests(unittest.IsolatedAsyncioTestCase):
     async def test_connect_gateway_outage_recovers_in_the_same_service_before_any_scientific_allocation(self):
         async with ServicePeers() as fixture, UnixProxy(fixture.api_peer.origin, "refuse", refusal_status=502) as proxy:
             settings = fixture.config.api
-            fixture.config = replace(fixture.config, api=replace(settings, http=replace(settings.http, proxy_socket=proxy.socket_path)))
+            fixture.config = replace(
+                fixture.config, api=replace(settings, http=replace(settings.http, proxy_socket=proxy.socket_path))
+            )
             fixture.api = ProviderAPI(
                 settings.identity, fixture.config.api.http.new_transport(), expected_topology=settings.expected_topology
             )

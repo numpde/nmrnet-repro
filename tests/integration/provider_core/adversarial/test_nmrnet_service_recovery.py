@@ -22,10 +22,9 @@ from nmrnet_provider.prepared_input import PreparedJobInput
 from nmrnet_provider.process_reports import failure_evidence
 from nmrnet_provider.runtime import assemble_attempt
 from nmrnet_provider.service import ServiceFailed
-from nmrnet_provider.worker_client import WorkerResultRejected
+from provider_core.adapters.nmr.v1.attempt_request import start_body
 from provider_core.api import ApiFailure
 from provider_core.attempt_record import StartPending
-from provider_core.adapters.nmr.v1.attempt_request import start_body
 from provider_core.controller import ControllerFailed, LiveStartPolicy, StartDeferred
 from provider_core.delivery_client import DeliveryUnavailable
 from provider_core.delivery_store import DeliveryFull
@@ -40,7 +39,7 @@ class LiveServiceOwnershipTests(unittest.IsolatedAsyncioTestCase):
         async with SuccessiveServicePeers(maximum_live_attempts=2, lose_second_completion=False) as fixture:
             first = fixture.jobs[0]
             original_api = fixture.api_peer.response_factory
-            rejected = WorkerResultRejected({"kind": "result", "result": "PRIVATE_INCOMPLETE"})
+            rejected = ValueError("Prediction reply is not a complete typed result")
             failures = []
 
             def scientific_ports(pending):
@@ -99,9 +98,7 @@ class LiveServiceOwnershipTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(notices[0][2].input.job_ref, first.job_ref)
             self.assertIs(notices[0][1].cause.cause.__cause__, rejected)
             evidence = json.dumps(failure_evidence(notices[0][1], secrets=()))
-            self.assertIn("WorkerResultRejected", evidence)
-            self.assertIn('"result_is_list": false', evidence)
-            self.assertIn('"kind": "result"', evidence)
+            self.assertIn("ValueError", evidence)
             self.assertNotIn("PRIVATE_INCOMPLETE", evidence)
 
     async def test_settled_source_outage_holds_its_job_and_allows_another(self):

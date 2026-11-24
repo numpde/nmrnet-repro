@@ -50,17 +50,29 @@ import json
 import sys
 import nmrnet_provider.result
 
-modules = sorted(
-    name for name in sys.modules
-    if name == 'provider_core' or name.startswith('provider_core.')
-)
+modules = sorted(sys.modules)
 print(json.dumps(modules))
 """
         loaded = subprocess.check_output(
             [sys.executable, "-B", "-c", import_probe],
             text=True,
         )
-        self.assertEqual(["provider_core", "provider_core.container_guard", "provider_core.result_verbosity"], json.loads(loaded))
+        loaded = json.loads(loaded)
+        for prefix in (
+            "provider_core.api",
+            "provider_core.transport",
+            "provider_core.delivery",
+            "provider_core.upload",
+            "provider_core.execution",
+            "provider_core.controller",
+            "provider_core.process",
+            "provider_core.scientific",
+            "cryptography",
+            "torch",
+            "rdkit",
+            "sqlite3",
+        ):
+            self.assertFalse(any(name.startswith(prefix) for name in loaded), msg=prefix)
 
     def test_identity_binds_generation_and_stereo_without_coordinates(self):
         plan = ResultPlan(self.prepared, **self.facts)
