@@ -3,14 +3,18 @@
 import hashlib
 import io
 import json
+import os
+import signal
+from types import SimpleNamespace
 from pathlib import Path
 import tarfile
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 import zipfile
 
-from tools import build_unicore, prepare_unicore, unicore_prepare
+from host import prepare_unicore as preparation_owner
+from tools import build_unicore, prepare_unicore
 
 
 class PreparationTests(unittest.TestCase):
@@ -85,7 +89,7 @@ class PreparationTests(unittest.TestCase):
                     prepare_unicore.validate_wheel(wheel, "0.0.1")
 
     def test_offline_worker_has_no_network_and_read_only_pool_and_acquired_state(self):
-        argv = unicore_prepare.worker(
+        argv = preparation_owner.worker(
             ["docker"],
             "sha256:" + "a" * 64,
             Path("/inputs"),
@@ -105,7 +109,7 @@ class PreparationTests(unittest.TestCase):
         self.assertIn("--offline", argv)
 
     def test_acquisition_cannot_write_preparation_results(self):
-        argv = unicore_prepare.worker(
+        argv = preparation_owner.worker(
             ["docker"],
             "sha256:" + "a" * 64,
             Path("/inputs"),
@@ -126,7 +130,7 @@ class PreparationTests(unittest.TestCase):
         tool.write_bytes(b"changed tool")
 
         with self.assertRaisesRegex(ValueError, "pinned SHA-256"):
-            unicore_prepare.capture(tool, self.root / "captured.pyz", "a" * 64)
+            preparation_owner.capture(tool, self.root / "captured.pyz", "a" * 64)
 
     def test_acquisition_prepares_exact_torch_then_locks_and_acquires_the_closure(self):
         actions = []
@@ -185,3 +189,142 @@ class PreparationTests(unittest.TestCase):
 
                 self.assertFalse((output / "receipt.pending.json").exists())
                 self.assertFalse((output / "receipt.json").exists())
+
+
+class PreparationLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.container = "a" * 64
+
+    def execute(self, cid_file, failure=None, retirement_failure=None, terminate=False):
+        calls = []
+
+        def invoke(argv):
+            calls.append(argv)
+
+            if "create" in argv:
+                cid_file.write_text(self.container)
+            elif "start" in argv:
+                if terminate:
+                    os.kill(os.getpid(), signal.SIGTERM)
+
+                if failure is not None:
+                    raise failure
+            elif "rm" in argv and retirement_failure is not None:
+                raise retirement_failure
+
+        return invoke, calls
+
+    def test_backend_failure_cleans_confirmed_retired_operation_scratch(self):
+        failure = RuntimeError("backend failed")
+
+        with self.assertRaisesRegex(RuntimeError, "backend failed"):
+            with preparation_owner.preparation_stage(self.root) as stage:
+                cid_file = stage / "build.cid"
+                invoke, calls = self.execute(cid_file, failure=failure)
+
+                preparation_owner.execute_worker(invoke, ["docker"], ["docker", "create"], cid_file, stage.name)
+
+        self.assertEqual([], list(self.root.iterdir()))
+        self.assertEqual(["docker", "rm", "--force", self.container], calls[-1])
+
+    def test_uncertain_retirement_retains_recovery_inputs_and_both_causes(self):
+        failure = RuntimeError("backend failed")
+        cleanup_failure = OSError("retirement failed")
+
+        with self.assertRaises(preparation_owner.WorkerRetirementError) as raised:
+            with preparation_owner.preparation_stage(self.root) as stage:
+                (stage / "inputs").mkdir()
+                cid_file = stage / "build.cid"
+                invoke, _ = self.execute(cid_file, failure=failure, retirement_failure=cleanup_failure)
+
+                preparation_owner.execute_worker(invoke, ["docker"], ["docker", "create"], cid_file, stage.name)
+
+        self.assertEqual((failure, cleanup_failure), raised.exception.exceptions)
+        self.assertTrue((stage / "inputs").is_dir())
+        self.assertEqual(self.container, cid_file.read_text())
+        self.assertIn(str(stage), " ".join(raised.exception.__notes__))
+
+    def test_sigterm_uses_the_same_exact_worker_retirement_and_stage_cleanup(self):
+        previous = signal.getsignal(signal.SIGTERM)
+
+        with self.assertRaises(SystemExit) as raised:
+            with preparation_owner.handle_termination():
+                with preparation_owner.preparation_stage(self.root) as stage:
+                    cid_file = stage / "build.cid"
+                    invoke, calls = self.execute(cid_file, terminate=True)
+
+                    preparation_owner.execute_worker(invoke, ["docker"], ["docker", "create"], cid_file, stage.name)
+
+        self.assertEqual(143, raised.exception.code)
+        self.assertEqual(previous, signal.getsignal(signal.SIGTERM))
+        self.assertEqual(["docker", "rm", "--force", self.container], calls[-1])
+        self.assertEqual([], list(self.root.iterdir()))
+
+    def test_creation_without_an_identity_preserves_uncertain_operation_inputs(self):
+        def invoke(_argv):
+            raise OSError("create reply lost")
+
+        with self.assertRaises(preparation_owner.WorkerRetirementError) as raised:
+            with preparation_owner.preparation_stage(self.root) as stage:
+                preparation_owner.execute_worker(invoke, ["docker"], ["docker", "create"], stage / "build.cid", stage.name)
+
+        self.assertEqual(2, len(raised.exception.exceptions))
+        self.assertIn("create reply lost", str(raised.exception.exceptions[0]))
+        self.assertTrue(stage.is_dir())
+
+    def test_publication_keeps_one_input_set_and_refuses_repeat_replacement(self):
+        output = self.root / "prepared"
+
+        with preparation_owner.preparation_stage(self.root) as stage:
+            artifact = stage / "artifact"
+
+            (artifact / "inputs").mkdir(parents=True)
+            (artifact / "inputs/pin.json").write_text("verified input")
+            (artifact / "wheel.whl").write_text("verified wheel")
+            preparation_owner.publish(artifact, output)
+
+        self.assertEqual(["inputs", "wheel.whl"], sorted(path.name for path in output.iterdir()))
+        self.assertEqual([output], list(self.root.iterdir()))
+
+        with preparation_owner.preparation_stage(self.root) as stage:
+            artifact = stage / "artifact"
+
+            artifact.mkdir()
+
+            with self.assertRaises(FileExistsError):
+                preparation_owner.publish(artifact, output)
+
+        self.assertEqual("verified wheel", (output / "wheel.whl").read_text())
+        self.assertEqual([output], list(self.root.iterdir()))
+
+    def test_partial_tool_download_failure_leaves_no_output_or_staging(self):
+        repository = Path(__file__).resolve().parent.parent
+        pin = self.root / "pin.json"
+
+        pin.write_text(json.dumps({"name": "wheelhouse.pyz", "url": "https://example.test/wheelhouse.pyz", "sha256": "b" * 64}))
+        args = SimpleNamespace(tool_pin=pin, tool=None, offline=False)
+        response = MagicMock()
+        response.__enter__.return_value = response
+        response.geturl.return_value = "https://example.test/wheelhouse.pyz"
+        response.read.side_effect = [b"partial tool bytes", OSError("download interrupted")]
+
+        with self.assertRaisesRegex(OSError, "download interrupted"):
+            with preparation_owner.preparation_stage(self.root) as stage:
+                with patch.object(preparation_owner, "urlopen", return_value=response):
+                    preparation_owner.prepare(args, repository, self.root, stage)
+
+        self.assertEqual([pin], list(self.root.iterdir()))
+
+
+    def test_nested_output_parent_is_created_without_leaving_operation_scratch(self):
+        parent = self.root / "nested" / "runs"
+
+        with preparation_owner.preparation_stage(parent) as stage:
+            self.assertTrue(stage.is_dir())
+
+        self.assertTrue(parent.is_dir())
+        self.assertEqual([], list(parent.iterdir()))

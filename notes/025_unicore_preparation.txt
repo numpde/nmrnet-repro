@@ -21,9 +21,10 @@ it does not establish that its planned public URL exists. At implementation time
 the independent Wheelhouse release was still pending; no pin is fabricated here.
 
 The owner captures its source, tool, declarations and recipes before executing
-package code. It builds its resolver image offline from pinned Python and uv base
-images, so both base images must already be present on the selected daemon. It
-records the actual immutable result image ID. The acquisition worker uses the
+package code. It reuses the pinned toolchain target from the existing package
+Dockerfile, so both pinned base images must already be present on the selected
+daemon. Recipe code is bound read-only at execution rather than copied into a
+new image variant. The receipt records the actual immutable toolchain image ID. The acquisition worker uses the
 explicit Docker bridge network, a read-only root and captured inputs, and writes
 only the selected pool and acquired lock state. It uses the existing consumer
 source acquisition implementation and Wheelhouse exact-Torch preparation, lock,
@@ -45,11 +46,16 @@ backend with --no-index --no-deps --no-build-isolation. No sdist is resolved by
 Wheelhouse. The output wheel's filename and embedded name/version must agree with
 the source declaration before a success receipt can be published.
 
-The new output directory retains source bytes, declarations, complete build lock,
-installation input, tool bundle and pin, recipes, pinned toolchain Dockerfile,
-wheel and embedded METADATA sidecar. Its receipt hashes these captured inputs
-before backend execution and checks they still match afterward. A failure leaves
-partial evidence without a success receipt. Existing outputs are never replaced.
+The requested output directory is the retained artifact root: one input snapshot,
+wheel, embedded METADATA sidecar and receipt. It retains source bytes, declarations,
+complete build lock, installation input, tool bundle and pin, recipes and the pinned
+toolchain Dockerfile. Its receipt hashes these inputs before backend execution and
+checks them afterward. Temporary operation inputs, acquisition state, Docker client
+configuration and container-ID files are removed after confirmed worker retirement.
+Ordinary failures and handled SIGTERM remove their staging without publishing a
+success receipt. If retirement is uncertain, staging is retained and the exception
+identifies its recovery path and preserves execution and cleanup causes. Existing
+outputs are never replaced; retries cannot overwrite an earlier retained wheel.
 Changed wheel bytes must remain in separate private output directories until an
 explicit publication assigns valid distinct build tags or versions.
 

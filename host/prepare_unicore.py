@@ -8,12 +8,12 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import shutil
+import signal
+from contextlib import contextmanager
 import tempfile
 from urllib.parse import urlsplit
 from urllib.request import urlopen
-
-PYTHON = "docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c"
-UV = "ghcr.io/astral-sh/uv@sha256:440fd6477af86a2f1b38080c539f1672cd22acb1b1a47e321dba5158ab08864d"
 
 
 def capture(path, destination, expected=None):
@@ -68,12 +68,18 @@ def docker_command(endpoint, config):
 def worker(command, image, inputs, state, result, pool, uid, action, offline):
     argv = [
         *command,  # Retain the selected endpoint and isolated client configuration.
-        "run",  # Create one worker whose lifetime belongs to this operation.
+        "create",  # Capture the owned container identity before executing package code.
         "--pull",  # Keep image acquisition outside the worker launch.
         "never",  # Require the already built immutable toolchain image.
         "--network",  # Choose acquisition egress or offline source execution explicitly.
         "bridge" if action == "acquire" else "none",  # Allow network only while acquiring inputs.
         "--read-only",  # Keep the worker root filesystem immutable.
+        "--env",  # Admit the guarded worker only inside this actual container.
+        "NMRNET_IN_CONTAINER=1",  # machine-string: Docker --env requires the exact repository admission assignment.
+        "--env",  # Keep bytecode out of the captured recipe tree.
+        "PYTHONDONTWRITEBYTECODE=1",  # machine-string: Docker --env requires the exact Python bytecode-control assignment.
+        "--workdir",  # Import only the captured read-only recipe modules.
+        "/inputs",  # The captured snapshot owns the tools package.
         "--cap-drop",  # Remove ambient Linux capabilities.
         "ALL",  # Drop every optional capability.
         "--security-opt",  # Keep privilege escalation disabled.
@@ -131,54 +137,157 @@ def worker(command, image, inputs, state, result, pool, uid, action, offline):
     return argv
 
 
-def run(args):
-    repository = Path(__file__).resolve().parent.parent
-    pool = args.pool.resolve()
-    output = args.output.resolve()
+class WorkerRetirementError(BaseExceptionGroup):
+    """Retain the operation's inputs when its exact worker cannot be retired."""
 
-    if os.getuid() == 0 or os.getgid() == 0:
-        raise ValueError("Uni-Core preparation requires a nonroot host caller.")
 
-    if not args.endpoint.startswith("unix:///") or any(c.isspace() for c in args.endpoint):
-        raise ValueError("Uni-Core preparation requires an explicit local Unix-socket Docker endpoint.")
+@contextmanager
+def handle_termination():
+    """Route SIGTERM through the operation's ordinary cleanup path."""
 
-    for path in (pool, output):
-        if any(c in str(path) for c in ",\n\r"):
-            raise ValueError("Preparation paths must not contain commas or line breaks.")
+    def terminate(signum, _frame):
+        raise SystemExit(128 + signum)
 
-    if repository == pool or repository.is_relative_to(pool) or output == pool or output.is_relative_to(pool):
-        raise ValueError("Select a pool outside the repository and a separate private output directory.")
+    previous = signal.signal(signal.SIGTERM, terminate)
 
-    if not pool.is_dir():
-        if args.offline:
-            raise ValueError("Cannot prepare offline: the wheel pool is missing; run acquisition first.")
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
-        pool.mkdir(parents=True)
 
-    output.mkdir()
-    inputs = output / "inputs"
+@contextmanager
+def preparation_stage(parent):
+    """Retire scratch unless a worker may still depend on its mounted inputs."""
+    parent.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix="nmrnet-unicore-", dir=parent))
 
-    inputs.mkdir()
-    state = output / "state"
+    try:
+        yield stage
+    except WorkerRetirementError as error:
+        error.add_note(f"Preparation staging retained for worker recovery: {stage=!s}")
+        raise
+    except BaseException as error:
+        try:
+            shutil.rmtree(stage)
+        except BaseException as cleanup_error:
+            raise BaseExceptionGroup("Preparation failed and its staging could not be removed.", [error, cleanup_error]) from None
 
-    state.mkdir()
-    result = output / "result"
+        raise
+    else:
+        shutil.rmtree(stage)
 
-    result.mkdir()
 
-    # Capture every source and pin before granting any network or backend execution.
+def execute_worker(execute, command, argv, cid_file, name):
+    """Start only an identified worker and preserve both execution and retirement failures."""
+    create = list(argv)
+
+    create[len(command) + 1 : len(command) + 1] = [
+        "--cidfile",  # Record the exact owned container before starting it.
+        str(cid_file),  # The worker has no writable mount of this file.
+        "--name",  # Leave a deterministic recovery identity if creation loses its reply.
+        name,  # The private stage and phase uniquely name this operation's worker.
+    ]
+
+    primary = None
+    retired = False
+
+    try:
+        try:
+            execute(create)
+            container = cid_file.read_text().strip()
+
+            if not re.fullmatch(r"[0-9a-f]{64}", container):
+                raise ValueError("Cannot start Uni-Core worker: its owned container ID is malformed.")
+
+            execute(
+                [
+                    *command,  # Keep the selected endpoint and isolated client configuration.
+                    "start",  # Execute only the container whose identity was captured above.
+                    "--attach",  # Wait for the package operation and its actual exit status.
+                    container,  # Attach only to this operation's exact worker.
+                ],
+            )
+        except BaseException as error:
+            primary = error
+
+        try:
+            container = cid_file.read_text().strip()
+
+            if not re.fullmatch(r"[0-9a-f]{64}", container):
+                raise ValueError("Cannot retire Uni-Core worker: its owned container ID is malformed.")
+
+            execute(
+                [
+                    *command,  # Keep the selected endpoint and isolated client configuration.
+                    "rm",  # Retire the exact worker created by this operation.
+                    "--force",  # Stop the worker after failure or handled interruption.
+                    container,  # Remove only the captured operation-owned identity.
+                ],
+            )
+        except BaseException as cleanup_error:
+            errors = [cleanup_error] if primary is None else [primary, cleanup_error]
+
+            raise WorkerRetirementError(f"Cannot confirm Uni-Core worker retirement: {name=}", errors) from None
+
+        retired = True
+
+        if primary is not None:
+            raise primary
+    except WorkerRetirementError:
+        raise
+    except BaseException as error:
+        if not retired:
+            raise WorkerRetirementError(f"Cannot confirm Uni-Core worker retirement: {name=}", [error]) from None
+
+        raise
+
+
+def publish(artifact, output):
+    """Move one complete artifact into a newly owned directory without replacing earlier results."""
+    output.mkdir(mode=0o700)
+
+    try:
+        for child in artifact.iterdir():
+            child.rename(output / child.name)
+    except BaseException as error:
+        try:
+            shutil.rmtree(output)
+        except BaseException as cleanup_error:
+            raise BaseExceptionGroup(
+                "Preparation publication failed and its partial output could not be removed.",
+                [error, cleanup_error],
+            ) from None
+
+        raise
+
+
+def prepare(args, repository, pool, stage):
+    """Capture one operation, then resolve and build through its pinned toolchain."""
+    inputs = stage / "inputs"
+    state = stage / "state"
+    result = stage / "result"
+
+    for directory in (inputs, state, result):
+        directory.mkdir()
+
     for name in (
         "build_unicore.py",
         "prepare_unicore.py",
         "wheelhouse.py",
         "artifacts.py",
         "container_guard.py",
-        "unicore_prepare.py",
     ):
         destination = inputs / "tools" / name
 
         destination.parent.mkdir(exist_ok=True)
         capture(repository / "tools" / name, destination)
+
+    for relative in ("host/prepare_unicore.py", "containers/packages/Dockerfile.lock"):
+        destination = inputs / relative
+
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        capture(repository / relative, destination)
 
     for name in ("unicore-build.toml", "unicore-source.json"):
         capture(repository / "requirements" / name, inputs / name)
@@ -192,7 +301,6 @@ def run(args):
         if args.offline:
             raise ValueError("Offline preparation requires --tool pointing to the pinned local Wheelhouse bundle.")
 
-        # This standard-library fetch writes only the private captured input; no downloaded code runs here.
         with urlopen(pin["url"], timeout=60) as response, (inputs / "wheelhouse.download").open("xb") as target:
             if urlsplit(response.geturl()).scheme != "https":
                 raise ValueError("Cannot acquire Wheelhouse: the download redirected outside HTTPS.")
@@ -202,10 +310,6 @@ def run(args):
 
         capture(inputs / "wheelhouse.download", inputs / "wheelhouse.pyz", pin["sha256"])
         (inputs / "wheelhouse.download").unlink()
-
-    dockerfile = f"FROM {UV} AS uv\nFROM {PYTHON}\nCOPY --from=uv /uv /usr/local/bin/uv\nCOPY tools/ /opt/recipe/tools/\nWORKDIR /opt/recipe\nENV NMRNET_IN_CONTAINER=1 PYTHONDONTWRITEBYTECODE=1\n"  # machine-string: Dockerfile instructions and environment assignments must retain their exact syntax without field labels.
-
-    (inputs / "Dockerfile").write_text(dockerfile)
 
     environment = {
         key: value
@@ -227,14 +331,14 @@ def run(args):
         options = json.loads(
             execute(
                 [
-                    *command,  # Retain the selected endpoint and isolated client configuration.
-                    "info",  # Inspect the selected daemon before choosing its mapped identity.
-                    "--format",  # Request only the structured daemon fact used here.
-                    "{{json .SecurityOptions}}",  # Read security options as JSON rather than display text.
+                    *command,  # Use the selected endpoint and isolated client configuration.
+                    "info",  # Inspect daemon mapping before selecting worker identity.
+                    "--format",  # Request only the structured security facts used here.
+                    "{{json .SecurityOptions}}",  # Keep the Docker template's JSON output syntax.
                 ],
                 capture_output=True,
                 text=True,
-            ).stdout
+            ).stdout,
         )
 
         if not isinstance(options, list) or not all(isinstance(value, str) for value in options):
@@ -249,19 +353,23 @@ def run(args):
             else f"{os.getuid()}:{os.getgid()}"  # machine-string: Docker --user requires numeric UID:GID without field labels.
         )
 
-        image_file = output / "toolchain.iid"
+        image_file = stage / "toolchain.iid"
 
         execute(
             [
-                *command,  # Retain the selected endpoint and isolated client configuration.
-                "build",  # Build the toolchain from the captured context.
-                "--network",  # Choose acquisition egress or offline source execution explicitly.
-                "none",  # Forbid network access during toolchain construction.
-                "--pull=false",  # Require the already available pinned base images.
-                "--iidfile",  # Capture the immutable toolchain image identity.
-                str(image_file),  # Retain the immutable image ID returned by Docker.
-                str(inputs),  # Use only the captured build context.
-            ]
+                *command,  # Use the selected local engine and private client configuration.
+                "build",  # Reuse the existing package toolchain recipe.
+                "--network",  # Keep base preparation offline.
+                "none",  # Require the pinned base images to be present already.
+                "--pull=false",  # Never substitute implicit image acquisition.
+                "--target",  # Build the common base before package-specific recipe copies.
+                "toolchain",  # Keep the image independent of source recipes and SDK versions.
+                "--file",  # Use the captured repository-owned recipe.
+                str(inputs / "containers/packages/Dockerfile.lock"),  # Retain the exact pinned base recipe with the wheel.
+                "--iidfile",  # Capture the actual immutable target image identity.
+                str(image_file),  # Keep the transient image record in operation scratch.
+                str(inputs),  # Expose only captured inputs to the builder.
+            ],
         )
 
         image = image_file.read_text().strip()
@@ -269,40 +377,52 @@ def run(args):
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", image):
             raise ValueError("Cannot prepare Uni-Core: Docker returned an invalid immutable image ID.")
 
-        def execute_worker(action):
-            cid_file = output / (action + ".cid")
-            argv = worker(command, image, inputs, state, result, pool, uid, action, args.offline)
+        for action in ["build"] if args.offline else ["acquire", "build"]:
+            execute_worker(
+                execute,
+                command,
+                worker(command, image, inputs, state, result, pool, uid, action, args.offline),
+                stage / (action + ".cid"),
+                stage.name + "-" + action,
+            )
 
-            argv[len(command) + 1 : len(command) + 1] = [
-                "--cidfile",  # Capture the exact owned container for retirement.
-                str(cid_file),  # Retain the exact container ID for cleanup.
-            ]
+    return result / "wheel"
 
-            try:
-                execute(argv)
-            finally:
-                if cid_file.exists():
-                    container = cid_file.read_text().strip()
 
-                    if not re.fullmatch(r"[0-9a-f]{64}", container):
-                        raise ValueError("Cannot retire Uni-Core worker: its owned container ID is malformed.")
+def run(args):
+    repository = Path(__file__).resolve().parent.parent
+    pool = args.pool.resolve()
+    output = args.output.resolve()
 
-                    execute(
-                        [
-                            *command,  # Retain the selected endpoint and isolated client configuration.
-                            "rm",  # Retire the exact worker created by this operation.
-                            "--force",  # Remove the owned worker even after a failed or cancelled run.
-                            container,  # Remove only the container identified by this operation.
-                        ]
-                    )
+    if os.getuid() == 0 or os.getgid() == 0:
+        raise ValueError("Uni-Core preparation requires a nonroot host caller.")
 
-        if not args.offline:
-            execute_worker("acquire")
+    if not args.endpoint.startswith("unix:///") or any(c.isspace() for c in args.endpoint):
+        raise ValueError("Uni-Core preparation requires an explicit local Unix-socket Docker endpoint.")
 
-        execute_worker("build")
+    for path in (pool, output):
+        if any(c in str(path) for c in ",\n\r"):
+            raise ValueError("Preparation paths must not contain commas or line breaks.")
 
-    (result / "wheel/receipt.pending.json").rename(result / "wheel/receipt.json")
-    print(f"Prepared retained Uni-Core wheel and verified inputs: {result / 'wheel'=!s}")
+    if repository == pool or repository.is_relative_to(pool) or output == pool or output.is_relative_to(pool):
+        raise ValueError("Select a pool outside the repository and a separate private output directory.")
+
+    if output.exists():
+        raise FileExistsError(f"Cannot replace an earlier preparation result: {output=!s}")
+
+    if not pool.is_dir():
+        if args.offline:
+            raise ValueError("Cannot prepare offline: the wheel pool is missing; run acquisition first.")
+
+        pool.mkdir(parents=True)
+
+    with preparation_stage(output.parent) as stage:
+        artifact = prepare(args, repository, pool, stage)
+
+        publish(artifact, output)
+
+    (output / "receipt.pending.json").rename(output / "receipt.json")
+    print(f"Prepared retained Uni-Core wheel and verified inputs: {output=!s}")
 
 
 def main():
@@ -314,7 +434,9 @@ def main():
     parser.add_argument("--tool-pin", type=Path, required=True)
     parser.add_argument("--tool", type=Path)
     parser.add_argument("--offline", action="store_true")
-    run(parser.parse_args())
+
+    with handle_termination():
+        run(parser.parse_args())
 
 
 if __name__ == "__main__":

@@ -15,4 +15,4 @@ if [[ -n ${NMRNET_WHEELHOUSE_TOOL_INPUT:-} ]]; then
     arguments+=(--tool "$NMRNET_WHEELHOUSE_TOOL_INPUT")
 fi
 if [[ $1 == offline ]]; then arguments+=(--offline); fi
-python3 -I -S -B tools/unicore_prepare.py "${arguments[@]}"
+python3 -I -S -B host/prepare_unicore.py "${arguments[@]}"
