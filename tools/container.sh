@@ -552,7 +552,7 @@ case "$1" in
                         tests.test_checker_launcher.CheckerLauncherTests.test_check_preview_is_offline_readonly_and_download_only_writes_owned_stage
                         tests.test_checker_launcher.CheckerLauncherTests.test_offline_build_captures_consumed_bytes_records_observed_id_and_retires_capture
                         tests.test_checker_launcher.CheckerLauncherTests.test_build_failure_and_wrong_observed_id_preserve_predecessor_and_retire_capture
-                        tests.test_inference_image tests.test_git_stream_sources
+                        tests.test_inference_image tests.test_unicore_preparation tests.test_git_stream_sources
                         tests.unit.normative.test_wheelhouse_path tests.unit.adversarial.test_wheelhouse_path
                         tests.unit.normative.test_wheel_pool)
                 else

@@ -1,0 +1,59 @@
+Uni-Core prerequisite preparation
+
+The source builder owns its build environment separately from runtime resolution.
+It preserves requirements/unicore-source.json, uses requirements/unicore-build.toml,
+and generates one complete build lock for the actual Python 3.12 container target.
+
+Online acquisition and preparation:
+  make packages/unicore/prepare DOCKER_CONTEXT=science WHEELHOUSE=/absolute/pool \
+    UNICORE_OUTPUT=/absolute/new-output WHEELHOUSE_PIN=/absolute/wheelhouse-pin.json
+
+Warm, explicitly offline preparation:
+  make packages/unicore/prepare/offline DOCKER_CONTEXT=science WHEELHOUSE=/absolute/pool \
+    UNICORE_OUTPUT=/absolute/new-output WHEELHOUSE_PIN=/absolute/wheelhouse-pin.json \
+    WHEELHOUSE_TOOL=/absolute/pinned-wheelhouse.pyz
+
+The independent Wheelhouse pin contains exactly name, url and sha256. The online
+lane can fetch and verify that bundle using only the standard library before any
+bundle execution. WHEELHOUSE_TOOL supplies existing bytes that must match the same
+pin. Candidate qualification requires an explicitly supplied local candidate;
+it does not establish that its planned public URL exists. At implementation time
+the independent Wheelhouse release was still pending; no pin is fabricated here.
+
+The owner captures its source, tool, declarations and recipes before executing
+package code. It builds its resolver image offline from pinned Python and uv base
+images, so both base images must already be present on the selected daemon. It
+records the actual immutable result image ID. The acquisition worker uses the
+explicit Docker bridge network, a read-only root and captured inputs, and writes
+only the selected pool and acquired lock state. It uses the existing consumer
+source acquisition implementation and Wheelhouse exact-Torch preparation, lock,
+and acquire operations. It receives no writable repository mount or result mount.
+The standard-library tool fetch writes only the private captured input directory.
+
+The build worker has no network, a read-only pool and acquired state, and writes
+only its new result directory. Executable tmpfs is necessary for Torch to load
+shared libraries. CPU, memory and PID limits apply. Rootless Docker container UID
+0 maps to the nonroot host caller; a rootful daemon uses the host UID/GID. The
+owner uses an isolated Docker client configuration and explicitly selected local
+Unix socket, and removes each exact owned container before success.
+
+Offline mode resolves from real local wheel metadata. Its generated lock records
+local provenance and remains qualification/build evidence. Source bytes are copied
+through one safe descriptor and verified before extraction. The build environment
+is installed with --no-index --no-deps --require-hashes, then executes the source
+backend with --no-index --no-deps --no-build-isolation. No sdist is resolved by
+Wheelhouse. The output wheel's filename and embedded name/version must agree with
+the source declaration before a success receipt can be published.
+
+The new output directory retains source bytes, declarations, complete build lock,
+installation input, tool bundle and pin, recipes, pinned toolchain Dockerfile,
+wheel and embedded METADATA sidecar. Its receipt hashes these captured inputs
+before backend execution and checks they still match afterward. A failure leaves
+partial evidence without a success receipt. Existing outputs are never replaced.
+Changed wheel bytes must remain in separate private output directories until an
+explicit publication assigns valid distinct build tags or versions.
+
+This lane does not change the current inference Dockerfile or runtime locks.
+Publishing the retained Uni-Core wheel/metadata/receipts at real immutable URLs,
+independently pinning a real Wheelhouse release, and migrating the runtime context
+and image owners remain separate consumer work.

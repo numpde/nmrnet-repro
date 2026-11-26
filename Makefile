@@ -632,3 +632,14 @@ prediction/qualify:
 .PHONY: test/unit/bond-distances
 test/unit/bond-distances:
 	bash tools/container.sh test/unit/bond-distances
+
+# Uni-Core preparation retains a complete independently pinned build operation.
+unexport UNICORE_OUTPUT WHEELHOUSE_PIN WHEELHOUSE_TOOL
+override export NMRNET_UNICORE_OUTPUT_INPUT := $(if $(filter command line,$(origin UNICORE_OUTPUT)),$(value UNICORE_OUTPUT))
+override export NMRNET_WHEELHOUSE_PIN_INPUT := $(if $(filter command line,$(origin WHEELHOUSE_PIN)),$(value WHEELHOUSE_PIN))
+override export NMRNET_WHEELHOUSE_TOOL_INPUT := $(if $(filter command line,$(origin WHEELHOUSE_TOOL)),$(value WHEELHOUSE_TOOL))
+.PHONY: packages/unicore/prepare packages/unicore/prepare/offline
+packages/unicore/prepare:
+	bash tools/unicore_prepare.sh online
+packages/unicore/prepare/offline:
+	bash tools/unicore_prepare.sh offline
