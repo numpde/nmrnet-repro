@@ -67,9 +67,9 @@ def has_external_frontend(source):
 
 ROOT_ENTRY_MANIFEST = Path("/repository-source-inventory/root-entries")
 # The coordinator explicitly keeps checkout control, local IDE settings, credentials and writable
-# acquisition/runtime state outside source-check authority. Capturing their
+# acquisition/runtime state and durable scientific assets outside source-check authority. Capturing their
 # names in the manifest proves classification without exposing their contents.
-PRIVATE_ROOT_ENTRIES = frozenset({".git", ".agents", ".codex", ".aws", ".idea", ".work", "tmp", "secrets"})
+PRIVATE_ROOT_ENTRIES = frozenset({".git", ".agents", ".codex", ".aws", ".idea", ".work", "tmp", "secrets", "data"})
 
 
 def root_entry_visibility_findings(manifest, root):
