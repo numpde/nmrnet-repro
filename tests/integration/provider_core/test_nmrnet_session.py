@@ -15,6 +15,8 @@ from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
+from nmr_diagnostics import DiagnosticCodec, Sensitivity, render
+
 from tests.fakes.api import api
 from tests.fakes.api_tls import api_tls_peer
 from tests.fakes.attempt_store import admission, record, scope
@@ -264,7 +266,7 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         session = self.make_session(preparation)
         outcome = await session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
         self.assertIs(type(outcome), AnalysisFailure)
-        self.assertEqual("result_size_limit", outcome.code)
+        self.assertEqual("result_size_limit", outcome.code.value)
         self.assertIn("did not run", outcome.message)
         self.assertIn("may exceed", outcome.message)
         self.assertEqual([], self.worker.events)
@@ -306,7 +308,7 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await self.session.execute(PreparedAnalysis(handle.identity), report_condition=unexpected_condition)
         outcome = await self.session.execute(handle, report_condition=unexpected_condition)
-        self.assertEqual(json.loads(outcome.content)["geometries"][0]["prepared_request"], json.loads(RAW))
+        self.assertEqual(json.loads(outcome.result.content)["geometries"][0]["prepared_request"], json.loads(RAW))
         with self.assertRaises(ValueError):
             await self.session.execute(handle, report_condition=unexpected_condition)
         self.host.failure = RuntimeError("private host evidence")
@@ -345,7 +347,7 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
             acknowledged, verify_job_input(response(raw), feed=facts(raw)), report_condition=unexpected_condition
         )
         self.assertIsInstance(outcome, AnalysisFailure)
-        self.assertEqual("invalid_input", outcome.code)
+        self.assertEqual("invalid_input", outcome.code.value)
         self.assertEqual([], self.worker.events)
         with self.assertRaises(ValueError):
             await self.session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
@@ -364,8 +366,11 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         outcome = await session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
         self.assertIsInstance(outcome, AnalysisFailure)
         self.assertNotIn("private native", outcome.message)
-        self.assertEqual("private native canary", json.loads(outcome.evidence.content)["diagnostic"])
-        self.assertEqual(json.loads(outcome.evidence.content)["interpreter_diagnostics"], history)
+        captured = DiagnosticCodec().decode(outcome.evidence.content)
+        private = render(captured, allowed=frozenset({Sensitivity.INPUT, Sensitivity.OPERATOR}))
+        self.assertIn("private native canary", private)
+        self.assertIn(json.dumps(history, sort_keys=True, separators=(",", ":")), private)
+        self.assertNotIn("private native canary", render(captured))
         self.assertEqual([], self.worker.events)
         await session.retire()
 

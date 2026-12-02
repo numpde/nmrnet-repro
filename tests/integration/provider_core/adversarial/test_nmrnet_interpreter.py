@@ -162,7 +162,7 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
         async def respond(_headers, raw):
             messages = json.loads(raw)["messages"]
             if messages[-2]["role"] == "tool":
-                self.assertEqual(messages[-2]["content"], str(rejection))
+                self.assertEqual(messages[-2]["content"].splitlines()[0], str(rejection))
                 self.assertNotIn("PRIVATE reader dump", json.dumps(messages))
                 return tool_reply("corrected", "prepare_smiles", {"smiles": "CCl", "requested_count": 2})
             return tool_reply(
@@ -201,8 +201,8 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("Cannot select", json.dumps(prepared["interpretation"]))
             self.assertEqual([], ports.worker.events)
             outcome = await session.execute(handle, report_condition=unexpected_condition)
-            self.assertNotIn("interpreter_diagnostics", json.loads(outcome.content))
-            self.assertNotIn(b"PRIVATE reader dump", outcome.content)
+            self.assertNotIn("interpreter_diagnostics", json.loads(outcome.result.content))
+            self.assertNotIn(b"PRIVATE reader dump", outcome.result.content)
             self.assertEqual(json.loads(outcome.evidence.content)["interpreter_diagnostics"], prepared["interpreter_diagnostics"])
             ports.generator.generate.assert_awaited_once_with(b"CCl", 2)
             ports.reader.read.assert_awaited_once()
@@ -351,7 +351,7 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
             messages = json.loads(raw)["messages"]
             if messages[-2]["role"] == "tool":
                 self.assertNotIn("PRIVATE", json.dumps(messages))
-                self.assertEqual(messages[-2]["content"], str(failure))
+                self.assertEqual(messages[-2]["content"].splitlines()[0], str(failure))
                 return tool_reply(
                     "report",
                     "report_interpretation_problem",

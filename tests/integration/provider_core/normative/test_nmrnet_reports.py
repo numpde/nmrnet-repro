@@ -26,6 +26,7 @@ from tests.fakes.conditions import ConditionTransport
 from tests.fakes.execution import unexpected_condition
 from tests.fakes.job_input import response
 from tests.fakes.live_analysis import LiveSession
+from tests.fakes.outcomes import BytesCodec
 from tests.fakes.tls_peer import TlsPeer
 from tests.integration.nmrnet.interpreter_ports import chat_endpoint
 from tests.integration.nmrnet.smiles_ports import SessionPorts
@@ -58,6 +59,7 @@ from provider_core.execution import (
     ExecutionStopped,
 )
 from provider_core.ownership import AttemptClaims, OwnershipRefused
+from provider_core.payload import EncodedPayload
 from provider_core.process_wire import pack, unpack
 from provider_core.starting import StartFailed, StartRefused
 from provider_core.transport import ExchangeFailed, HttpResponse, HttpResponseHead
@@ -85,7 +87,10 @@ class _ConditionOutageTransport(_LiveStartTransport, ConditionOutageTransport):
 class _DiagnosticSession(LiveSession):
     def __init__(self):
         super().__init__()
-        self.outcome = AnalysisSuccess("result.v1", b"result bytes", ProtectedEvidence("evidence.v1", b"private evidence"))
+        self.outcome = AnalysisSuccess(
+            result=EncodedPayload(codec=BytesCodec(format="result.v1"), value=b"result bytes"),
+            evidence=ProtectedEvidence("evidence.v1", b"private evidence"),
+        )
         self.retirement_failure = None
 
     async def execute(self, prepared, *, report_condition):
@@ -285,7 +290,10 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_returned_outcome_in_memory_does_not_claim_durable_retention_or_publication(self):
         session = _DiagnosticSession()
-        session.outcome = replace(session.outcome, content=b"PRIVATE_RESULT_BYTES")
+        session.outcome = replace(
+            session.outcome,
+            result=EncodedPayload(codec=BytesCodec(format="result.v1"), value=b"PRIVATE_RESULT_BYTES"),
+        )
         transport = Transport(
             reply(start_response()),
             reply(observation()),
@@ -558,7 +566,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("request:store-refusal", rendered)
                     self.assertIn('"grant_issued": true', rendered)
                     expected = {
-                        "status": "response.status=503",
+                        "status": '"status": 503',
                         "header": "content-type",
                         "encoding": "content-encoding",
                     }[refusal]

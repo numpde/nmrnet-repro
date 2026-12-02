@@ -104,7 +104,7 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
             handle = await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
             self.assertEqual([], ports.worker.events)
             outcome = await session.execute(handle, report_condition=unexpected_condition)
-            document = json.loads(outcome.content)
+            document = json.loads(outcome.result.content)
             self.assertEqual(["inspect_uploads", "inspect_upload", "prepare_upload"], document["interpretation"]["operations"])
             self.assertEqual(3, document["interpretation"]["visits"][-1]["turns_started"])
             self.assertEqual(3, len(peer.request_bodies))
@@ -153,7 +153,7 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
             self.addAsyncCleanup(session.retire)
             handle = await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
             self.assertEqual({"shift_significant_digits": 3, "verbosity": "max"}, json.loads(handle.identity.content)["output"])
-            result = json.loads((await session.execute(handle, report_condition=unexpected_condition)).content)
+            result = json.loads((await session.execute(handle, report_condition=unexpected_condition)).result.content)
             self.assertEqual({"shift_significant_digits": 3, "verbosity": "max"}, result["output"])
             self.assertEqual(["prepare_smiles"], result["interpretation"]["operations"])
             self.assertEqual(1, result["interpretation"]["visits"][-1]["turns_started"])
@@ -189,7 +189,7 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("PRIVATE REPORT", second_peer.request_bodies[0].decode())
             outcome = await session.execute(handle, report_condition=unexpected_condition)
             self.assertEqual(["prepare", "execute"], ports.worker.events)
-            self.assertNotIn(b"PRIVATE REPORT", outcome.content)
+            self.assertNotIn(b"PRIVATE REPORT", outcome.result.content)
             self.assertTrue(all(endpoint.retirement_confirmed for endpoint in endpoints))
 
     async def test_model_report_followed_by_unavailable_endpoint_keeps_operational_failure(self):
@@ -256,7 +256,7 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
                 [r["turns_started"] for r in [route for visit in observation["visits"] for route in visit["routes"]]], [1, 1]
             )
             outcome = await session.execute(handle, report_condition=unexpected_condition)
-            self.assertEqual(json.loads(outcome.content)["interpretation"], observation)
+            self.assertEqual(json.loads(outcome.result.content)["interpretation"], observation)
             self.assertEqual(["prepare", "execute"], ports.worker.events)
             notices.assert_any_call(0, chooser._conversation.failures[0][1])
             await session.retire()
@@ -326,7 +326,7 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
                     self.assertTrue(endpoint.retirement_confirmed)
                     prepared_identity = json.loads(handle.identity.content)
                     outcome = await session.execute(handle, report_condition=unexpected_condition)
-                    result = json.loads(outcome.content)
+                    result = json.loads(outcome.result.content)
                     self.assertEqual(
                         {"shift_significant_digits": DEFAULT_SHIFT_SIGNIFICANT_DIGITS, "verbosity": "max"}, result["output"]
                     )

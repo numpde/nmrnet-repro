@@ -88,8 +88,9 @@ class InterpreterAmbiguityProbeRefusalTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(observed["issue"], cases[0]["expected_issue"])
             self.assertEqual(1, observed["interpretation"]["corrections"])
             correction = next(item for item in observed["interpreter_diagnostics"] if item.get("turn_index") == 1)
-            self.assertEqual("ToolRejected", correction["failure"]["exception_type"])
-            self.assertIn("encode JSON", correction["failure"]["message"])
+            self.assertRegex(correction["failure"]["diagnostic_ref"], r"^[0-9a-f]{32}$")
+            feedback = [message for message in carrier.complete.await_args_list[1].args[0] if message["role"] == "tool"]
+            self.assertIn("encode JSON", json.dumps(feedback))
             self.assertNotIn("PRIVATE_PROBE_KEY", json.dumps(observed))
             self.assertNotIn("DISTINCT_ARGUMENT_CANARY", json.dumps(observed))
             self.assertFalse(observed["passed"])

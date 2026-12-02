@@ -34,7 +34,7 @@ class SmilesSessionTests(unittest.IsolatedAsyncioTestCase):
         original = copy.deepcopy(outcomes)
         with patch.object(ports.worker, "execute", new=AsyncMock(return_value=outcomes)):
             outcome = await ports.session.execute(handle, report_condition=unexpected_condition)
-        public = json.loads(outcome.content)
+        public = json.loads(outcome.result.content)
         private = json.loads(outcome.evidence.content)
         self.assertEqual({"shift_significant_digits": 4, "verbosity": "medium"}, public["output"])
         for geometry, evidence in zip(public["geometries"], private["geometries"], strict=True):
@@ -67,7 +67,7 @@ class SmilesSessionTests(unittest.IsolatedAsyncioTestCase):
         result = await ports.session.execute(handle, report_condition=unexpected_condition)
         self.assertEqual(ports.worker.requests, requests)
         self.assertEqual(["prepare", "execute"], ports.worker.events)
-        public = json.loads(result.content)
+        public = json.loads(result.result.content)
         self.assertEqual([[2, 0], [3, 0], [4, 0]], public["generation"]["provenance"]["added_hydrogen_parents"])
         self.assertEqual([item["source"]["conformer_id"] for item in public["geometries"]], [2, 0])
         for ordinal, geometry in enumerate(public["geometries"], 1):
@@ -82,7 +82,7 @@ class SmilesSessionTests(unittest.IsolatedAsyncioTestCase):
                 geometry["preparation"]["stereochemistry"],
             )
         self.assertEqual(json.loads(result.evidence.content)["preparation_diagnostics"], diagnostics)
-        self.assertNotIn(b"PRIVATE_", result.content)
+        self.assertNotIn(b"PRIVATE_", result.result.content)
         ports.generator.generate.assert_awaited_once_with(b"CCl", 2)
         with self.assertRaises(ValueError):
             await ports.session.execute(handle, report_condition=unexpected_condition)
@@ -108,4 +108,4 @@ class SmilesSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([row["source_record_number"] for row in diagnostics], [2, 1])
         self.assertEqual([row["source_sha256"] for row in diagnostics], [hashlib.sha256(source).hexdigest()] * 2)
         self.assertEqual(json.loads(handle.identity.content)["preparation_diagnostics"], diagnostics)
-        self.assertNotIn(b"PRIVATE_", outcome.content)
+        self.assertNotIn(b"PRIVATE_", outcome.result.content)

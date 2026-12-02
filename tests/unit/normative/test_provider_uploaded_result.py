@@ -24,7 +24,7 @@ class UploadedMemberResultTests(unittest.TestCase):
         )
         facts = scientific_facts()
         plan = ResultPlan(prepared, **facts)
-        outcome = plan.finish(scientific_outcomes(SimpleNamespace(conformers=geometries), facts))
+        outcome = plan.finish(scientific_outcomes(SimpleNamespace(conformers=geometries), facts)).content
         for document in (json.loads(plan.prepared_identity), json.loads(outcome)):
             self.assertEqual([2, 1], [row["source"]["record_number"] for row in document["geometries"]])
             for geometry in document["geometries"]:

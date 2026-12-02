@@ -31,6 +31,7 @@ from nmrnet_provider.prepared_input import (
     SelectedSmilesSource,
 )
 from nmrnet_provider.smiles import GeneratedConformer, GeneratedConformers
+from provider_core.payload import EncodedPayload
 
 # Published results identify this provider-owned document schema.
 # repo-check: allow-module-constant
@@ -96,6 +97,19 @@ def _encode(value):
         return json.dumps(value, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":")).encode("ascii")
     except (TypeError, ValueError, OverflowError, RecursionError) as cause:
         raise ResultRejected("Cannot admit scientific result: a field is not finite JSON data.") from cause
+
+
+class ResultCodec:
+    """Encode the provider's admitted public report without changing its wire format."""
+
+    format = RESULT_SCHEMA_ID
+    value_type = dict
+
+    def encode(self, value):
+        return _encode(value)
+
+    def decode(self, payload):
+        return json.loads(payload)
 
 
 def _shape(value, fields, subject):
@@ -229,7 +243,7 @@ class ResultPlan:
         ]
 
     def finish(self, worker_results):
-        """Validate and encode the complete result, or raise without returning bytes.
+        """Validate and freeze the complete SDK payload, or raise before publication.
 
         Publication belongs to the caller; this method performs no API mutation.
         """
@@ -255,10 +269,10 @@ class ResultPlan:
                 raise ResultRejected(f"{geometry['geometry_id']}: {cause}") from cause
             geometry["predictions"] = predictions
             envelope["warnings"].extend(_located_warnings(geometry, warnings))
-        content = _encode(_public_envelope(envelope))
-        if len(content) > self._maximum_result_bytes:
+        payload = EncodedPayload(codec=ResultCodec(), value=_public_envelope(envelope))
+        if len(payload.content) > self._maximum_result_bytes:
             raise ResultRejected("Cannot admit scientific result: final bytes exceed the pre-execution capacity reservation.")
-        return content
+        return payload
 
 
 def _prediction_reservation(geometry):

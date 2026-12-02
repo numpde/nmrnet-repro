@@ -28,6 +28,7 @@ from nmrnet_provider.process_reports import failure_evidence
 from provider_core.chat import ChatEndpoint
 from provider_core.diagnostics import operator_redactor
 from provider_core.interpreter import EndpointFactory, InterpretationFailed, ModelReportedInterpretationProblem
+from provider_core.interpreter_settings import InterpreterSettings
 from provider_core.process_signals import termination_signals
 from provider_core.transport import HttpTransport, require_unix_socket_path
 from provider_core.uploads import UploadInputRejected
@@ -288,12 +289,21 @@ async def run_batch(settings, cases, *, output, configuration_sha256, probe):
             response_bytes=endpoint.response_bytes,
         )
         interpreter = InputInterpreter if probe == "formats" else _ProblemOnlyInterpreter
-        chooser = interpreter(
+        conversation_settings = InterpreterSettings(
             (create_autospec(EndpointFactory, instance=True, return_value=carrier),),
-            timeout_seconds=settings.timeout_seconds,
-            context_bytes=60000,
+            policy={
+                "interpretation_budget_seconds": settings.timeout_seconds,
+                "reject_combined_messages_and_tools_over_bytes": 60000,
+                "end_model_visit_after_turns": 12,
+                "end_model_visit_after_rejections": 3,
+                "total_http_attempts_per_turn": 2,
+                "connection_timeout_seconds": 10,
+                "retain_history_up_to_bytes": 1024 * 1024,
+                "retain_history_up_to_records": 48,
+            },
             secrets=secrets,
         )
+        chooser = interpreter(conversation_settings.new_interpreter, secrets=secrets)
         observed = {
             "case_id": case["id"],
             "configuration_sha256": configuration_sha256,
@@ -347,7 +357,7 @@ async def run_batch(settings, cases, *, output, configuration_sha256, probe):
                             RuntimeError("A corrected conversation does not qualify an uncoached ambiguity decision."),
                         )
                     )
-        except (Exception, asyncio.CancelledError) as cause:
+        except (Exception, asyncio.CancelledError, BaseExceptionGroup) as cause:
             failures.append(("input interpretation", cause))
         finally:
             retirement = asyncio.create_task(chooser.retire())
@@ -356,14 +366,12 @@ async def run_batch(settings, cases, *, output, configuration_sha256, probe):
                     await asyncio.shield(retirement)
                 except asyncio.CancelledError as cause:
                     failures.append(("batch interruption during model retirement", cause))
-                except Exception:
+                except (Exception, BaseExceptionGroup):
                     # The original task below retains the exact cleanup cause.
                     break
-            cleanup = None
             try:
                 retirement.result()
-            except (Exception, asyncio.CancelledError) as cause:
-                cleanup = cause
+            except (Exception, asyncio.CancelledError, BaseExceptionGroup) as cause:
                 failures.append(("model connection retirement", cause))
             observed["preparation_attempts"] = capability.preparation_attempts
             if probe == "formats" and capability.arguments is not None:
@@ -371,7 +379,7 @@ async def run_batch(settings, cases, *, output, configuration_sha256, probe):
             if capability.interpreter_diagnostics is not None:
                 observed["interpreter_diagnostics"] = json.loads(capability.interpreter_diagnostics)
             observed["passed"] = not failures and (probe == "formats" or not capability.preparation_attempts)
-            observed["requires_host_retirement"] = cleanup is not None
+            observed["requires_host_retirement"] = not chooser.retirement_confirmed
             if failures:
                 observed["failures"] = [
                     {"operation": operation, "failure": failure_evidence(cause, secrets=secrets)} for operation, cause in failures
@@ -379,7 +387,7 @@ async def run_batch(settings, cases, *, output, configuration_sha256, probe):
             try:
                 (output / (case["id"] + ".json")).write_bytes(_encoded(observed))
             finally:
-                if cleanup is not None:
+                if not chooser.retirement_confirmed:
                     await _hold()
         if not observed["passed"]:
             break

@@ -202,5 +202,20 @@ Tests/builds remain deferred; old integration fixtures still need their named
 controller/factory interface adaptation before running. No credentials, model
 assets, running processes or CUDA inputs changed.
 </pre>
+<h2>SDK 0.12.3 outcome migration — 2 December 2026</h2>
+<p>The candidate uses SDK <code>EncodedPayload</code> for successful results.
+The provider still owns the public JSON schema, exact encoding, scientific
+validation and pre-execution size reservation. Failure codes keep their existing
+wire names; public failure messages are authored literals, and the SDK owns
+private diagnostic encoding and redaction.</p>
+<p>Full preparation-history publication is not reproduced by the new diagnostic
+API. Its bounded snapshots may omit long values, deep structures or excess
+history; they are not a lossless replacement for the former custom failure
+evidence document. The existing oversized-document refusal still retains the
+whole document and original cause in <code>PreparationEvidenceFailed</code>
+instead of choosing a terminal Job failure. Within that former size limit,
+SDK snapshot bounds still apply. Lossless publication of such histories remains
+deferred; there is no chunking adapter, second diagnostic serializer or claim
+that an unmarked root snapshot proves complete nested evidence.</p>
 </main></body>
 </html>

@@ -112,8 +112,7 @@ class InterpreterPreparationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(0.5, caught.exception.seconds)
             self.assertIsInstance(caught.exception.cause, TimeoutError)
             interruption = caught.exception.cause.__cause__
-            self.assertIsInstance(interruption, BaseExceptionGroup)
-            self.assertTrue(all(isinstance(error, asyncio.CancelledError) for error in interruption.exceptions))
+            self.assertIsInstance(interruption, asyncio.CancelledError)
             diagnostics = json.dumps(json.loads(owner.interpreter_diagnostics))
             for fact in ("request:input-time-limit", "request_cancelled", "may have been processed"):
                 self.assertIn(fact, diagnostics)
@@ -223,6 +222,6 @@ class InterpreterPreparationTests(unittest.IsolatedAsyncioTestCase):
                 chooser.retire.assert_awaited_once()
                 self.assertEqual(json.loads(handle.identity.content)["interpretation"], json.loads(OBSERVATION))
                 outcome = await session.execute(handle, report_condition=unexpected_condition)
-                self.assertEqual(json.loads(outcome.content)["interpretation"], json.loads(OBSERVATION))
+                self.assertEqual(json.loads(outcome.result.content)["interpretation"], json.loads(OBSERVATION))
                 await session.retire()
                 chooser.retire.assert_awaited_once()

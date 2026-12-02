@@ -37,7 +37,7 @@ class PastedGeometryTests(unittest.IsolatedAsyncioTestCase):
                 ports.reader.retire.assert_awaited_once()
                 identity = json.loads(handle.identity.content)["geometries"][0]
                 outcome = await ports.session.execute(handle, report_condition=unexpected_condition)
-                (geometry,) = json.loads(outcome.content)["geometries"]
+                (geometry,) = json.loads(outcome.result.content)["geometries"]
                 expected = {
                     "sha256": hashlib.sha256(source).hexdigest(),
                     "record_number": 1,

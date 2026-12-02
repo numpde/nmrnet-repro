@@ -27,7 +27,7 @@ class ResultVerbosityTests(unittest.TestCase):
         facts["execution_identity"].update(tool_sources=manifest, runtime_identity_source="caller")
         prepared = replace(prepared, interpretation=b'{"outcome":"prepared"}')
         plan = ResultPlan(prepared, **facts)
-        public = json.loads(plan.finish(outcomes))
+        public = json.loads(plan.finish(outcomes).content)
         retained = json.loads(plan.prepared_identity)
         self.assertEqual("nmrnet.coordinate_shifts.result.v2", public["schema_id"])
         self.assertEqual({"verbosity": "medium", "shift_significant_digits": MAX_SHIFT_SIGNIFICANT_DIGITS}, public["output"])
@@ -68,9 +68,9 @@ class ResultVerbosityTests(unittest.TestCase):
                     for verbosity in ResultVerbosity:
                         output = replace(prepared.output, verbosity=verbosity, shift_significant_digits=digits)
                         plan = ResultPlan(replace(prepared, output=output), **facts)
-                        documents[verbosity] = json.loads(plan.finish(outcomes))
+                        documents[verbosity] = json.loads(plan.finish(outcomes).content)
                         evidence.append(plan.scientific_evidence_reservation())
-                        self.assertLessEqual(len(plan.finish(outcomes)), plan.maximum_result_bytes)
+                        self.assertLessEqual(len(plan.finish(outcomes).content), plan.maximum_result_bytes)
                         self.assertEqual(json.loads(plan.prepared_identity)["execution"]["tool_sources"], manifest)
                         self.assertEqual("scaler_version_mismatch", documents[verbosity]["warnings"][0]["code"])
                         self.assertNotIn("PRIVATE_WARNING", json.dumps(documents[verbosity]))
@@ -107,6 +107,6 @@ class ResultVerbosityTests(unittest.TestCase):
         medium = ResultPlan(prepared, **facts)
         self.assertGreater(len(medium.prepared_identity), MAX_RESULT_BYTES)
         self.assertLess(medium.maximum_result_bytes, MAX_RESULT_BYTES)
-        self.assertLessEqual(len(medium.finish(outcomes)), medium.maximum_result_bytes)
+        self.assertLessEqual(len(medium.finish(outcomes).content), medium.maximum_result_bytes)
         with self.assertRaises(ResultCapacityExceeded):
             ResultPlan(replace(prepared, output=replace(prepared.output, verbosity=ResultVerbosity.MAX)), **facts)

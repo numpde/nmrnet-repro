@@ -297,6 +297,7 @@ class InputInterpreter:
         self._conversation = new_interpreter()
         self._tools = json.loads(_TOOLS)
         self._operations = []
+        self._input_rejections = []
         self._diagnostic_recipient = None
 
     async def run(self, instructions, capability):
@@ -350,9 +351,16 @@ class InputInterpreter:
 
     async def retire(self):
         try:
-            await self._conversation.retire()
+            # Managed run already joins model cleanup. A confirmed owner can
+            # retain an operation failure; replaying it is not failed cleanup.
+            if not self._conversation.retirement_confirmed:
+                await self._conversation.retire()
         finally:
             self._retain_diagnostics()
+
+    @property
+    def retirement_confirmed(self):
+        return self._conversation.retirement_confirmed
 
     def _retain_diagnostics(self):
         if self._diagnostic_recipient is None:
@@ -367,6 +375,7 @@ class InputInterpreter:
             {"endpoint_index": visit - 1, "turn_index": turn, "failure": failure_evidence(failure, secrets=self._secrets)}
             for visit, turn, failure in self._conversation.correction_failures
         )
+        history.extend({"input_rejection": rejection} for rejection in self._input_rejections)
         if self._conversation.last_failure is not None:
             history.append({"failure": failure_evidence(self._conversation.last_failure, secrets=self._secrets)})
         if history:
@@ -411,6 +420,11 @@ class InputInterpreter:
             # These exception types provide messages suitable for model feedback.
             # Parser diagnostics and cleanup causes remain private; other failure
             # types stop interpretation instead of inviting a corrected tool call.
+            from nmrnet_provider.process_reports import failure_evidence  # noqa: PLC0415
+
+            # The SDK owns model correction snapshots. Preserve the parser's
+            # bounded private scientific evidence before that conversion.
+            self._input_rejections.append(failure_evidence(rejection, secrets=self._secrets))
             raise ToolRejected(str(rejection)) from rejection
         self._operations.append(name)
         return result

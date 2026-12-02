@@ -76,7 +76,7 @@ class ResultTests(unittest.TestCase):
         source = UploadSource("job:fixture", "upload:sha256:" + "a" * 64, len(self.raw), self.geometry.source_sha256)
         plan = self.batch_plan((self.geometry,), "xyz", source)
         identity = json.loads(plan.prepared_identity)
-        public = json.loads(plan.finish((self.result,)))
+        public = json.loads(plan.finish((self.result,)).content)
         for envelope in (identity, public):
             retained = envelope["geometries"][0]["source"]
             self.assertEqual(retained["upload_ref"], source.upload_ref)
@@ -117,7 +117,7 @@ class ResultTests(unittest.TestCase):
         plan = self.batch_plan(geometries, "xyz")
         # repo-check: allow-tuple-generator -- ResultPlan.finish rejects outcome batches that are not tuples; proof=nmrnet_provider/result.py::ResultPlan.finish.
         outcomes = tuple(self.outcome(geometry, value) for geometry, value in zip(geometries, (1.2, 42.5, 43.5), strict=True))
-        document = json.loads(plan.finish(outcomes))
+        document = json.loads(plan.finish(outcomes).content)
         identity = json.loads(plan.prepared_identity)
         self.assertEqual([2, 1, 3], [item["source"]["record_number"] for item in document["geometries"]])
         self.assertEqual(["geometry-1", "geometry-2", "geometry-3"], [item["geometry_id"] for item in document["geometries"]])
@@ -128,7 +128,7 @@ class ResultTests(unittest.TestCase):
         for item, outcome in zip(document["geometries"], outcomes, strict=True):
             self.assertEqual(outcome["prediction"]["predictions"], item["predictions"])
             self.assertEqual(outcome["request_sha256"], item["request_sha256"])
-        self.assertLessEqual(len(plan.finish(outcomes)), plan.maximum_result_bytes)
+        self.assertLessEqual(len(plan.finish(outcomes).content), plan.maximum_result_bytes)
 
     def test_batch_requires_all_outcomes_in_order_and_rejects_later_substitution(self):
         other = prepare_json(b'{"coordinate_unit":"angstrom","atoms":["C"],"coordinates":[[0,0,0]]}')
@@ -143,7 +143,7 @@ class ResultTests(unittest.TestCase):
         for changed in (outcomes[:1], outcomes + outcomes[:1], outcomes[::-1], (outcomes[0], bad), (outcomes[0], drift)):
             with self.subTest(count=len(changed)), self.assertRaises(ResultRejected):
                 plan.finish(changed)
-        self.assertEqual(2, len(json.loads(plan.finish(outcomes))["geometries"]))
+        self.assertEqual(2, len(json.loads(plan.finish(outcomes).content)["geometries"]))
 
     def test_batch_observations_cannot_leak_loaded_heads_or_warnings_between_geometries(self):
         other = prepare_json(b'{"coordinate_unit":"angstrom","atoms":["C"],"coordinates":[[0,0,0]]}')
@@ -160,7 +160,7 @@ class ResultTests(unittest.TestCase):
             "versions": None,
         }
         outcomes[0]["private_warnings"] = [warning]
-        content = plan.finish(outcomes)
+        content = plan.finish(outcomes).content
         self.assertNotIn(b"PRIVATE_BATCH_WARNING", content)
         self.assertEqual("geometry-1", json.loads(content)["warnings"][0]["geometry_id"])
         outcomes[1]["private_warnings"] = [warning]
@@ -229,7 +229,7 @@ class ResultTests(unittest.TestCase):
                 }
                 for head in ("H", "C")
             ]
-        content = plan.finish(outcomes)
+        content = plan.finish(outcomes).content
         self.assertLessEqual(len(content), plan.maximum_result_bytes)
         self.assertGreater(plan.maximum_result_bytes, MAX_RESULT_BYTES - width)
         self.assertEqual({"geometry-1", "geometry-2"}, {warning["geometry_id"] for warning in json.loads(content)["warnings"]})
@@ -256,7 +256,7 @@ class ResultTests(unittest.TestCase):
         self.assertEqual("d" * 40, json.loads(self.plan.prepared_identity)["execution"]["source_revision"])
 
     def test_result_preserves_prepared_and_float32_coordinates_and_source_mapping(self):
-        result = json.loads(self.plan.finish((self.result,)))
+        result = json.loads(self.plan.finish((self.result,)).content)
         self.assertEqual("nmrnet.coordinate_shifts.result.v2", result["schema_id"])
         geometry = result["geometries"][0]
         self.assertEqual(geometry["prepared_request"], json.loads(self.raw))
@@ -290,7 +290,7 @@ class ResultTests(unittest.TestCase):
                 self.result["provenance"]["artifacts"]["elements"] = {
                     head: self.artifacts["elements"][head] for head in sorted(set(atoms) & {"H", "C"})
                 }
-                document = json.loads(plan.finish((self.result,)))
+                document = json.loads(plan.finish((self.result,)).content)
                 geometry = document["geometries"][0]
                 self.assertEqual(atoms, geometry["prepared_request"]["atoms"])
                 self.assertEqual(atoms.count("H"), geometry["coverage"]["supplied_hydrogen_atoms"])
@@ -318,7 +318,7 @@ class ResultTests(unittest.TestCase):
         self.execution["image_id"] = "substituted"
         self.artifacts["dictionary"]["sha256"] = "substituted"
         self.runtime["python"] = "substituted"
-        result = json.loads(self.plan.finish((self.result,)))
+        result = json.loads(self.plan.finish((self.result,)).content)
         self.assertEqual(result["execution"]["image_id"], "sha256:" + "c" * 64)
         self.assertEqual("3.12.12", result["runtime"]["python"])
 
@@ -373,7 +373,7 @@ class ResultTests(unittest.TestCase):
                 "versions": {"original": "1.5.2", "current": "1.8.0"},
             }
         ]
-        content = self.plan.finish((self.result,))
+        content = self.plan.finish((self.result,)).content
         self.assertNotIn(b"private-canary", content)
         self.assertEqual("scaler_version_mismatch", json.loads(content)["warnings"][0]["code"])
         self.assertEqual("H", json.loads(content)["warnings"][0]["head"])
@@ -381,7 +381,7 @@ class ResultTests(unittest.TestCase):
         self.assertEqual({"original": "1.5.2", "current": "1.8.0"}, json.loads(content)["warnings"][0]["versions"])
         self.result["private_warnings"][0]["category"] = "unknown.private-canary"
         self.result["private_warnings"][0]["versions"] = None
-        content = self.plan.finish((self.result,))
+        content = self.plan.finish((self.result,)).content
         self.assertNotIn(b"private-canary", content)
         result = json.loads(content)
         self.assertEqual("additional_scaler_warnings", result["warnings"][0]["code"])
@@ -398,10 +398,10 @@ class ResultTests(unittest.TestCase):
             "versions": {"original": "1.5.2", "current": "1.8.0"},
         }
         self.result["private_warnings"] = [copy.deepcopy(warning) for _ in range(20)]
-        self.assertEqual(1, len(json.loads(self.plan.finish((self.result,)))["warnings"]))
+        self.assertEqual(1, len(json.loads(self.plan.finish((self.result,)).content)["warnings"]))
         self.assertEqual(20, len(self.result["private_warnings"]))
         self.result["private_warnings"][0]["versions"]["original"] = "private-canary"
-        content = self.plan.finish((self.result,))
+        content = self.plan.finish((self.result,)).content
         self.assertNotIn(b"private-canary", content)
         self.assertIsNone(json.loads(content)["warnings"][0]["versions"])
         self.result["private_warnings"][0]["lineno"] = "malformed"
@@ -418,7 +418,7 @@ class ResultTests(unittest.TestCase):
         with self.assertRaises(AttributeError):
             self.plan.maximum_result_bytes = MAX_RESULT_BYTES
         self.assertEqual(reserved, self.plan.maximum_result_bytes)
-        self.assertLessEqual(len(self.plan.finish((self.result,))), reserved)
+        self.assertLessEqual(len(self.plan.finish((self.result,)).content), reserved)
 
     def test_warning_cannot_claim_a_scaler_that_was_not_loaded(self):
         for atom in ("H", "O"):
@@ -448,7 +448,7 @@ class ResultTests(unittest.TestCase):
     def test_extreme_finite_shifts_fit_the_pre_execution_bound(self):
         for row in self.result["prediction"]["predictions"]:
             row["shift_ppm"] = -1.797693134e308
-        content = self.plan.finish((self.result,))
+        content = self.plan.finish((self.result,)).content
         self.assertLessEqual(len(content), self.plan.maximum_result_bytes)
 
     def test_no_eligible_atoms_requires_no_loaded_heads(self):
@@ -458,7 +458,7 @@ class ResultTests(unittest.TestCase):
         self.result["request_sha256"] = hashlib.sha256(self.raw).hexdigest()
         self.result["prediction"]["predictions"] = []
         self.result["provenance"]["artifacts"]["elements"] = {}
-        self.assertEqual([], json.loads(plan.finish((self.result,)))["geometries"][0]["predictions"])
+        self.assertEqual([], json.loads(plan.finish((self.result,)).content)["geometries"][0]["predictions"])
         self.result["provenance"]["artifacts"]["elements"]["H"] = self.artifacts["elements"]["H"]
         with self.assertRaises(ResultRejected):
             plan.finish((self.result,))
@@ -502,7 +502,7 @@ class ResultTests(unittest.TestCase):
             }
             for head in ("H", "C")
         )
-        self.assertLessEqual(len(plan.finish((self.result,))), plan.maximum_result_bytes)
+        self.assertLessEqual(len(plan.finish((self.result,)).content), plan.maximum_result_bytes)
         self.execution["fixture_metadata"] += text
         with self.assertRaises(ResultCapacityExceeded):
             self.make_plan()

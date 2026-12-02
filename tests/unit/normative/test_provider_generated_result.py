@@ -24,7 +24,7 @@ class GeneratedResultTests(unittest.TestCase):
 
     def test_generated_origin_and_stereo_remain_distinct_from_file_positions(self):
         plan = ResultPlan(self.prepared, **self.facts)
-        document = json.loads(plan.finish(scientific_outcomes(self.batch, self.facts)))
+        document = json.loads(plan.finish(scientific_outcomes(self.batch, self.facts)).content)
         self.assertEqual(json.loads(self.batch.provenance), document["generation"]["provenance"])
         self.assertEqual(hashlib.sha256(self.batch.provenance).hexdigest(), document["generation"]["provenance_sha256"])
         for ordinal, (geometry, conformer) in enumerate(zip(document["geometries"], self.batch.conformers, strict=True), 1):
@@ -41,7 +41,7 @@ class GeneratedResultTests(unittest.TestCase):
             self.assertEqual(json.loads(conformer.stereochemistry), geometry["preparation"]["stereochemistry"])
             self.assertEqual("angstrom", geometry["preparation"]["coordinate_unit"])
             self.assertNotIn("scale_to_angstrom", geometry["preparation"])
-        self.assertNotIn(b"PRIVATE_NATIVE_DIAGNOSTIC", plan.finish(scientific_outcomes(self.batch, self.facts)))
+        self.assertNotIn(b"PRIVATE_NATIVE_DIAGNOSTIC", plan.finish(scientific_outcomes(self.batch, self.facts)).content)
         self.assertNotIn("rdkit", sys.modules)
         # The shared vocabulary is pure; result planning must not pull in API
         # transports, storage, cryptography or native scientific dependencies.
@@ -78,7 +78,7 @@ print(json.dumps(modules))
         plan = ResultPlan(self.prepared, **self.facts)
         identity = json.loads(plan.prepared_identity)
         self.assertEqual(identity["generation"]["provenance_sha256"], hashlib.sha256(self.batch.provenance).hexdigest())
-        public = json.loads(plan.finish(scientific_outcomes(self.batch, self.facts)))
+        public = json.loads(plan.finish(scientific_outcomes(self.batch, self.facts)).content)
         self.assertEqual(public["generation"]["selection"], identity["generation"]["selection"])
         self.assertEqual(
             identity["generation"]["selection"],
@@ -102,7 +102,7 @@ print(json.dumps(modules))
 
     def test_generated_coverage_and_limits_describe_graph_expansion_without_averaging(self):
         plan = ResultPlan(self.prepared, **self.facts)
-        content = plan.finish(scientific_outcomes(self.batch, self.facts))
+        content = plan.finish(scientific_outcomes(self.batch, self.facts)).content
         document = json.loads(content)
         for ordinal, geometry in enumerate(document["geometries"], 1):
             self.assertEqual(

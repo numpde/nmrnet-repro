@@ -50,6 +50,7 @@ SUPPORT_MODULES = (
     "unix_proxy",
     "uploads",
     "live_analysis",
+    "outcomes",
 )
 
 

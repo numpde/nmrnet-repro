@@ -21,7 +21,7 @@ class ResultPrecisionTests(unittest.TestCase):
         prepared, facts, outcomes = precision_documents((32.309967041015625, 3.062568426132202, 0.001234567, -1.23456789, -0.0))
         original = copy.deepcopy(outcomes)
         plan = ResultPlan(prepared, **facts)
-        document = json.loads(plan.finish(outcomes))
+        document = json.loads(plan.finish(outcomes).content)
         self.assertEqual(
             {"shift_significant_digits": DEFAULT_SHIFT_SIGNIFICANT_DIGITS, "verbosity": "medium"}, document["output"]
         )
@@ -33,14 +33,14 @@ class ResultPrecisionTests(unittest.TestCase):
             self.assertTrue(all(type(value) is float for value in values))
             self.assertEqual(1, math.copysign(1, values[-1]))
         self.assertEqual(outcomes, original)
-        self.assertLessEqual(len(plan.finish(outcomes)), plan.maximum_result_bytes)
+        self.assertLessEqual(len(plan.finish(outcomes).content), plan.maximum_result_bytes)
 
     def test_significant_digits_round_binary_values_nearest_even_and_carry(self):
         prepared, facts, outcomes = precision_documents((1.25, 1.75, -1.25, 9.999, 0.000123456))
         for digits, expected in ((2, [1.2, 1.8, -1.2, 10.0, 0.00012]), (3, [1.25, 1.75, -1.25, 10.0, 0.000123])):
             with self.subTest(digits=digits):
                 plan = ResultPlan(replace(prepared, output=replace(prepared.output, shift_significant_digits=digits)), **facts)
-                document = json.loads(plan.finish(outcomes))
+                document = json.loads(plan.finish(outcomes).content)
                 self.assertEqual([row["shift_ppm"] for row in document["geometries"][0]["predictions"]], expected)
 
     def test_maximum_precision_rounds_public_values_and_reserves_unrounded_evidence(self):
@@ -49,7 +49,7 @@ class ResultPrecisionTests(unittest.TestCase):
         plan = ResultPlan(
             replace(prepared, output=replace(prepared.output, shift_significant_digits=MAX_SHIFT_SIGNIFICANT_DIGITS)), **facts
         )
-        document = json.loads(plan.finish(outcomes))
+        document = json.loads(plan.finish(outcomes).content)
         self.assertEqual(
             [row["shift_ppm"] for row in document["geometries"][0]["predictions"]],
             [32.30996704, -1.23456789e100, 5e-324, 1.23456789e-100, 0.0],

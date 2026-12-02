@@ -15,13 +15,15 @@ import asyncio
 import copy
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum, auto
+
+from nmr_diagnostics import DiagnosticSnapshot, Sensitive, Sensitivity, snapshot
 
 from nmrnet_inference.prediction_contribution import PredictionBatch
 from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.prepared_input import GeneratedJobInput, PreparedJobInput
-from nmrnet_provider.result import RESULT_SCHEMA_ID, ResultCapacityExceeded, ResultPlan
+from nmrnet_provider.result import ResultCapacityExceeded, ResultPlan
 from provider_core.analysis import (
     AnalysisFailure,
     AnalysisOutcomeUnresolved,
@@ -29,6 +31,7 @@ from provider_core.analysis import (
     PreparedAnalysis,
 )
 from provider_core.attempt_record import AcknowledgedAttempt, LocalExecutionPhase, ProtectedEvidence
+from provider_core.contribution_errors import ErrorCode
 from provider_core.execution import ExecutionStopped
 from provider_core.validation.upstream.nmr.v1.job_input import VerifiedJobInput
 
@@ -75,6 +78,11 @@ class _Phase(Enum):
     FINISHED = auto()
     RETIRING = auto()
     RETIRED = auto()
+
+
+class FailureCode(ErrorCode):
+    INVALID_INPUT = auto()
+    RESULT_SIZE_LIMIT = auto()
 
 
 def _evidence(document):
@@ -254,16 +262,23 @@ class NMRNetSession:
             if self._input_preparation.interpreter_diagnostics is not None:
                 document["interpreter_diagnostics"] = json.loads(self._input_preparation.interpreter_diagnostics)
             if isinstance(cause, ResultCapacityExceeded):
-                code = "result_size_limit"
+                code = FailureCode.RESULT_SIZE_LIMIT
+                message = "The requested result may exceed the publication size limit. Prediction did not run; reduce the requested input or output detail."
             else:
-                code = "invalid_input"
+                code = FailureCode.INVALID_INPUT
+                message = "NMRNet could not prepare the selected input. Review the supplied structure and input instructions."
                 document.update(preparation_failure=str(cause), diagnostic=cause.diagnostic)
             evidence = _evidence(document)
         except Exception as evidence_failure:
             # Retain the original typed failure too: a capacity/encoding error
             # must not erase its complete private observations or partial batch.
             raise PreparationEvidenceFailed(document, preparation_failure=cause) from evidence_failure
-        return AnalysisFailure(code, str(cause), evidence)
+        preparation = Sensitive(evidence.content.decode("ascii"), Sensitivity.INPUT)
+        diagnostic = replace(
+            DiagnosticSnapshot.from_message(t"Input preparation failed: {preparation=}"),
+            cause=snapshot(cause),
+        )
+        return AnalysisFailure(code=code, message=message, error=diagnostic)
 
     async def execute(self, handle, *, report_condition):
         """Run the prepared batch once and preserve original operational failures."""
@@ -287,7 +302,7 @@ class NMRNetSession:
         try:
             if self._phase is not _Phase.EXECUTING:
                 raise ValueError("Scientific result arrived after retirement began; it cannot be accepted.")
-            content = prepared.plan.finish(result)
+            payload = prepared.plan.finish(result)
             document = _scientific_evidence_document(
                 ({**item, "prediction": _unrounded_prediction(item["prediction"])} for item in result),
                 json.loads(prepared.handle.identity.content),
@@ -298,7 +313,7 @@ class NMRNetSession:
             # evidence capacity fails; core must not rerun science to recover it.
             raise ResultAssemblyFailed(result, prepared.handle.identity) from cause
         self._phase = _Phase.FINISHED
-        return AnalysisSuccess(RESULT_SCHEMA_ID, content, evidence)
+        return AnalysisSuccess(result=payload, evidence=evidence)
 
     async def retire(self):
         """Retire this Job's inputs; the enclosing SDK scope owns the resident model."""
