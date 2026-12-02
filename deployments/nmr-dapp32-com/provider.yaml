@@ -1,0 +1,18 @@
+services:
+  provider:
+    group_add: ['1000']
+    volumes:
+    - type: bind
+      source: /home/ra/.local/share/nmr/credentials/nmr.dapp32.com/run/nmrnet-pa-a/credential.json
+      target: /srv/nmrnet/input/credential.json
+      read_only: true
+      bind: {create_host_path: false}
+    - type: bind
+      source: /home/ra/.local/share/nmr/credentials/nmr.dapp32.com/run/nmrnet-pa-a/interpreters/provider/openai-chat-completions.d
+      target: /srv/nmrnet/interpreter
+      read_only: true
+      bind: {create_host_path: false}
+volumes:
+  provider-lifetime: {external: true, name: nmr-api-delivery-control-a257f21578b3ff6535aa5fe4bd99e15d97382e70086b679092bed4e0f701a358}
+  api-proxy: {external: true, name: nmr-api-delivery-proxy-socket}
+  api-outbox: {external: true, name: nmr-api-delivery-outbox-socket}

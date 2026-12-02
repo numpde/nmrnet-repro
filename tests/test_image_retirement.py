@@ -142,7 +142,7 @@ else: raise SystemExit(91)
         (self.deployment / "bundles/generation-incomplete").mkdir()
         result = self.retire()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("provider/deployment/retire-generations", result.stderr)
+        self.assertIn("preserve its files and images", result.stderr)
         self.assertEqual([], self.removed())
 
     def test_recent_unselected_image_is_preserved(self):

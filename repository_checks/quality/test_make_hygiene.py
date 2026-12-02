@@ -36,6 +36,7 @@ MAKE_DEFAULT_AUTHORITY_RE = re.compile(
 )
 FIRST_PARTY_PYTHON_ROOTS = (
     "host",
+    "make",
     "tools",
     "tests",
     "repository_checks",
@@ -81,32 +82,6 @@ class RepositoryHygieneTest(unittest.TestCase):
                         self.assertEqual(build_status == 0, (root / "tools/cleanup-called").exists())
                         if build_status == 0:
                             self.assertIn("Image build succeeded; retirement is incomplete", result.stderr)
-
-    def test_image_retirement_runs_after_success_without_changing_deployment_health(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "Makefile").write_text(read_text(repo_path("Makefile")))
-            (root / "tools").mkdir()
-            (root / "tools/docker_client.sh").write_text(
-                "docker_client_prepare() { NMRNET_DOCKER_CONTEXT_INPUT=test-local; "
-                "NMRNET_DOCKER_ENDPOINT_INPUT=unix:///tmp/test-docker.sock; }\n"
-            )
-            (root / "tools/provider_deployment.sh").write_text('exit "${TEST_UP_STATUS}"\n')
-            (root / "tools/image_retirement.sh").write_text('touch "$(dirname "$0")/cleanup-called"\nexit 7\n')
-            for up_status in (7, 0):
-                with self.subTest(up_status=up_status):
-                    result = subprocess.run(
-                        ["make", "--no-print-directory", "-C", str(root), "provider/deployment/up"],
-                        env={**os.environ, "TEST_UP_STATUS": str(up_status)},
-                        capture_output=True,
-                        text=True,
-                        timeout=5,
-                        check=False,
-                    )
-                    self.assertEqual(up_status == 0, result.returncode == 0, msg=result.stderr)
-                    self.assertEqual(up_status == 0, (root / "tools/cleanup-called").exists())
-                    if up_status == 0:
-                        self.assertIn("Deployment is healthy; image retirement is incomplete", result.stderr)
 
     def test_secret_text_patterns_are_absent(self):
         findings = []

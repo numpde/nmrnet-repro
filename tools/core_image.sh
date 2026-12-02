@@ -57,14 +57,14 @@ build_core_image() {
         inputs_digest="sha256:${inputs_digest%% *}"
     fi
     local -a build=("${engine[@]}" build --builder default --progress plain --network none --pull=false
-        --iidfile "$image_input_directory/built-image-id" --build-arg "${kind^^}_INPUTS=$inputs_digest"
+        --iidfile "$image_input_directory/built-image-id" --tag "nmrnet-repro/$kind:local" --build-arg "${kind^^}_INPUTS=$inputs_digest"
         --file "containers/$kind/Dockerfile" -)
     if "$print_command"; then printf '%q ' "${build[@]}"; printf '\n'; return; fi
     source "$image_input_directory/context/tools/streamed_build.sh"
     local -a stream_inventories=("$image_input_directory/inputs" . "$inputs_digest")
     prepare_streamed_inputs "$description" container_native stream_inventories runtime:provider-core-install.lock
     build=("${engine[@]}" build --builder default --progress plain --network none --pull=false
-        --iidfile "$image_input_directory/built-image-id" --build-arg "${kind^^}_INPUTS=$inputs_digest"
+        --iidfile "$image_input_directory/built-image-id" --tag "nmrnet-repro/$kind:local" --build-arg "${kind^^}_INPUTS=$inputs_digest"
         --build-arg "${kind^^}_WHEELS=$stream_selection" --file "containers/$kind/Dockerfile" -)
     if build_streamed_context "$description image build" "$build_timeout" stdio container_native "${build[@]}"; then :; else
         status=$?; pending_diagnostic+=$inference_diagnostic; exit "$status"

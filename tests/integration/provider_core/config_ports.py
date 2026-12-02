@@ -42,7 +42,9 @@ class ConfigFiles:
         if socket_group_id is None:
             socket_group_id = os.getegid()
         self.credential = self.root / "signing.private.json"
-        self.key = self.root / "interpreter.key"
+        self.endpoint_directory = self.root / "interpreter.d"
+        self.endpoint_directory.mkdir(mode=0o700, exist_ok=True)
+        self.key = self.endpoint_directory / "interpreter.key"
         self.path = self.root / "provider.toml"
         self.state = self.root / "state"
         self.credential.write_bytes(encoded(document()))
@@ -50,14 +52,18 @@ class ConfigFiles:
         self.key.write_bytes(b"PRIVATE_MODEL_KEY\n")
         self.key.chmod(0o600)
         ca = ca_line(ca_file)
-        model_ca = ca if model_ca_file is None else ca_line(model_ca_file)
+        selected_model_ca = ca_file if model_ca_file is None else model_ca_file
+        model_ca = ""
+        if selected_model_ca is not None:
+            sibling = self.endpoint_directory / "model-ca.pem"
+            if Path(selected_model_ca).exists():
+                sibling.write_bytes(Path(selected_model_ca).read_bytes())
+            model_ca = ca_line(sibling.name)
         store_ca = ca if store_ca_file is None else ca_line(store_ca_file)
-        self.endpoint_directory = self.root / "interpreter.d"
-        self.endpoint_directory.mkdir(mode=0o700, exist_ok=True)
         self.endpoint = self.endpoint_directory / "00-primary.toml"
         self.endpoint.write_text(f"""url = {json.dumps(model_origin + "/chat")}
 model = "fixture-model"
-key_file = {json.dumps(str(self.key))}
+key_file = {json.dumps(self.key.name)}
 {model_ca}""")
         self.endpoint.chmod(0o600)
         self.raw = f"""schema_id = "nmrnet.provider.runtime_config.v4"
@@ -75,6 +81,7 @@ retirement_seconds = 1
 max_retries = 0
 
 [interpreter]
+directory = {json.dumps(str(self.endpoint_directory))}
 timeout_seconds = 6
 [uploads]
 store_origin = {json.dumps(store_origin)}

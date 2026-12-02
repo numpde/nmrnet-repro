@@ -250,6 +250,7 @@ if [[ "$1" == build ]]; then
             "${engine[@]}" image inspect --format '{{.Id}}' "$python_image"
     fi
     build=("${engine[@]}" build --builder default --quiet --network none --pull=false
+        --tag nmrnet-repro/inference:local
         --build-arg "NMRNET_REVISION=$revision"
         --build-arg "INFERENCE_INPUTS=$inputs_digest" --file containers/inference/Dockerfile -)
     if "$print_command"; then
@@ -274,6 +275,7 @@ with open(manifest, "w") as target: json.dump(entries, target)
         stream_selection=$(python3 -I -S -B "$stream_tool" identity --manifest "$stream_manifest")
         stream_selection="sha256:$stream_selection"
         build=("${engine[@]}" build --builder default --quiet --network none --pull=false
+            --tag nmrnet-repro/inference:local
             --build-arg "NMRNET_REVISION=$revision"
             --build-arg "INFERENCE_INPUTS=$inputs_digest" --build-arg "INFERENCE_WHEELS=$stream_selection"
             --file containers/inference/Dockerfile -)

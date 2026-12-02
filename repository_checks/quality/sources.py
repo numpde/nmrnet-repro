@@ -15,7 +15,7 @@ from host.bootstrap.acquisition.acquisition_tool.source_update import read_manif
 
 ROOT = Path("/workspace")
 REPOSITORY_ROOT = ROOT
-PYTHON_ROOTS = ("host", "tools", "tests", "repository_checks")
+PYTHON_ROOTS = ("host", "tools", "make", "tests", "repository_checks")
 OPTIONAL_PYTHON_ROOTS = ("nmrnet_inference", "nmrnet_provider")
 SKIP_DIRS = {
     ".git",

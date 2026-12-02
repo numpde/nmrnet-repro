@@ -42,6 +42,10 @@ RUN --mount=type=bind,from=runtime_wheels,source=/wheels,target=/runtime-wheels 
 COPY NMRNetplusplus/uninmr/ /usr/local/lib/python3.12/site-packages/uninmr/
 COPY NMRNetplusplus/LICENSE /opt/nmrnet/LICENSE
 WORKDIR /opt/nmrnet
+RUN install -d -m 0700 -o 1000 -g 1000 /native/prediction \
+    && touch /native/prediction/.owner-session.lock \
+    && chown 1000:1000 /native/prediction/.owner-session.lock \
+    && chmod 0600 /native/prediction/.owner-session.lock
 USER 65532:65532
 CMD ["python3", "-B", "-c", "import torch, unicore, uninmr, uninmr.infer; assert torch.version.cuda is None; assert torch.get_default_dtype() == torch.float32; print('Inference imports passed: CPU float32; torch=' + torch.__version__)"]
 

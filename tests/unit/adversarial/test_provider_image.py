@@ -148,10 +148,10 @@ class ProviderDependencyAdmissionTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("Cannot capture controller image inputs", result.stderr)
 
-    def test_changed_deployment_helper_refuses_committed_capture(self):
-        """Deployment control code must enter the image from committed source."""
+    def test_changed_provider_entrypoint_refuses_committed_capture(self):
+        """Provider runtime code must enter the image from committed source."""
         with ImageSource() as fixture:
-            (fixture.repository / "tools/provider_deployment.py").write_text("changed deployment control code\n")
+            (fixture.repository / "nmrnet_provider/process.py").write_text("changed provider runtime code\n")
             result, _ = fixture.capture()
             self.assertNotEqual(0, result.returncode)
             self.assertIn("Cannot capture controller image inputs", result.stderr)

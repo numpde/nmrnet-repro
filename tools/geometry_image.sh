@@ -60,12 +60,14 @@ build_geometry_image() {
         inputs_digest="sha256:${inputs_digest%% *}"
     fi
     local -a build=("${engine[@]}" build --builder default --quiet --network none --pull=false
+        --tag nmrnet-repro/geometry:local
         --build-arg "GEOMETRY_INPUTS=$inputs_digest" --file containers/geometry/Dockerfile -)
     if "$print_command"; then printf '%q ' "${build[@]}"; printf '\n'; return; fi
     source "$image_input_directory/context/tools/streamed_build.sh"
     local -a stream_inventories=("$image_input_directory/inputs" . "$inputs_digest")
     prepare_streamed_inputs RDKit container_native stream_inventories preparation:preparation.lock runtime:provider-core-native-install.lock
     build=("${engine[@]}" build --builder default --quiet --network none --pull=false
+        --tag nmrnet-repro/geometry:local
         --build-arg "GEOMETRY_INPUTS=$inputs_digest" --build-arg "GEOMETRY_WHEELS=$stream_selection"
         --file containers/geometry/Dockerfile -)
     if build_streamed_context 'RDKit image build' "$build_timeout" image-id container_native "${build[@]}"; then :; else

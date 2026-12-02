@@ -301,7 +301,7 @@ case "$1" in
         fi
         exit "$download_status"
         ;;
-    test/integration/wheelhouse/acquisition|test/unit/provider/deployment|test/unit/provider/api-stage|test/unit/provider/api-client|test/unit/provider/result|\
+    test/integration/wheelhouse/acquisition|test/unit/provider/api-stage|test/unit/provider/api-client|test/unit/provider/result|\
     test/unit/provider/image|test/integration/provider-runtime|test/integration/native-smiles-worker|test/unit/smiles-worker|test/unit/smiles-protocol|test/integration/smiles-generator|test/integration/native-geometry-worker|test/integration/sdf-reader|test/integration/mol-reader|test/integration/rdkit-worker|test/integration/rdkit-runtime|test/unit/packages|test/unit/packages/wheelhouse|test/unit/packages/images|test/integration/provider-core|test/integration/provider-core/prepared-identity|test/integration/provider-core/uploads|test/integration/provider-core/smiles|test/integration/provider-core/pasted|test/integration/provider-core/output|test/integration/provider-core/interpreter|test/integration/provider-core/lifecycle|test/integration/provider-core/runtime|test/integration/provider-core/runner|test/integration/provider-core/native-factory|test/integration/provider-core/admission|test/integration/provider-core/service|test/integration/provider-core/recovery|test/integration/provider-core/interpreter-ambiguity|test/integration/provider-core/process|test/integration/provider-core/config|test/integration/provider-core/compose|test/integration/provider-core/delivery|test|test/unit/provider|test/unit/provider/pdb|test/unit/provider/mol2|test/unit/provider-geometry-worker|test/unit/provider/worker-startup|test/unit/provider/host|test/unit/bond-distances|test/unit/prediction-input|test/unit/baseline-prepare|test/unit/baseline-run|test/unit/baseline-model|test/unit/baseline-launcher|test/repository|test/repository/acquisition|test/repository/native-images|test/repository/wheelhouse|test/repository/provider|test/repository/documentation|test/repository/operator-inputs|test/repository/no-default|test/repository/lint|probe|download|check|inspect|extract)
         if [[ "$caller_uid" == 0 || "$caller_gid" == 0 ]]; then
             printf '%s\n' 'Contained lanes require a nonzero host UID and GID.' >&2
@@ -418,7 +418,6 @@ case "$1" in
                 }
                 api_test_image=$NMRNET_API_CLIENT_IMAGE_INPUT
                 command+=(--init --entrypoint /usr/local/bin/python --env PYTHONPATH=/fixture
-                    --mount "type=bind,src=$repository_root/tools/provider_api_qualification.sh,dst=/fixture/provider_api_qualification.sh,readonly"
                     --mount "type=bind,src=$repository_root/tests/integration/provider_runtime/api_prediction.py,dst=/fixture/api_prediction.py,readonly"
                     --mount "type=bind,src=$repository_root/tests/integration/provider_runtime/normative/test_api_prediction.py,dst=/fixture/test_api_prediction_normative.py,readonly"
                     --mount "type=bind,src=$repository_root/tests/integration/provider_runtime/adversarial/test_api_prediction.py,dst=/fixture/test_api_prediction_adversarial.py,readonly"
@@ -530,7 +529,7 @@ case "$1" in
                     --mount "type=bind,src=$repository_root/tests,dst=/workspace/tests,readonly"
                     "$package_test_image" python3 -B -m unittest -v)
                 if [[ "$1" == test/unit/packages/images ]]; then
-                    command+=(tests.test_image_retirement tests.test_provider_deployment_launcher tests.test_provider_update
+                    command+=(tests.test_image_retirement
                         tests.unit.normative.test_provider_prepare tests.unit.adversarial.test_provider_prepare
                         tests.test_launcher.LauncherTests.test_checker_consumer_holds_image_lease_through_engine_run
                         tests.test_launcher.LauncherTests.test_repository_mapping_cancellation_waits_for_owner_before_cleanup
@@ -637,7 +636,7 @@ case "$1" in
                     command+=(test_nmrnet_config.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/compose ]]; then
-                    command+=(test_provider_compose.py test_provider_deployment.py test_compose_scientific_inputs.py)
+                    command+=(test_compose_scientific_inputs.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/runtime ]]; then
                     command+=(test_nmrnet_runtime.py)
@@ -670,13 +669,13 @@ case "$1" in
                     command+=(test_nmrnet_service_recovery.py)
                 fi
                 ;;
-            test/unit/provider/deployment|test/unit/provider/result|\
+            test/unit/provider/result|\
             test|test/unit/smiles-worker|test/unit/smiles-protocol|test/unit/provider|test/unit/provider/pdb|test/unit/provider/mol2|test/unit/provider-geometry-worker|test/unit/provider/worker-startup|test/unit/provider/host|test/unit/bond-distances|test/unit/prediction-input|test/unit/baseline-prepare|test/unit/baseline-run|test/unit/baseline-model|test/unit/baseline-launcher)
                 require_source_directory tools
                 require_source_directory tests
                 require_source_directory nmrnet_inference
                 require_source_directory nmrnet_provider
-                if [[ "$1" == test || "$1" == test/unit/provider || "$1" == test/unit/provider/deployment ]]; then
+                if [[ "$1" == test || "$1" == test/unit/provider ]]; then
                     # Host composition fixtures need the checker-owned Make/Git tools.
                     if [[ ! -f $repository_root/Makefile || -L $repository_root/Makefile \
                         || ! -f $repository_root/requirements/provider-core-install.lock \
@@ -696,16 +695,6 @@ case "$1" in
                 fi
                 if [[ "$1" == test/unit/baseline-launcher ]]; then
                     unit_tests=(-v tests.test_baseline_launcher tests.test_baseline_admission tests.test_baseline_client)
-                fi
-                if [[ "$1" == test/unit/provider/deployment ]]; then
-                    unit_tests=(-v tests.test_provider_bundle_sealing tests.test_provider_deployment_launcher
-                        tests.test_compose_image_ids tests.test_provider_update
-                        tests.test_compose_fixture_shared tests.test_user_namespace_map
-                        test_api_qualification_normative
-                        tests.test_docker_client.DockerClientTests.test_actual_client_sees_empty_private_config_and_fixed_environment)
-                    command+=(--mount "type=bind,src=$repository_root/tests/integration/provider_runtime/normative/test_api_qualification.py,dst=/workspace/test_api_qualification_normative.py,readonly"
-                        --mount "type=bind,src=$repository_root/tools/provider_api_qualification.sh,dst=/fixture/provider_api_qualification.sh,readonly"
-                        --mount "type=bind,src=$repository_root/tools/operator_guidance.sh,dst=/fixture/operator_guidance.sh,readonly")
                 fi
                 checker_image
                 unit_image=$checker_image_id
@@ -734,8 +723,6 @@ case "$1" in
                     command+=(-p "test_provider_${1##*/}.py" -v)
                 elif [[ "$1" == test/unit/provider/host ]]; then
                     command+=(-p test_provider_host.py -v)
-                elif [[ "$1" == test/unit/provider/deployment ]]; then
-                    : # Complete fixed deployment/client selection above.
                 elif [[ "$1" == test/unit/provider/result ]]; then
                     command+=(-p 'test_provider_*result*.py' -v)
                 elif [[ "$1" == test/unit/provider/worker-startup ]]; then
@@ -832,7 +819,7 @@ case "$1" in
                     --mount "type=bind,src=$repository_root/.git/modules/$module_name/objects,dst=/workspace/.git/modules/nmrnet/objects,readonly"
                     --env "NMRNET_EXPECTED_UID=$checker_uid" --env "NMRNET_EXPECTED_GID=$checker_gid"
                     --env "NMRNET_HOST_UID=$caller_uid" --env "NMRNET_HOST_GID=$caller_gid")
-                for source_input in host tests containers requirements artifacts notes docs NMRNetplusplus README.md .gitignore .gitmodules .github GNUmakefile makefile; do
+                for source_input in host tests containers requirements artifacts notes docs make compose NMRNetplusplus README.md .gitignore .gitmodules .github GNUmakefile makefile; do
                     if [[ -e "$repository_root/$source_input" || -L "$repository_root/$source_input" ]]; then
                         if [[ -L "$repository_root/$source_input" || ( ! -f "$repository_root/$source_input" && ! -d "$repository_root/$source_input" ) ]]; then
                             printf -v pending_diagnostic '%sCannot check repository source: public input must be a regular file or directory without a symlink: %s\n' "$pending_diagnostic" "$source_input"
@@ -842,15 +829,15 @@ case "$1" in
                     fi
                 done
                 command+=(--mount "type=bind,src=$check_input_directory/module-pointer,dst=/workspace/NMRNetplusplus/.git,readonly")
-                # Config mixes public definitions with private machine settings.
-                # Grant tracked public files individually; never mount its tree.
-                if [[ -d "$repository_root/config" ]]; then
+                # These roots include host-local inputs. Grant only tracked
+                # definitions, never ignored execution metadata or private files.
+                if [[ -d "$repository_root/config" || -d "$repository_root/deployments" ]]; then
                     source "$repository_root/tools/git_metadata.sh"
                     public_configuration=$(repository_git -C "$repository_root" -c safe.directory="$repository_root" \
-                        ls-tree -r --name-only HEAD -- config) || exit "$?"
+                        ls-tree -r --name-only HEAD -- config deployments) || exit "$?"
                     while IFS= read -r source_input; do
                         [[ -n $source_input ]] || continue
-                        if [[ ! $source_input =~ ^config/[A-Za-z0-9_./-]+$ || /$source_input/ == */../* \
+                        if [[ ! $source_input =~ ^(config|deployments)/[A-Za-z0-9_./-]+$ || /$source_input/ == */../* \
                             || ! -f $repository_root/$source_input || -L $repository_root/$source_input \
                             || $(realpath -e -- "$repository_root/$source_input") != "$repository_root/$source_input" ]]; then
                             printf -v pending_diagnostic '%s\n' 'Cannot check public configuration: tracked inputs must be regular files without links or mount delimiters.'

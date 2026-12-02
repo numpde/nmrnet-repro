@@ -1,0 +1,53 @@
+# The provider alone reads API signing and ordered interpreter inputs. Shared
+# API sockets carry both API and same-origin Upload requests; native workers
+# receive only their own read-only client IPC grants.
+services:
+  provider:
+    extends: {file: base.yaml, service: isolated}
+    image: nmrnet-repro/provider:local
+    entrypoint: [/opt/provider/environment/bin/python, -I, -B, -m, nmrnet_provider.process]
+    command: [--config, /config/provider.toml, --execution, /input/execution.json, --models, /input/prediction-models.json, --diagnostics, /run, --api-proxy-socket, /run/nmr-api-proxy/proxy.sock, --interpreter-proxy-socket, /routes/interpreter/proxy.sock, --store-proxy-socket, /run/nmr-api-proxy/proxy.sock]
+    network_mode: none
+    stop_grace_period: 600s
+    depends_on:
+      prediction: {condition: service_started}
+      reader: {condition: service_started}
+      smiles: {condition: service_started}
+      interpreter: {condition: service_healthy}
+    volumes:
+    - prediction:/native/prediction:ro
+    - reader:/native/reader:ro
+    - smiles:/native/smiles:ro
+    - interpreter-socket:/routes/interpreter:ro
+    - provider-lifetime:/srv/nmrnet/attempts
+    - type: volume
+      source: api-proxy
+      target: /run/nmr-api-proxy
+      read_only: true
+      volume: {nocopy: true}
+    - type: volume
+      source: api-outbox
+      target: /run/nmr-api-outbox
+      read_only: true
+      volume: {nocopy: true}
+    configs:
+    - {source: deployment_provider, target: /config/provider.toml}
+    - {source: execution, target: /input/execution.json}
+    - {source: prediction_models, target: /input/prediction-models.json}
+    healthcheck:
+      test: [CMD, /opt/provider/environment/bin/python, -I, -B, -m, provider_core.process_status, /run/status.json, provider]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 60s
+  interpreter:
+    extends: {file: base.yaml, service: proxy}
+    command: [--mode, external, --interface, eth0, --authority, 'api.openai.com:443', --socket, /route/proxy.sock, --ready-file, /route/ready, --status-directory, /run, --log-level, INFO]
+    cap_add: [NET_RAW]
+    networks: [interpreter-egress]
+    volumes: [interpreter-socket:/route]
+volumes:
+  provider-lifetime: {}
+  interpreter-socket: {}
+networks:
+  interpreter-egress: {}

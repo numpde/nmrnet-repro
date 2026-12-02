@@ -163,8 +163,6 @@ def shell_findings(path, source):
         for index, token in enumerate(tokens):
             if not _python(token.lstrip("@")):
                 continue
-            if path.as_posix() == "tools/compose_deployment.sh" and tokens[0] == "helper":
-                continue  # This helper supplies -I -B in its own Docker command.
             entrypoint = index > 0 and tokens[index - 1] == "--entrypoint"
             # silent-defaults: allow-contract -- Docker entrypoints skip the image token before the Python arguments.
             arguments = tokens[index + (2 if entrypoint else 1) :]

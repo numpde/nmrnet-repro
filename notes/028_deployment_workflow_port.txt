@@ -1,0 +1,93 @@
+NMRNet deployment workflow port
+==============================
+
+Status: source port, not a qualified or activated deployment. Tests and image
+builds are deferred by user instruction. The full all-provider goal remains open.
+
+The operator lane follows Chef/Mol: checked-in Compose, named provider.toml, and
+make up/config/status/logs/down through make/runtime.py. The old shell controller,
+Python service generator, generation freezer and qualification coordinators are
+removed. Their mechanism-specific tests are retired; scientific comparison
+helpers, original fixtures and native/contribution tests remain.
+
+Authority and ownership
+-----------------------
+* Provider-only grants: one canonical signer file plus the selected provider's
+  ordered endpoint TOMLs and sibling keys. Ordinary up never copies keys. The
+  installed SDK owns file format, runtime owner, mode and API binding admission.
+* Prediction, reader and SMILES retain separate SDK runner/IPC/scratch lifetimes.
+  Only prediction gets model inputs. Its unchanged contribution verifies the
+  mounted lock, Uni-Core declaration, dictionary/checkpoint/scaler identities
+  and extraction receipts before executing science.
+* Up/down hold the existing image owner's checkout-directory lease exclusively;
+  maintained builders hold that inode shared. Selected image IDs remain stable
+  through preflight and startup without a new lockfile or generated service plan.
+* Selected-image admission precedes incumbent stop. Both mutations stop the
+  exact provider ID with SIGTERM/timeout=-1, preserving held SDK retirement.
+  Clean exit gates worker replacement/removal; missing provider with remaining
+  services or multiple providers refuses teardown. No rollback is inferred.
+* Saved project names, control volumes and recovery scopes preserve the inspected
+  fw/ProArt identities. No current provider, worker, credential or CUDA asset was
+  replaced. Orphan cleanup is not implicit; a legacy store proxy can remain.
+
+Deferred legacy duties and prerequisites
+---------------------------------------
+1. Automatic generation creation, selection, sealing, rollback, RETAIN_PRIOR,
+   garbage collection and retirement of old routes. Retained generations and
+   live resources stay intact; their eventual cleanup needs borrower evidence.
+2. Automatic execution.json capture. ResultPlan genuinely publishes this caller
+   provenance. It is not scientific model-byte verification or an attestation.
+   Each host needs a qualified public declaration in deployments/<name>/execution.json
+   (ignored by Git), with actual image IDs/revisions/tool-source hashes. Up checks
+   image IDs against the selected Engine images before drain. Never relabel old
+   hashes after a new build. The fw local file retains its selected legacy
+   generation's original declaration; it describes those existing images, not
+   this unbuilt source. New-image/source qualification remains outstanding.
+3. Automatic model traversal ACL grants. Existing prepared assets remain; the
+   actual runtime UID must already have access. No new download is required or
+   authorized by this port.
+4. New scientific ABI/SDK qualification. Python3.12/provider-core0.7.7 and the
+   existing contribution/factory behavior are retained. Images must be built and
+   the new image-seeded IPC directories qualified before activation. Public
+   declaration changes are admission input, not proof that an image executes.
+5. Caller-specific route generation. The declared lane uses a bounded OpenAI
+   interpreter bridge and the shared API proxy for same-origin Uploads. Other
+   stores require an explicit admitted route; no direct fallback is introduced.
+6. Changed policy/native-clock equality qualification. Current Compose matches
+   allocation30s, source10s, generation5s, prediction90s, observation gap60s,
+   API exchange10s/retirement5s; prediction_lifetime_seconds yields670s. A later
+   policy change needs matching native allowances. No second calculator exists.
+
+The SourceAccess filesystem-cache gate is not applicable here. runtime supplies
+JobUploads; input_preparation passes immutable bounded source_bytes through native
+calls; upload_archive decodes ZIP members in memory. This consumer has no
+SourceAccess/source-file workspace. Earlier briefs incorrectly described a
+missing filesystem-capacity gate; that invented prerequisite is removed. Model
+memory and installed-image qualification remain real, separate concerns.
+
+Direct-file observations
+------------------------
+Actual host metadata on fw and ProArt: signer100999:100999/0400, operator parent
+1000/0700, endpoint directory1000:100999/0750; science UID1000 maps to100999.
+Restricted-sandbox overflow GID65534 is not host ownership. Metadata is not an
+installed SDK/read proof. The existing localhost CA was parsed as public X.509
+and made0644 for its nonroot config bind; no certificate/key bytes changed.
+
+Independent source-panel record (scores /10)
+-------------------------------------------
+                       C1   C2   C3   C4   C5   C6   C7   C8
+Initial                 5    7    6    7    8    7    4    7
+Repair review           8    8    8    8  7.5    5    7  7.5
+Fresh review            6    8  8.5    8    8  6.5    6    8
+Lifecycle verification  -    -  8.5    8    -  8.5    -    8
+
+Accepted and corrected: stale help/HTML/diagnostics, deleted-command qualification
+wrappers, missing selected-image equality, retag window, up/down race, finite
+provider kill deadline, unclear rotation/recovery steps, overbroad orphan removal,
+and test fixture inputs that still represented the old endpoint layout. Rotation
+uses new-reference issuance, clean down, explicit atomic installation, recreated
+up, signed acceptance and pending-outbox review; ordinary up is not hot rotation.
+
+Remaining deductions concern caller provenance input/workload and deferred
+installed/runtime qualification. The panel has NOT reached the requested bar.
+No source score is runtime proof; no tests/builds/activation are claimed.

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Source-only finite component helpers. Production
-# runs through provider_deployment.sh; no host process pumps native requests.
+# runs through make/runtime.py; no host process pumps native requests.
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
-    printf '%s\n' 'This file supplies finite helpers. Run make help for supported provider/deployment commands.' >&2
+    printf '%s\n' 'This file supplies finite helpers. Run make help for supported provider commands.' >&2
     exit 2
 fi
 

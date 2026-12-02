@@ -44,16 +44,11 @@ configured credential, interpreter keys and TLS roots before any HTTP request,
 native operation or network acquisition.
 Run its focused, offline container tests with
 <code>make test/integration/provider-core/config</code>.</p>
-<p>Deployment installation reads <code>api</code> from the provider's private
-<code>api.toml</code> and obtains <code>delivery.socket_path</code> and
-<code>delivery.socket_group_id</code> from this provider's
-<code>config/deployments/&lt;name&gt;/deployment.toml</code> shared project and group.
-The shared SDK derives the socket paths and volume names from those values.
-The table below describes the generated runtime configuration; keep those derived
-fields out of the authored provider definition.</p>
-<p>Installation writes that runtime file under
-<code>secrets/deployments/&lt;name&gt;/bundles/generation-*/config/provider.toml</code>.
-Change the authored inputs and reinstall; do not edit a sealed generation.</p>
+<p>Write the complete policy, API references and delivery socket settings in
+<code>deployments/&lt;name&gt;/provider.toml</code>. Its Compose overlay grants the
+selected API proxy/outbox volumes, signer file and ordered interpreter directory.
+Keys stay in the common host directory; ordinary deployment never copies them.
+The provider admits those exact mounted inputs using its installed SDK.</p>
 <p>The runtime file requires <code>schema_id = "nmrnet.provider.runtime_config.v4"</code> and these
 closed tables; unknown fields fail startup:</p>
 <table>
@@ -72,7 +67,7 @@ closed tables; unknown fields fail startup:</p>
 </tr>
 <tr>
 <td><code>interpreter</code></td>
-<td><code>timeout_seconds</code></td>
+<td><code>directory</code>, <code>timeout_seconds</code></td>
 <td>none</td>
 </tr>
 <tr>
@@ -188,166 +183,50 @@ Results contain only dictionary and H/C checkpoint/scaler member names, positive
 sizes, SHA-256 and their archive SHA-256. Archive acquisition metadata is excluded;
 other unknown fields are refused. Scientific model-byte verification stays with
 the native owner.</p>
-<p>The provider's private <code>deployment.toml</code> declares interpreter and Upload-store
-routes. The host's shared API proxy supplies the API route. Each scientific route selects
-<code>local</code> (a frozen address on an observed internal Docker network),
-<code>mapped</code> (an explicit host-network IPv4 destination), or <code>external</code>
-(interface-bound DNS). Each requires an explicit interface and
-<code>log_level</code>: <code>INFO</code>, <code>DEBUG</code> or <code>WARNING</code>.
-Mapped/local addresses preserve the configured hostname and port for TLS and signing;
-they do not fall back to DNS. External interpreter/store routes use the provider
-settings' <code>resolvers</code>.</p>
-<p>Setup downloads use <code>NETWORK_INTERFACE</code>. Running services use the explicit
-interfaces in their route definitions. The choices may be the same or different;
-neither supplies the other. See the
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/config/deployment.toml.example">provider route example</a>
-and the shared service's operator settings.</p>
 <h2 id="persistent-user-service">Persistent deployment</h2>
-<p>A named deployment uses Docker Compose and <code>unless-stopped</code> restart
-policy. Its six containers are the provider, three serial native runners
-(prediction, structure reader and conformer generator), and two proxies
-(interpreter and Upload access). The up command finishes after checking
-their configuration and current readiness. Docker must itself start after a host reboot.
-A separate shared delivery service on the same Docker host owns outstanding
-completion and failure requests. It can finish delivery while a provider is
-stopped or being replaced. The provider supervisor keeps its live Attempt records
-in memory. Restart does not reconstruct an interrupted Attempt, replay its START
-request or repeat its calculation. Reports already saved by shared delivery
-continue independently. A delivery acknowledgement confirms durable local
-storage; API acceptance is a later event. Sources:
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/nmrnet_provider/service.py">service admission and shutdown</a> and
-<a href="https://github.com/numpde/nmr-provider-tools/blob/main/notes/010_live_attempt_bookkeeping_20261027.txt">the shared lifecycle design</a>.
-Keep the public provider definition in
-<code>config/deployments/&lt;name&gt;/provider.toml</code> and private machine settings in
-<code>config/deployments/&lt;name&gt;/deployment.toml</code>. Copy the latter from
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/config/deployment.toml.example">the deployment settings example</a>.
-Use mode <code>0644</code> for the caller-owned public definition and
-<code>0600</code> for private machine settings; neither may be writable by group or others.
-Keep the path and network settings in that private deployment definition.
-The provider-only Docker volume holds the lifetime lock; final request bodies
-use the delivery service's separate queue volume. Attempt bookkeeping is
-in memory and is not restored after the provider process stops.</p>
-<p>Keep <code>api.toml</code>, the API credential, interpreter keys and TLS files in
-<code>secrets/deployments/&lt;name&gt;/</code>. The private <code>api.toml</code>
-contains the API fields listed above, with credential and CA paths under
-<code>/srv/nmrnet/input/</code>. Keep the shared proxy/outbox project name and socket
-group ID in this provider's <code>config/deployments/&lt;name&gt;/deployment.toml</code>.
-The shared service's operational settings stay in nmr-provider-tools. Follow the
-<a href="https://github.com/numpde/nmr-provider-tools#readme">shared deployment instructions</a>.
-Private directories require mode 0700 and secret files 0400 or 0600, owned by
-the deployment caller. The outbox retains the publication inputs supplied with
-each accepted result in its own private queue.</p>
-<pre><code class="language-toml"># secrets/deployments/&lt;name&gt;/api.toml
-origin = "https://api.example.invalid"
-profile = "dev-local"
-topology = "dev-local"
-provider_ref = "provider:example"
-credential_file = "/srv/nmrnet/input/signing.private.json"
-ca_file = "/srv/nmrnet/input/api-ca.crt"
-exchange_seconds = 10
-retirement_seconds = 5</code></pre>
-<p>Use the actual issued provider identity and API origin. Omit <code>ca_file</code>
-when the API uses system trust.</p>
-<p>Build or load the NMRNet controller, geometry and inference images and the shared
-runtime image first. Copy <code>config/deployment.toml.example</code> to
-<code>config/deployments/&lt;name&gt;/deployment.toml</code>. Set its
-<code>[deployment].project</code> and <code>[deployment].gid</code> to the shared
-proxy/outbox Compose project and socket group; keep the shared service's operational
-settings in nmr-provider-tools. No socket grant belongs in the public provider definition.</p>
-<p><code>provider/prepare</code> records the three NMRNet image IDs under
-<code>.work/provider/</code>, <code>.work/preparation/</code> and <code>.work/inference/</code>.
-Install admits those image records and captures the model selection from
-<code>artifacts/prediction-models.json</code>; up uses the frozen generation.</p>
-<p>For a rootless Engine, install uses the released identity probe to identify the
-prediction runner's host UID and grants it traversal of the private prepared
-<code>weight</code> and <code>checkpoints</code> roots. It requires <code>getfacl</code>
-and <code>setfacl</code>, and refuses unexpected existing ACLs rather than changing them.</p>
-<pre><code class="language-sh">make -C /path/to/nmr-provider-tools delivery/deployment/up SHARED_SETTINGS=/path/to/nmr-provider-tools/config/deployments/localhost/settings.toml SHARED_RUNTIME_IMAGE=sha256:YOUR_SHARED_IMAGE
-
-make provider/deployment/install DEPLOYMENT=&lt;name&gt; SHARED_RUNTIME_IMAGE=sha256:YOUR_SHARED_IMAGE
-make provider/deployment/update DEPLOYMENT=&lt;name&gt; WHEELHOUSE=/path/to/shared-wheelhouse DOCKER_CONTEXT=&lt;local-context&gt;
-make provider/deployment/up DEPLOYMENT=&lt;name&gt;
-make provider/deployment/status DEPLOYMENT=&lt;name&gt;
-make provider/deployment/logs DEPLOYMENT=&lt;name&gt;
-make provider/deployment/down DEPLOYMENT=&lt;name&gt;</code></pre>
-<p>Install reads this deployment's <code>deployment.toml</code>, freezes provider inputs and shared socket grants into a new generation, switches the selected generation, and retires unused generations. It requires this provider to be stopped and does not start the provider, proxy or outbox. Start the shared proxy and outbox with nmr-provider-tools first. Up requires an empty NMRNet provider Compose project. The shared proxy and outbox use a separate nmr-provider-tools project; leave them running. If NMRNet provider containers remain, inspect
-their status and run <code>make provider/deployment/down DEPLOYMENT=&lt;name&gt;</code> before starting again. An incomplete or abnormal
-deployment may require inspection before down can safely remove its dependencies.
-Up initializes the provider's lifetime-lock volume, starts the
-proxies and serial native runners, then waits for provider readiness, including
-an accepted API Hello. This establishes readiness, not scientific accuracy or
-successful model interpretation. It also checks each running service's immutable
-image ID against the selected frozen Compose plan. Plain up never builds or pulls.
-Down requests provider shutdown and removes its
-dependencies only after confirming that the provider exited successfully.</p>
-<p>Use <code>provider/deployment/update</code> for an explicit provider-image
-update. It builds from committed host-local inputs and the selected shared
-wheelhouse before downtime, then holds one deployment lock while it drains,
-installs the new provider image while retaining the selected prediction,
-geometry and shared runtime image IDs, starts the selected generation and
-verifies every running image ID. It preserves
-the durable volumes and leaves the independently managed shared proxy and outbox
-running. If a phase fails after drain, inspect status and logs; the command does
-not claim rollback.</p>
-<p>Pass <code>RETAIN_PRIOR=1</code> to install, update or up to preserve previous images and configuration generations for a
-separate retirement decision.</p>
-<p>This down command requests provider stop <a href="https://docs.docker.com/reference/cli/docker/container/stop/#stop-container-with-timeout--t---timeout">without an Engine kill deadline</a>.
-The command waits up to 120 seconds for its stop request. If that wait expires,
-is interrupted, or cannot confirm a successful exit, down returns nonzero and
-leaves the provider's dependencies, selected configuration and container logs
-available. Inspect status and logs, resolve the blocked delivery or cleanup,
-then retry down. Expiry of the command's wait does not establish that the provider
-stopped. Shared delivery and its queue remain available throughout.</p>
-<p>Install retires unused older input generations. The selected generation and
-any generation mounted by a container, including a stopped container, remain.
-To retire unused generations without reconfiguring or stopping the provider:</p>
-<pre><code class="language-sh">make provider/deployment/retire-generations DEPLOYMENT=&lt;name&gt;</code></pre>
-<p>When moving a stopped deployment from its private API route to a shared route,
-retire its old API directory before installing the new configuration:</p>
-<pre><code class="language-sh">make provider/deployment/retire-api-route DEPLOYMENT=&lt;name&gt;</code></pre>
-<p>The command checks the selected recipe and refuses to remove a directory still
-mounted by any container, including a stopped one. It does not remove shared
-socket volumes or the interpreter and store routes.</p>
-<p>After a successful <code>make provider/deployment/up</code>, image retirement
-removes obsolete NMRNet images. It preserves images referenced by any container,
-including stopped containers, all selected deployment recipes and current image
-records. Tagged images and digest aliases are also retained. Cleanup never forces
-removal or prunes parent images, build caches, volumes or another provider's images.</p>
-<p>Builds and deployment installation hold a shared checkout-directory lock;
-retirement requires its exclusive lock. Use one canonical NMRNet checkout per
-Docker engine. The lock coordinates this checkout's supported commands;
-direct Docker mutations remain outside it. If cleanup is busy or fails, the healthy deployment remains up
-and reports the incomplete cleanup. Retry it independently with:</p>
-<pre><code class="language-sh">make packages/images/retire</code></pre>
-<pre><code class="language-sh">make -C /path/to/nmr-provider-tools delivery/deployment/status PROJECT=&lt;project-name&gt;
-make -C /path/to/nmr-provider-tools delivery/deployment/logs PROJECT=&lt;project-name&gt;
-make -C /path/to/nmr-provider-tools delivery/deployment/down PROJECT=&lt;project-name&gt;</code></pre>
-<p><code>PROJECT</code> is the <code>project</code> value in the shared settings.
-Status, logs and down inspect that project's actual Docker containers; they do not
-need a generated host recipe. Up derives the recipe from the operator's inputs
-and requires the project to be stopped. Keep its referenced input files available.</p>
-<p>The independently managed shared proxy and outbox serve several providers.
-Their socket volumes and the outbox queue belong to the host deployment.</p>
+<p>The source port follows the Chef/Mol workflow: checked-in Compose defines the
+provider, three independent native runners and one bounded OpenAI proxy. Shared
+API/outbox services remain separately owned. Same-origin Upload requests use the
+shared API proxy. Other stores require an explicitly admitted route.</p>
+<p>Before rendering or starting a deployment, install its qualified public
+execution declaration at <code>deployments/&lt;name&gt;/execution.json</code>.
+The matching host's retained legacy declaration describes its existing images,
+not this unbuilt source. A new build needs a newly qualified declaration of
+actual image and source bytes; never relabel old hashes. This host-local file
+is ignored by Git. Automatic capture remains deferred, and stale image IDs
+refuse before the incumbent is stopped.</p>
+<pre><code class="language-sh">make config DEPLOYMENT=nmr-localhost DOCKER_CONTEXT=science
+make up DEPLOYMENT=nmr-localhost DOCKER_CONTEXT=science
+make status DEPLOYMENT=nmr-localhost DOCKER_CONTEXT=science
+make logs DEPLOYMENT=nmr-localhost DOCKER_CONTEXT=science
+make down DEPLOYMENT=nmr-localhost DOCKER_CONTEXT=science</code></pre>
+<p>Up takes the existing image-owner lease exclusively, inspects the selected
+images, and has the selected provider image admit configuration, credentials and
+model/execution declarations before stopping the incumbent. Only clean SDK
+retirement permits worker replacement. The image lease prevents maintained
+builders from retagging images between admission and startup. Up never builds or
+pulls; down preserves named volumes. A failed start does not imply rollback:</p>
+<p>If replacement fails after drain, inspect status and logs using the same
+deployment/context. Preserve state and diagnose the reported failure before
+retrying. Never bypass an unconfirmed provider retirement by stopping its workers.</p>
 <h2 id="update-and-redeploy">Update and redeploy</h2>
-<p>From a clean checkout on the Docker host, using the deployment owner's account:</p>
-<pre><code class="language-sh">git switch main
-git pull --ff-only
-git submodule update --init --recursive
-</code></pre>
-<p>Prepare NMRNet's three images and model files. The wheelhouse and setup
-interface are chosen once:</p>
-<pre><code class="language-sh">make provider/prepare WHEELHOUSE=/path/to/shared-wheelhouse NETWORK_INTERFACE=YOUR_SETUP_INTERFACE</code></pre>
-<p>For a provider-only update, use the maintained update command. Select the
-local Docker context and shared wheelhouse explicitly; the saved generation
-supplies the shared runtime image ID, so no image digest needs to be copied:</p>
-<pre><code class="language-sh">make provider/deployment/update DEPLOYMENT=&lt;name&gt; DOCKER_CONTEXT=&lt;local-context&gt; WHEELHOUSE=/path/to/shared-wheelhouse</code></pre>
-<p>For a shared-service replacement, coordinate all producers using it, inspect
-outstanding work, stop the incumbent owner, then start the shared owner
-with the shared settings and existing queue identity. Leave the shared proxy running.
-Do not run two delivery owners or discard unresolved data to complete an update.
-Container removal removes its bounded Docker logs; collect needed diagnostics
-before stopping it. See <a href="#result-delivery-and-storage">delivery ownership</a>
-and <a href="#checking-api-delivery">API qualification</a>.</p>
+<p>Build images separately using the maintained offline image commands. Update
+the deployment's explicit <code>execution.json</code> to describe those image IDs
+and source bytes; stale or missing declarations refuse before drain. The selected
+model declaration remains <code>artifacts/prediction-models.json</code>; its native
+owner still verifies the selected dictionary, checkpoints, scalers and receipts.</p>
+<p>For credential rotation, the API owner first registers a new credential
+reference. Run down and require clean retirement, explicitly install the new key
+atomically with the mapped runtime owner and private mode, then run up. Because
+down removed the old provider, up recreates its file binding and startup signer.
+Confirm accepted signed Hello and review pending outbox deliveries before the
+API owner revokes the old credential. Ordinary up does not force recreation of
+an otherwise unchanged provider.</p>
+<p><strong>Readiness remains deferred:</strong> tests, image builds, IPC seeding
+qualification, model access and actual deployment qualification have
+not run for this port. Automatic generation capture, selection, rollback and
+retirement are removed. See <a href="https://github.com/numpde/nmrnet-repro/blob/main/notes/028_deployment_workflow_port.txt">the deferred responsibilities</a>.
+Existing deployments and retained generations are preserved.</p>
 <h2 id="routine-logs-and-private-diagnostics">Routine logs and private diagnostics</h2>
 <p>The provider, native runners, proxies and shared delivery service send stdout
 and stderr to bounded Docker logs:
@@ -355,8 +234,8 @@ and stderr to bounded Docker logs:
 1 MiB nonblocking delivery buffer. A stalled sink may drop messages; old files
 rotate. Container removal deletes its logs; read bounded logs before stopping
 or reconfiguring a deployment. There are no parallel application log dumps.</p>
-<p><code>make provider/deployment/logs DEPLOYMENT=&lt;name&gt;</code> reads the latest
-80 messages per retained component. Logs may include native tracebacks, molecular
+<p><code>make logs DEPLOYMENT=&lt;name&gt; DOCKER_CONTEXT=&lt;context&gt;</code> follows
+the latest 100 messages per component. Logs may include native tracebacks, molecular
 inputs and completed predictions after a failed reply; restrict Docker access.
 Scientific results belong to the API after confirmed publication; outstanding
 request bodies belong to the delivery queue. Missing log messages do not prove that a request failed or that
@@ -424,153 +303,10 @@ neither API acceptance nor resolution of the remote Attempt. Producer sockets
 have no deletion route. Source:
 <a href="https://github.com/numpde/nmr-provider-tools/blob/d9e7b18bbf5b7d0d310f2515e3f23500acfc4d35/packages/provider-core/src/provider_core/delivery_discard.py">offline operator command</a> and
 <a href="https://github.com/numpde/nmr-provider-tools/blob/d9e7b18bbf5b7d0d310f2515e3f23500acfc4d35/packages/provider-core/src/provider_core/delivery_store.py">queue disposition owner</a>.</p>
-<h3>One scientific Job</h3>
-<p>The prediction targets create one <strong>persistent Job</strong> on the selected API. Pasted
-targets use fixed supplied chloromethane and compare against an existing pinned
-scientific receipt; generated-SMILES targets check received generation
-provenance and H/C coverage without an independent shift-value oracle. These
-targets are excluded from offline test aggregates:</p>
-<p>To check an already installed deployment, use
-<code>make provider/qualify/api/existing-pasted</code> with explicit
-<code>DEPLOYMENT</code>, <code>PROJECT_REF</code>, <code>USER_ID</code>,
-<code>CLIENT_CREDENTIAL_DIRECTORY</code>, <code>CA_FILE</code>,
-<code>SHARED_RUNTIME_IMAGE</code>, <code>OUTPUT</code>, <code>API_CLIENT_IMAGE</code> and
-<code>RETAINED_RESULT</code>. The client directory must contain the entitled user's
-<code>registration.json</code> and <code>signing.private.json</code>; the provider key
-does not authorize user Jobs. Select the historical pasted oracle at
-the absolute path to <code>artifacts/pasted-scientific-oracle.json</code> as
-<code>RETAINED_RESULT</code>. Output, credential and CA paths must also be canonical
-absolute paths.</p>
-<p>This lane creates only one finite public client. It derives API, provider,
-interpreter and current prediction-image expectations from the admitted original
-deployment; it neither launches a second provider nor opens its Attempt store.
-Its received result must match the unchanged numerical oracle and the current
-image pin. Configured correction/fallback is accepted within its existing turn
-budget; actual turns, corrections and routes stay in the retained result. Use a
-fresh private <code>OUTPUT</code>, including an ignored qualification leaf if desired.
-Failed or uncertain submissions are retained and never resubmitted automatically.</p>
-<p>If the Job was created but client readback stopped, supply
-<code>JOB_RECEIPT=/absolute/path/to/original/client/created.json</code> and
-<code>JOB_IDENTITY=/absolute/path/to/original/source/identity.json</code> to the same
-<code>existing-pasted</code> target, with a fresh <code>OUTPUT</code> and the original
-client, project, network and oracle selectors. <code>DEPLOYMENT</code> still selects
-the local shared proxy grant settings in this mode. Expected execution comes from
-that original capture, so readback still works after redeployment or producer shutdown.
-  It performs GET requests for
-that original Job only; it does not create, select or open another Job, or repeat
-prediction. The received result cannot supply its own expected image identity.</p>
-<ul>
-<li><code>make provider/qualify/api/pasted</code> uses the isolated scripted model peer.</li>
-<li><code>make provider/qualify/api/real-pasted</code> uses one explicitly selected real endpoint.</li>
-<li><code>make provider/qualify/api/real-smiles</code> requests one generated <code>CCl</code> conformer
-  through one explicitly selected real endpoint.</li>
-<li><code>make provider/qualify/api/real-smiles-multiple</code> requests three generated <code>CCCC</code>
-  conformers and checks each geometry's provenance and H/C coverage.</li>
-<li><code>make provider/qualify/api/real-upload</code> attaches an XYZ file and compares its
-  supplied atoms and predictions with the pinned scientific fixtures.</li>
-<li><code>make provider/qualify/api/real-sdf-zip</code> publishes one ZIP containing the
-  authored two-record, carbon-only SDF and creates one API Job. It compares both
-  geometries and eight carbon shifts exactly with the retained R46 result, while
-  checking the new Upload's separate archive/member identities. Its readback,
-  process and host budgets are 900, 1200 and 1220 seconds. This does not exercise
-  browser submission. An uncertain transfer must be reconciled using the original
-  Upload. After its storage owner confirms absent bytes, pass
-  <code>UPLOAD_RECEIPT=/absolute/path/to/original/client/upload-created.json</code> with a
-  fresh <code>OUTPUT</code> to continue that reservation without creating another Upload.
-  A null finalization hash alone does not prove absent bytes. This explicit
-  continuation checks the live identity/state and requests a fresh capability;
-  it does not recover the old capability or retry a transfer automatically.
-  Omitting <code>UPLOAD_RECEIPT</code> creates a new reservation.</li>
-</ul>
-<p>Command-line selectors for these targets are:</p>
-<ul>
-<li><code>API_ORIGIN</code>, <code>TOPOLOGY</code>, <code>PROJECT_REF</code> and <code>USER_ID</code>: the operator's chosen API,
-  expected topology and entitled client/project. Provider identity and credential
-  profile are read from the API-issued JSON file selected by <code>PROVIDER_CREDENTIAL</code>.</li>
-<li><code>PROVIDER_CREDENTIAL</code>, <code>CLIENT_CREDENTIAL_DIRECTORY</code> and <code>CA_FILE</code>: absolute paths
-  to the issued provider key, the client's original registration/private pair and
-  the API trust certificate. Keys must remain caller-owned and mode 0400/0600.</li>
-<li><code>ADDRESS</code> and <code>INTERFACE</code>: the explicit mapped Upload-store route for
-  the separately staged real-API targets. API client requests use the shared proxy.</li>
-<li><code>API_CLIENT_IMAGE</code>: an immutable local API runtime image ID containing the
-  API-owned credential validator/signing example. No implicit pull or installation.</li>
-<li><code>DEPLOYMENT</code> and <code>SHARED_RUNTIME_IMAGE</code>: qualification selects
-  <code>config/deployments/&lt;name&gt;/deployment.toml</code> using the existing named
-  deployment selector. The file supplies the shared project and socket group.
-  <code>SHARED_RUNTIME_IMAGE</code> is the immutable shared
-  runtime image. The client borrows the existing proxy socket read-only and checks
-  that its exact volume exists first.
-  Staged targets also require the <code>WHEELHOUSE</code> containing the pinned core archive.</li>
-<li><code>RETAINED_RESULT</code>: an absolute path to the existing scientific comparison
-  receipt; its expected hash remains pinned in the fixture client. It is never
-  regenerated from this run's predictions.</li>
-<li><code>OUTPUT</code>: a fresh absolute private directory outside the checkout, separate
-  from all credential/trust inputs. It retains configuration and protected receipts.
-  The provider's lifetime lock and delivery service's outstanding terminal bodies
-  use separate named Docker volumes. Preserve both the directory and those volumes; inspect them before
-  any new mutation after failure.</li>
-</ul>
-<p>The scripted target additionally requires <code>LOCAL_NETWORK</code> and <code>LOCAL_INTERFACE</code>
-for its peer's observed internal network. The real targets instead require:</p>
-<ul>
-<li><code>INTERPRETER_CONFIG</code>: an absolute path to one private endpoint TOML file.
-  Its key
-  must be in the separate <code>key_file</code>; optional <code>ca_file</code> supplies model trust roots.</li>
-<li><code>EXTERNAL_INTERFACE</code> and <code>RESOLVERS</code>: the explicit model-egress interface and
-  space-separated literal IPv4 DNS resolvers. These remain separate from the
-  API publication's <code>ADDRESS</code>/<code>INTERFACE</code>.</li>
-</ul>
-<p>Each real target first inspects fragment metadata without a key grant. It then
-grants only the referenced individual key/optional-CA files to offline staging,
-uses the existing configuration admission, and freezes their exact bytes under
-the private output. It selects no fallback endpoint and starts no scripted peer.
-The existing foreground host and native launchers own execution and retirement;
-no API signing credential or provider configuration is sent to the model.</p>
-<p>The maintained profiles use these finite qualification limits, in seconds:</p>
-<table>
-<thead>
-<tr>
-<th>Profile</th>
-<th style="text-align: right;">Result-readback budget</th>
-<th style="text-align: right;">Whole client process</th>
-<th style="text-align: right;">Host observation of client</th>
-</tr>
-</thead>
-<tbody>
-<tr>
-<td>Scripted</td>
-<td style="text-align: right;">180</td>
-<td style="text-align: right;">240</td>
-<td style="text-align: right;">260</td>
-</tr>
-<tr>
-<td>Real pasted or SMILES</td>
-<td style="text-align: right;">900</td>
-<td style="text-align: right;">960</td>
-<td style="text-align: right;">980</td>
-</tr>
-<tr>
-<td>Real Upload</td>
-<td style="text-align: right;">900</td>
-<td style="text-align: right;">1020</td>
-<td style="text-align: right;">1040</td>
-</tr>
-</tbody>
-</table>
-<p>Real staging sets the preparation budget to 240 seconds. Native prediction
-prepare, execute and channel closure each have their own 90-second policy; host
-retirement and API publication are separate operations. A deadline does not
-prove unsettled work retired: the original owners remain held until release is
-confirmed. See <code>tools/provider_api_qualification.sh</code> and
-<code>tests/integration/provider_runtime/{stage_api_config,api_prediction}.py</code>.</p>
-<p>Job creation and subsequent mutations are sent once. Failure or uncertainty
-retains the original requests and receipts; it does not automatically resend a
-mutation or failed model request. Each profile defines its expected interpreter
-operations, scientific comparisons
-and confirmed-cleanup requirements in
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/tests/integration/provider_runtime/api_prediction.py">the API fixture client</a>.
-A result can therefore have been accepted by the
-API even when the target exits nonzero and writes no <code>client/passed.json</code>.</p>
+<p>The legacy API-Job qualification coordinators were removed with the generation
+controller. Scientific comparison helpers, original fixtures and actual native
+contribution tests remain in the repository. Qualification of the new Compose
+lane is deferred; no current command is claimed to prove its API deployment.</p>
 <h2 id="diagnostics-and-shutdown">Diagnostics and shutdown</h2>
 <p>Diagnostics require an absolute directory, mode <code>0700</code>, owned by the
 container user. Process readiness uses expiring status observations tied to the
@@ -897,7 +633,7 @@ The source/image identities, unchanged scientific inputs, result hashes and limi
 are recorded in <a href="notes/021_compose_runner_architecture_20261023.html">note 021</a>
 and its linked evidence packets.</p>
 <h2 id="check-the-interpreters-file-format-choices">Check the interpreter's file-format choices</h2>
-<p><code>provider/qualify/interpreter/formats</code> sends three fixed requests to the selected
+<p>The retired interpreter-format coordinator sent three fixed requests to the selected
 real model: one MOL structure, PDB models 2 then 1, and MOL2 records 2 then 1.
 The model sees authored instructions and direct-file Upload metadata. The probe
 captures its actual <code>prepare_upload</code> arguments, then checks the named source,
@@ -905,12 +641,9 @@ format, units and record order. It creates no API Job, acquires no source bytes,
 parses no molecular structure and computes no shifts. No prepared structure or
 scientific result is fabricated. Production interpreter instructions/tools stay
 unchanged; a wrong choice stops the batch without coaching a later choice.</p>
-<pre><code class="language-sh">make provider/qualify/interpreter/formats \
-  INTERPRETER_CONFIG=/absolute/private/interpreter.toml \
-  EXTERNAL_INTERFACE=eth0 RESOLVERS='192.0.2.53' \
-  OUTPUT=/absolute/private/fresh-format-probe
-</code></pre>
-<p>This is an opt-in paid model workflow, outside default offline aggregates. It
+<p>Its wrapper was removed with the old deployment controller; adapting the retained
+comparison helpers to the new lane is deferred. This was an opt-in paid model
+workflow, outside default offline aggregates. It
 uses the existing single-endpoint carrier, individually selected key/trust grants,
 explicit interface-bound proxy and exact retirement. Its deadline derives from
 three cases and the selected turn/exchange/retirement limits. It stops on the

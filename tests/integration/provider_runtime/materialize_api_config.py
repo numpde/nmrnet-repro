@@ -151,10 +151,11 @@ def stage(root, origin, topology, *, inputs, interpreter_config, prediction_imag
     raw = raw.replace(str(files.state).encode(), str(root / "state").encode())
     if interpreter_config is not None:
         files.key.write_bytes(captured_inputs[referenced["key_file"]])
-        endpoint = dict(table, key_file=str(files.key))
+        endpoint = dict(table, key_file=files.key.name)
         if referenced["ca_file"] is not None:
-            model_ca.write_bytes(captured_inputs[referenced["ca_file"]])
-            endpoint["ca_file"] = str(model_ca)
+            sibling_ca = files.endpoint_directory / "model-ca.pem"
+            sibling_ca.write_bytes(captured_inputs[referenced["ca_file"]])
+            endpoint["ca_file"] = sibling_ca.name
         # Endpoint fields have already passed the existing closed configuration
         # owner. Re-emit only this admitted table with its frozen local file paths.
         files.endpoint.write_text(

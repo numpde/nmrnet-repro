@@ -570,6 +570,9 @@ def main(arguments=None):
         parser.add_argument("--" + name, type=Path, required=True)
     for role in ("api", "interpreter", "store"):
         parser.add_argument("--" + role + "-proxy-socket", required=True)
+    parser.add_argument("--check-config", action="store_true", help="Admit startup inputs without opening API, workers or lifetime state")
+    for role in ("controller", "prediction", "geometry"):
+        parser.add_argument("--expected-" + role + "-image")
     options = parser.parse_args(arguments)
     try:
         _diagnostics_directory(options.diagnostics)
@@ -585,6 +588,11 @@ def main(arguments=None):
             config, api=options.api_proxy_socket, interpreter=options.interpreter_proxy_socket, store=options.store_proxy_socket
         )
         execution, artifacts = _runtime_facts(options.execution, options.models, config)
+        if options.check_config:
+            for role, field in (("controller", "controller_image_id"), ("prediction", "image_id"), ("geometry", "geometry_image_id")):
+                observed = getattr(options, "expected_" + role + "_image")
+                if observed is None or execution[field] != observed:
+                    raise ConfigurationRejected(f"selected {role} image differs from execution.json; {observed=}, declared={execution[field]!r}.")
     except (OSError, ConfigurationRejected) as cause:
         _failure_report(
             (("startup admission", cause),),
@@ -592,6 +600,8 @@ def main(arguments=None):
             held=False,
         )
         raise SystemExit(2) from None
+    if options.check_config:
+        return 0
     try:
         logger = logging.getLogger("nmrnet_provider.process")
         logger.info("Starting provider service; stdout and stderr are collected by Docker.")

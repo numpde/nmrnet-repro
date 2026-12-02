@@ -105,7 +105,7 @@ for deployment in "$repository_root/secrets/deployments/"*; do
     for bundle in "$deployment/bundles/"generation-*; do
         [[ -e $bundle || -L $bundle ]] || continue
         [[ -d $bundle && ! -L $bundle && -r $bundle && -x $bundle && -f $bundle/compose.json && ! -L $bundle/compose.json ]] \
-            || refuse "generation $bundle has no readable regular compose.json; inspect it and retire unused generations with make provider/deployment/retire-generations DEPLOYMENT=<name> before retrying."
+            || refuse "generation $bundle has no readable regular compose.json; preserve its files and images, inspect the retained generation and its container borrowers before retrying."
         capture compose --env-file /dev/null --project-name nmrnet-image-retirement --project-directory "$repository_root" \
             --file "$bundle/compose.json" config --no-interpolate --images
         [[ -s $scratch/output ]] || refuse 'a retained generation yielded no pinned images; retain existing images.'

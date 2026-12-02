@@ -54,8 +54,9 @@ class ProviderProcessFailed(RuntimeError):
         # silent-defaults: allow-contract -- The operator's next action depends on whether original owners remain held or the process has released its dependencies.
         super().__init__(
             "Provider cleanup remains held; preserve retained state and diagnostics. "
-            "Stop the named deployment's provider and native-runner containers with "
-            "make provider/deployment/down DEPLOYMENT=<name> before replacement."
+            "Use make status and make logs with the selected DEPLOYMENT and DOCKER_CONTEXT. "
+            "If make down cannot confirm provider retirement, preserve its workers and state; "
+            "resolve the held operation before replacement."
             if requires_host_retirement
             else "Provider stopped after failure; inspect its protected causes and retained work before restart."
         )

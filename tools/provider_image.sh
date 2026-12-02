@@ -12,7 +12,6 @@ provider_image_inputs=(containers/provider/Dockerfile containers/provider/Docker
     host/bootstrap/acquisition/acquisition_tool/installer/wheels/pip-26.2.2-py3-none-any.whl
     nmrnet_inference/predict.py nmrnet_inference/model.py nmrnet_inference/release.py
     nmrnet_inference/prediction_contribution.py tools/artifacts.py tools/container_guard.py
-    tools/provider_deployment.py
     tools/provider_environment.py tools/provider_image.sh tools/core_image.sh tools/streamed_build.sh host/git_stream_sources.py tools/wheelhouse.py tools/baseline_prepare.py tools/container_resources.py)
 # Capture controller bindings; shared runtime code enters only as a locked wheel.
 for provider_input in "$repository_root"/nmrnet_provider/*.py; do
@@ -38,12 +37,10 @@ build_provider_image() {
     next_actions=$(
         next_make_command 'If the model archives are not prepared yet:' weights/download ARCHIVE=weight.zip "${acquisition_interface[@]}"
         printf '%s\n' 'Starting the provider requires controller, prediction, geometry and delivery images and both prepared model archives.' \
-            'Choose a deployment name. Write config/deployments/<name>/provider.toml and private deployment.toml; put credentials in secrets/deployments/<name>/.'
-        printf '%s\n' 'Set [deployment].project and [deployment].gid in config/deployments/<name>/deployment.toml to the shared proxy/outbox project and socket group.'
-        next_make_command 'After configuring that deployment, install its inputs:' provider/deployment/install 'DEPLOYMENT=<name>' \
-            'SHARED_RUNTIME_IMAGE=sha256:<shared-image-id>'
-        printf '%s\n' 'Install freezes and selects a provider input generation; it does not start the provider, proxy or outbox. Start the shared proxy and outbox through nmr-provider-tools before starting this provider.'
-        next_make_command 'Then start the provider:' provider/deployment/up 'DEPLOYMENT=<name>'
+            'Choose deployments/<name> and configure its provider.toml, Compose bindings and execution.json. Credentials stay in the common host directory.'
+        next_make_command 'Inspect the named deployment:' config 'DEPLOYMENT=<name>'
+        printf '%s\n' 'Start the shared proxy and outbox through their SDK owner. Review notes/028_deployment_workflow_port.txt before enabling this source port.'
+        next_make_command 'Then start the provider:' up 'DEPLOYMENT=<name>'
         printf '%s\n' 'Configuration: https://numpde.github.io/nmrnet-repro/provider.html#provider-startup-configuration'
     )
 }

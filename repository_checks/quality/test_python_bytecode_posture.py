@@ -62,7 +62,6 @@ class PythonBytecodePostureTests(unittest.TestCase):
         ):
             with self.subTest(source=source):
                 self.assertEqual([], findings(Path("launcher.sh"), source))
-        self.assertEqual([], findings(Path("tools/compose_deployment.sh"), 'helper "$image" python3 /fixture/program.py'))
         self.assertEqual(1, len(findings(Path("launcher.sh"), "helper python3 -I app.py")))
         self.assertEqual([], findings(Path("launcher.sh"), "docker run --entrypoint python3 --network none image -I app.py"))
         self.assertEqual([], findings(Path("launcher.sh"), "docker run --entrypoint python3 --network none image -I -B app.py"))

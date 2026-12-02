@@ -1,24 +1,34 @@
 schema_id = "nmrnet.provider.runtime_config.v4"
 
-# Copy to config/deployments/<name>/provider.toml.
-# API settings and credentials live in secrets/deployments/<name>/api.toml and
-# separate input files. Socket grants come from deployment.toml [deployment].
+# Copy to deployments/<name>/provider.toml. Credentials remain in the common
+# host directory and are mounted directly by that deployment's provider.yaml.
+
+[api]
+origin = "https://nmr.localhost:10443"
+profile = "dev-local"
+topology = "dev-local"
+provider_ref = "provider:nmrnet-fw-a"
+credential_file = "/srv/nmrnet/input/credential.json"
+ca_file = "/config/api-ca.crt"
+exchange_seconds = 10
+retirement_seconds = 5
 
 [scientific_retry]
 max_retries = 0
 
 [interpreter]
+directory = "/srv/nmrnet/interpreter"
 timeout_seconds = 240
 
 [uploads]
-store_origin = "https://storage.example"
+store_origin = "https://nmr.localhost:10443"
 per_source_bytes = 1048576
 total_bytes = 2097152
 requests = 8
 seconds = 300
 exchange_seconds = 10
 retirement_seconds = 5
-ca_file = "/srv/nmrnet/input/api-ca.crt"
+ca_file = "/config/api-ca.crt"
 
 [preparation]
 seed = 17
@@ -58,5 +68,7 @@ prediction_seconds = 90
 source_seconds = 10
 
 [delivery]
+socket_path = "/run/nmr-api-outbox/http.sock"
+socket_group_id = 1000
 retry_initial_seconds = 1
 retry_max_seconds = 30

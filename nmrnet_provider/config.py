@@ -175,7 +175,7 @@ def _read_provider_config(path, read_file, *, read_api_file):
         return ProviderConfig(
             api,
             publication,
-            _interpreter(document["interpreter"], Path(path).parent / "interpreter.d", read_file, digest),
+            _interpreter(document["interpreter"], read_file, digest),
             _uploads(document["uploads"], read_file),
             _preparation(document["preparation"]),
             _lifecycle(document["lifecycle"], api.identity.origin, provider_ref),
@@ -252,8 +252,9 @@ def _api(table, read_file):
         raise ConfigurationRejected("API identity or trust settings were refused.", cause=failure) from None
 
 
-def _interpreter(table, directory, read_file, digest):
-    _fields(table, {"timeout_seconds"}, "interpreter")
+def _interpreter(table, read_file, digest):
+    _fields(table, {"timeout_seconds", "directory"}, "interpreter")
+    directory = _path(table["directory"], "Interpreter directory")
     require_positive_number(table["timeout_seconds"])
     try:
         paths = sorted(path for path in directory.glob("*.toml") if not path.name.startswith("."))
@@ -280,6 +281,12 @@ def _interpreter(table, directory, read_file, digest):
         except (ValueError, UnicodeError) as cause:
             raise ConfigurationRejected("interpreter endpoint requires UTF-8 TOML.", cause=cause) from None
         _fields(document, {"url", "model", "key_file"}, "interpreter endpoint", {"ca_file", "reasoning_effort"})
+        for field in ("key_file", "ca_file"):
+            if field in document:
+                reference = document[field]
+                if type(reference) is not str or Path(reference).name != reference or reference in {"", ".", ".."}:
+                    raise ConfigurationRejected("interpreter key and CA references must name sibling files.")
+                document[field] = str(directory / reference)
         endpoint = {
             **document,
             "configuration_id": path.stem,

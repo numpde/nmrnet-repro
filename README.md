@@ -17,3 +17,50 @@ on the Make command line. When omitted in a terminal, it offers a menu of
 configured local Unix-socket contexts; unattended commands fail without a
 selection. The selected socket stays fixed for the whole operation. Run
 `make help` for maintained commands.
+
+### Named deployment workflow
+
+The current source port uses the same checked-in Compose and operator workflow
+as Chef/Mol. Run `make config DEPLOYMENT=nmr-localhost DOCKER_CONTEXT=science`
+to inspect it, then `make up`, `make status`, `make logs` or `make down` with the
+same explicit inputs. `up` first admits startup files in the selected provider
+image, then requires the incumbent provider's clean SDK retirement before
+replacing workers. `down` preserves named state volumes.
+
+Before these commands, install that host's qualified public execution
+declaration at `deployments/<name>/execution.json`. The local port retains the
+existing declaration from the selected legacy generation; it describes those
+images, not this unbuilt source. New image builds require a matching newly
+qualified declaration, including actual source hashes. Do not relabel an old
+declaration with new image IDs. The file is ignored by Git and contains no key
+material. Automatic capture is deferred; `up` refuses stale image IDs before
+stopping the incumbent.
+
+Provider policy is in `deployments/<name>/provider.toml`. The signer and ordered
+interpreter TOMLs/sibling keys are mounted directly from the common host tree;
+ordinary deployment never copies keys. Credential rotation requires a newly
+issued API credential and actual provider recreation, followed by a signed
+check and review of pending outbox deliveries before retiring the old key.
+
+This source port is not deployment approval. Images and tests are deliberately
+deferred; each deployment also needs an accurate `execution.json`, prepared
+model access, and installed-image qualification. See
+[the deferred responsibilities](notes/028_deployment_workflow_port.txt). Retained
+legacy generations and live deployments are preserved; the old generation
+install/update commands are no longer part of the operator interface.
+
+For credential rotation, the API owner first registers a **new credential
+reference** for this provider; overwriting the old reference is not rotation.
+Run `make down` with the selected deployment/context and require its clean
+retirement. Explicitly install the new issued credential atomically at the
+canonical host path, retaining the measured runtime owner and mode 0400/0600.
+Then run `make up`: the removed provider is recreated, so its file bind and
+startup signer use the new inode. Confirm accepted signed Hello and review
+pending outbox deliveries before the API owner revokes the old credential.
+Ordinary `up` does not force recreation of an unchanged existing container.
+
+If `up` fails after retiring the incumbent, inspect `make status` and `make logs`
+using the same deployment/context. Replacement services may already exist; the
+command does not imply rollback. Preserve named volumes and diagnose the exact
+reported failure before another `up`. A nonzero or unconfirmed provider exit
+requires investigation and cannot be bypassed by stopping its workers first.

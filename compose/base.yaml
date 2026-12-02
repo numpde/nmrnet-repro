@@ -1,0 +1,48 @@
+# Common process isolation. The provider and scientific roles receive only the
+# mounts declared by their service; SDK socket grants are a separate overlay.
+services:
+  isolated:
+    pull_policy: never
+    platform: linux/amd64
+    user: '1000:1000'
+    init: true
+    read_only: true
+    cap_drop: [ALL]
+    ipc: private
+    cgroup: private
+    security_opt: [no-new-privileges:true]
+    cpus: 2
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 64
+    restart: unless-stopped
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=64m,mode=0700,uid=1000,gid=1000
+      - /run:rw,nosuid,nodev,noexec,size=64m,mode=0700,uid=1000,gid=1000
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: '3', mode: non-blocking, max-buffer-size: 1m}
+  worker:
+    extends: {service: isolated}
+    image: nmrnet-repro/geometry:local
+    entrypoint: [/opt/rdkit/environment/bin/python, -I, -B, -m, nmrnet_provider.worker_main]
+    network_mode: none
+    stop_grace_period: 30s
+    tmpfs:
+      - /scratch:rw,nosuid,nodev,noexec,size=64m,mode=0700,uid=1000,gid=1000
+    healthcheck:
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 30s
+  proxy:
+    extends: {service: isolated}
+    image: nmrnet-repro/provider:local
+    entrypoint: [/opt/provider/environment/bin/python, -I, -B, -m, provider_core.provider_proxy]
+    stop_grace_period: 5s
+    healthcheck:
+      test: [CMD, /opt/provider/environment/bin/python, -I, -B, -m, provider_core.process_status, /run/status.json, proxy]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+      start_period: 5s

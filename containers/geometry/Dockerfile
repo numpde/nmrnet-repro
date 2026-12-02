@@ -30,6 +30,10 @@ RUN --mount=type=bind,from=preparation_wheels,source=/wheels,target=/wheels \
     && rm -rf /opt/build
 
 WORKDIR /opt/rdkit
+RUN install -d -m 0700 -o 1000 -g 1000 /native/reader /native/smiles \
+    && touch /native/reader/.owner-session.lock /native/smiles/.owner-session.lock \
+    && chown 1000:1000 /native/reader/.owner-session.lock /native/smiles/.owner-session.lock \
+    && chmod 0600 /native/reader/.owner-session.lock /native/smiles/.owner-session.lock
 USER 65532:65532
 CMD ["/opt/rdkit/environment/bin/python", "-I", "-B", "-c", "import rdkit, numpy, PIL"]
 

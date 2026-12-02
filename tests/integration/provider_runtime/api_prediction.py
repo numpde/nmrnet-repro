@@ -72,7 +72,7 @@ class Client:
         self.proxy_socket = proxy_socket
         self.identity, self.project_ref, self.user = identity, project_ref, user
         origin = urlsplit(identity["origin"])
-        # silent-defaults: allow-contract -- The admitted HTTPS origin keeps its explicit port or uses the HTTPS port 443; source=http.client.HTTPSConnection.default_port and tools/provider_deployment.py::client_inputs; the existing transport regression checks an explicit port only.
+        # silent-defaults: allow-contract -- The admitted HTTPS origin keeps its explicit port or uses http.client.HTTPSConnection.default_port; the existing transport regression checks an explicit port only.
         self.host, self.port = origin.hostname, origin.port if origin.port is not None else 443
         self.trust = ssl.create_default_context(cafile="/input/api-ca.crt")
 

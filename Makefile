@@ -30,12 +30,10 @@ test/unit/smiles-worker:
 .PHONY: test/integration/provider-core/lifecycle
 .PHONY: test/integration/provider-core
 
-
 .PHONY: test/integration/rdkit-runtime
 .PHONY: geometry/image/build
 .PHONY: provider/image/build
 .PHONY: test/unit/provider/image test/integration/provider-runtime
-.PHONY: provider/deployment/update
 .PHONY: test/integration/rdkit-worker
 .PHONY: test/integration/mol-reader
 .PHONY: test/integration/sdf-reader
@@ -212,8 +210,7 @@ test/unit/packages/wheelhouse:
 test/repository/wheelhouse:
 	bash tools/container.sh $@
 .PHONY: test/repository/provider
-# This lane checks source conventions and consumer launcher grants; deployment
-# launcher behavior belongs to test/unit/provider/deployment.
+# This lane checks source conventions and consumer launcher grants.
 test/repository/provider:
 	bash tools/container.sh $@
 .PHONY: packages/preparation/wheelhouse packages/preparation/wheelhouse/check
@@ -239,7 +236,7 @@ unexport LOG_LEVEL
 unexport DOCKER_CONTEXT NMRNET_DOCKER_CONTEXT_INPUT NMRNET_DOCKER_CONTEXT_INPUT_ORIGIN NMRNET_DOCKER_ENDPOINT_INPUT
 override export NMRNET_DOCKER_CONTEXT_INPUT := $(if $(filter command line,$(origin DOCKER_CONTEXT)),$(value DOCKER_CONTEXT))
 override export NMRNET_DOCKER_CONTEXT_INPUT_ORIGIN := $(origin DOCKER_CONTEXT)
-ifneq ($(filter-out help provider-tools/verify-checked-in-source-hashes provider-tools/update-checked-in-source-from-pinned-release provider-tools/import-checked-in-source,$(MAKECMDGOALS)),)
+ifneq ($(filter-out help up down config status logs provider-tools/verify-checked-in-source-hashes provider-tools/update-checked-in-source-from-pinned-release provider-tools/import-checked-in-source,$(MAKECMDGOALS)),)
 # Resolve once in the Make process so every recipe, nested launcher and cleanup
 # in this invocation inherits the same context endpoint snapshot.
 make_shell_quote = '$(subst ','\'',$(1))'
@@ -252,6 +249,9 @@ override export NMRNET_DOCKER_CONTEXT_INPUT := $(word 1,$(subst |, ,$(NMRNET_DOC
 override export NMRNET_DOCKER_ENDPOINT_INPUT := $(word 2,$(subst |, ,$(NMRNET_DOCKER_SELECTION)))
 endif
 unexport DEPLOYMENT
+override export REPRO_EXPLICIT_INPUTS := $(foreach name,DOCKER_CONTEXT DEPLOYMENT,$(if $(filter command line,$(origin $(name))),$(name)))
+override export REPRO_DOCKER_CONTEXT := $(value DOCKER_CONTEXT)
+override export REPRO_DEPLOYMENT := $(value DEPLOYMENT)
 unexport RETAIN_PRIOR
 override export NMRNET_RETAIN_PRIOR_INPUT := $(if $(filter command line,$(origin RETAIN_PRIOR)),$(value RETAIN_PRIOR))
 unexport SHARED_SETTINGS SHARED_RUNTIME_IMAGE PROVIDER_TOOLS
@@ -328,36 +328,17 @@ help:
 		'make provider/image/build              Build the offline installed provider controller; no runtime installation.' \
 		'make test/repository/provider          Check consumer source, consumer launcher grants, Make inventory and import conventions.' \
 		'make provider/prepare                   Acquire dependencies/models and build images; choose cache and interface once.' \
-		'make provider/deployment/install DEPLOYMENT=<name> [SHARED_RUNTIME_IMAGE=sha256:<id>] [RETAIN_PRIOR=1] Freeze and select inputs while stopped.' \
-		'make provider/deployment/update DEPLOYMENT=<name> DOCKER_CONTEXT=<local-context> WHEELHOUSE=<shared-pool> [RETAIN_PRIOR=1] Build, drain, install and start the provider.' \
-		'make provider/deployment/up DEPLOYMENT=<name> Start the selected bundle and wait for component readiness and accepted Hello.' \
-		'make provider/deployment/status DEPLOYMENT=<name> Show this provider Docker Compose status.' \
-		'make provider/deployment/logs DEPLOYMENT=<name> Read bounded Docker logs without creating log dump files.' \
-		'make provider/deployment/down DEPLOYMENT=<name> Await provider exit before removing dependencies; retain blocked work and data volumes.' \
-		'make provider/deployment/retire-generations DEPLOYMENT=<name> Remove unused frozen inputs; keep selected and container-borrowed generations.' \
-		'make provider/deployment/retire-api-route DEPLOYMENT=<name> Retire the stopped old API route directory using its retained recipe.' \
+		'make config DEPLOYMENT=<name> DOCKER_CONTEXT=<local-context> Render the selected checked-in Compose deployment.' \
+		'make up DEPLOYMENT=<name> DOCKER_CONTEXT=<local-context> Admit inputs, retire the incumbent, and start the selected services.' \
+		'make status DEPLOYMENT=<name> DOCKER_CONTEXT=<local-context> Show selected service state.' \
+		'make logs DEPLOYMENT=<name> DOCKER_CONTEXT=<local-context> Follow bounded service logs.' \
+		'make down DEPLOYMENT=<name> DOCKER_CONTEXT=<local-context> Confirm provider retirement before removing services; preserve volumes.' \
 		'make packages/images/retire           Remove obsolete NMRNet images; preserve prepared, selected and container-referenced images.' \
 		'make test/unit/packages/images        Test image retirement ownership and preservation offline.' \
-		'make test/integration/provider/deployment Exercise one local signed API prediction and restart through the final Compose commands (opt-in).' \
-		'make test/integration/provider/deployment/smiles Generate two CCl conformers and predict H/C through the Compose native path (opt-in).' \
-		'make test/integration/provider/deployment/references Compare every connected reference prediction with the original 001/002 packets (opt-in).' \
-		'make test/integration/provider/deployment/capacity Qualify H128/C128 input/output capacity through the connected Compose path (opt-in).' \
-		'make test/integration/provider/deployment/successive Run two distinct Jobs through one service, then check restart without replay (opt-in).' \
-		'make test/integration/provider/deployment/recovery Check idle delivery restart and reader-process recovery without scientific work (opt-in).' \
-		'make test/unit/provider/deployment     Check deployment launcher and API-client orchestration offline.' \
 		'make test/unit/provider/image          Check offline image commands, committed source capture and wheel refusals.' \
 		'make test/integration/provider-runtime Check the installed controller image, locked dependencies and isolated imports.' \
 		'make test/unit/provider/api-stage      Check private interpreter staging and configuration admission offline.' \
 		'make test/unit/provider/api-client API_CLIENT_IMAGE=sha256:...  Check qualification comparison against the oracle offline.' \
-		'make provider/qualify/api/pasted DEPLOYMENT=<name> Opt in to creating one persistent API Job with a scripted model and pinned science; see docs/provider.html for required selectors.' \
-		'make provider/qualify/api/existing-pasted DEPLOYMENT=<name> Submit one fixed Job; paired JOB_RECEIPT=<created.json> JOB_IDENTITY=<original source/identity.json> reads that Job only. DEPLOYMENT selects local shared grants in either mode. Fresh OUTPUT required (opt-in).' \
-		'make provider/qualify/api/real-pasted DEPLOYMENT=<name>  Opt in to one API Job using an explicit INTERPRETER_CONFIG and fixed pasted scientific oracle.' \
-		'make provider/qualify/api/real-smiles DEPLOYMENT=<name>  Opt in to one CCl conformer/API Job; check provenance and H/C coverage, without reference shift values.' \
-		'make provider/qualify/api/real-smiles-multiple DEPLOYMENT=<name>  Opt in to three CCCC conformers in one API Job; check each geometry and H/C coverage without reference shift values.' \
-		'make provider/qualify/api/real-upload DEPLOYMENT=<name>  Opt in to one XYZ Upload and API Job; compare supplied atoms and shifts with existing exact fixtures.' \
-		'make provider/qualify/api/real-sdf-zip DEPLOYMENT=<name> [UPLOAD_RECEIPT=...]  Opt in to one SDF ZIP Upload and API Job; an explicit original receipt resumes that reservation after storage reconciliation.' \
-		'make provider/qualify/interpreter/ambiguity  Opt in to four selected-model ambiguity decisions; no API Jobs or scientific work.' \
-		'make provider/qualify/interpreter/formats  Opt in to three MOL/PDB/MOL2 argument choices; no API Jobs or structure parsing.' \
 		'make test/integration/rdkit-worker      Check the recorded RDKit image: exact installed lock, isolation and native extension origins.' \
 		'make test/integration/mol-reader        Check supplied V2000 MOL coordinates and pre-native rejections in the recorded RDKit image.' \
 		'make test/integration/sdf-reader        Check selected SDF records and all-or-nothing reading in the recorded RDKit image.' \
@@ -451,66 +432,11 @@ test/unit/provider/worker-startup:
 provider/prepare:
 	bash tools/provider_prepare.sh
 
-.PHONY: provider/qualify/api/pasted provider/qualify/api/real-pasted provider/qualify/api/real-smiles provider/qualify/api/real-smiles-multiple provider/qualify/api/real-upload provider/qualify/interpreter/ambiguity test/unit/provider/host
-.PHONY: provider/deployment/install provider/deployment/update provider/deployment/up provider/deployment/status provider/deployment/logs provider/deployment/down test/unit/provider/deployment
-.PHONY: provider/deployment/retire-generations provider/deployment/retire-api-route
-.PHONY: test/integration/provider/deployment
-test/integration/provider/deployment:
-	bash tools/compose_qualification.sh pasted
-
-.PHONY: test/integration/provider/deployment/smiles test/integration/provider/deployment/references test/integration/provider/deployment/capacity test/integration/provider/deployment/successive test/integration/provider/deployment/recovery
-test/integration/provider/deployment/smiles test/integration/provider/deployment/references test/integration/provider/deployment/capacity test/integration/provider/deployment/successive test/integration/provider/deployment/recovery:
-	bash tools/compose_qualification.sh $(notdir $@)
-
-provider/deployment/install provider/deployment/status provider/deployment/logs provider/deployment/down provider/deployment/retire-generations provider/deployment/retire-api-route:
-	bash tools/provider_deployment.sh $(notdir $@)
-
-provider/deployment/update:
-	@test "$(origin DEPLOYMENT)" = command\ line || { printf '%s\n' 'DEPLOYMENT must be set on the command line.' >&2; exit 2; }
-	bash tools/provider_update.sh
-
-provider/deployment/up:
-	@if [ -n "$$NMRNET_RETAIN_PRIOR_INPUT" ] && [ "$$NMRNET_RETAIN_PRIOR_INPUT" != 1 ]; then \
-		printf '%s\n' 'Provider start accepts RETAIN_PRIOR=1 to preserve previous images and configuration generations.' >&2; exit 2; fi
-	bash tools/provider_deployment.sh up
-	@if [ "$$NMRNET_RETAIN_PRIOR_INPUT" = 1 ]; then \
-		printf '%s\n' 'Provider start retained previous images and configuration generations.'; \
-	elif bash tools/image_retirement.sh; then :; else \
-		status=$$?; printf 'Deployment is healthy; image retirement is incomplete (status %s). Retry make packages/images/retire.\n' "$$status" >&2; \
-	fi
-
-test/unit/provider/deployment:
-	bash tools/container.sh $@
-
-provider/qualify/api/pasted:
-	bash tools/provider_api_qualification.sh scripted-pasted
-
-.PHONY: provider/qualify/api/existing-pasted
-provider/qualify/api/existing-pasted:
-	bash tools/provider_api_qualification.sh existing-pasted
-
-provider/qualify/api/real-pasted:
-	bash tools/provider_api_qualification.sh real-pasted
-
-provider/qualify/api/real-smiles:
-	bash tools/provider_api_qualification.sh real-smiles
-
-provider/qualify/api/real-smiles-multiple:
-	bash tools/provider_api_qualification.sh real-smiles-multiple
-
-provider/qualify/api/real-upload:
-	bash tools/provider_api_qualification.sh real-upload
-
-.PHONY: provider/qualify/api/real-sdf-zip
-provider/qualify/api/real-sdf-zip:
-	bash tools/provider_api_qualification.sh real-sdf-zip
-
-provider/qualify/interpreter/ambiguity:
-	bash tools/provider_api_qualification.sh real-ambiguity
-
-.PHONY: provider/qualify/interpreter/formats
-provider/qualify/interpreter/formats:
-	bash tools/provider_api_qualification.sh real-formats
+.PHONY: up down config status logs
+up down config status logs:
+	@source make/operator.sh; \
+	deployment=$$(choose DEPLOYMENT '$(notdir $(patsubst %/,%,$(wildcard deployments/*/)))'); \
+	select_docker; python3 -B make/runtime.py "$@" --host "$$docker_host" --deployment "$$deployment"
 
 test/unit/provider/host:
 	bash tools/container.sh $@

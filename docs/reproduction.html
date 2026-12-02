@@ -204,8 +204,8 @@ rejection. The controller process does not import RDKit. Native retirement
 has separate Compose checks below; the native socket tests run child
 processes inside one contained test.</p>
 <p><code>make test/integration/provider-core/runner</code> checks native connections,
- cancellation and lost-control retirement. <code>make test/integration/provider/deployment/recovery</code>
- checks lost Docker replies, old-container-ID fencing and an installed reader-supervisor
+ cancellation and lost-control retirement. The historical Compose recovery lane
+ checked lost Docker replies, old-container-ID fencing and an installed reader-supervisor
  crash without scientific input. These checks establish control and retirement behavior;
  they do not demonstrate an observed RDKit hang or scientific accuracy.</p>
 <h2 id="retrieve-failure-diagnostics">Retrieve failure diagnostics</h2>
@@ -318,19 +318,21 @@ or a benchmark accuracy claim.</p>
 </tr>
 </thead>
 <tbody>
-<tr><td><code>make test/integration/provider/deployment</code></td>
+<tr><td>Historical Compose pasted-input qualification</td>
 <td>Supplied chloromethane nm table, atom order, independent binary64 unit-conversion bound and complete finite H/C rows</td></tr>
-<tr><td><code>make test/integration/provider/deployment/references</code></td>
+<tr><td>Historical Compose reference qualification</td>
 <td>Four original validation inputs: exact decoded predictions against pinned CPU packets, covering 137 full outputs and 64 historical positions</td></tr>
-<tr><td><code>make test/integration/provider/deployment/smiles</code></td>
+<tr><td>Historical Compose SMILES qualification</td>
 <td>Two generated CCl geometries with distinct conformer IDs; source/H-parent identities and finite coordinates/predictions, without an accuracy claim</td></tr>
-<tr><td><code>make test/integration/provider/deployment/capacity</code></td>
+<tr><td>Historical Compose capacity qualification</td>
 <td>Synthetic H128/C128 inputs and all 256 indexed outputs: capacity, not chemical accuracy</td></tr>
-<tr><td><code>make test/integration/provider/deployment/successive</code></td>
+<tr><td>Historical Compose successive-Job qualification</td>
 <td>Two Jobs in one service process, then restart without a third scientific execution</td></tr>
 </tbody>
 </table>
-<p>These Compose lanes use the production factory and installed serial runners with local signed API peers and scripted interpretation. A passing
+<p>These recorded lanes used the retired deployment controller. Their command
+wrappers are removed; qualification of the new lane is deferred. The records use
+the production factory and installed serial runners with local signed API peers and scripted interpretation. A passing
 lane establishes its recorded comparison, not experimental accuracy or
 cross-platform equality. The <a href="https://numpde.github.io/nmrnet-repro/">scientific guide</a>
 explains how the numerical references differ from published benchmark errors.

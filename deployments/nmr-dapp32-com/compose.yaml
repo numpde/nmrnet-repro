@@ -1,0 +1,5 @@
+name: nmrnet-0afe8dc0042e806a879f
+configs:
+  deployment_provider: {file: deployments/nmr-dapp32-com/provider.toml}
+  execution: {file: deployments/nmr-dapp32-com/execution.json}
+  prediction_models: {file: artifacts/prediction-models.json}

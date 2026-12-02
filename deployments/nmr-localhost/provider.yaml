@@ -1,0 +1,24 @@
+# These direct inputs are installed once, outside the checkout. Ordinary up
+# never copies or replaces keys. Only the provider receives these two grants.
+services:
+  provider:
+    group_add: ['1000']
+    volumes:
+    - type: bind
+      source: /home/ra/.local/share/nmr/credentials/nmr.localhost/dev-local/nmrnet-fw-a/credential.json
+      target: /srv/nmrnet/input/credential.json
+      read_only: true
+      bind: {create_host_path: false}
+    - type: bind
+      source: /home/ra/.local/share/nmr/credentials/nmr.localhost/dev-local/nmrnet-fw-a/interpreters/provider/openai-chat-completions.d
+      target: /srv/nmrnet/interpreter
+      read_only: true
+      bind: {create_host_path: false}
+    configs:
+    - {source: api_ca, target: /config/api-ca.crt}
+configs:
+  api_ca: {file: secrets/deployments/nmr-localhost/api-ca.crt}
+volumes:
+  provider-lifetime: {external: true, name: nmr-api-delivery-control-b0ac10481bd2a099e4cd4cba9a41c0d160dd4caff47738c275aa47259c41a6d3}
+  api-proxy: {external: true, name: nmr-api-delivery-proxy-socket}
+  api-outbox: {external: true, name: nmr-api-delivery-outbox-socket}
