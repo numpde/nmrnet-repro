@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
-from make.work import allocate_run, publish_images
+from make.bootstrap.acquisition.tools.work import allocate_run, publish_images
 
 ROOT = Path("/workspace")
 
@@ -30,7 +30,8 @@ class ImageRetirementTests(unittest.TestCase):
         for name in ("image_retirement.sh", "image_lifecycle.sh"):
             shutil.copyfile(ROOT / "tools" / name, tools / name)
         (self.root / "make").mkdir()
-        for name in ("work.py", "images.py"):
+        shutil.copytree(ROOT / "make/bootstrap", self.root / "make/bootstrap")
+        for name in ("images.py",):
             shutil.copyfile(ROOT / "make" / name, self.root / "make" / name)
         (tools / "docker_client.sh").write_text("""docker_client_prepare() {
     engine=(python3 "$repository_root/tools/engine.py" "$repository_root")
@@ -125,11 +126,23 @@ else: raise SystemExit(91)
             publish_images(self.root, run, receipt, [f"nmrnet-repro/{profile}:local"])
         return receipt
 
-    def test_unfinished_builder_iid_is_protected_after_client_exit(self):
+    def test_unfinished_builder_blocks_every_removal_after_client_exit(self):
         self.build_run(image("f"))
         result = self.retire()
-        self.assertEqual(0, result.returncode, msg=result.stderr)
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("unfinished", result.stderr)
         self.assertEqual([], self.removed())
+
+    def test_missing_receipt_or_unknown_engine_cannot_prove_settlement(self):
+        for engine in ("unix:///fixture.sock", None):
+            with self.subTest(engine=engine):
+                run = allocate_run(self.root, "build", {"profile": "provider", "engine": engine, "dependencies": []}, "images.json")
+                result = self.retire()
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("unfinished", result.stderr)
+                self.assertEqual([], self.removed())
+                self.assertFalse((run / "inputs/build/built-image-id").exists())
+                shutil.rmtree(run)
 
     def test_latest_selected_output_is_protected_but_superseded_history_is_not_a_pin(self):
         self.build_run(image("f"), complete=True)
@@ -243,12 +256,12 @@ else: raise SystemExit(91)
                 """repository_root=$1
 source "$repository_root/tools/image_lifecycle.sh"
 image_lifecycle_lock shared
-run=$(python3 -B "$repository_root/make/work.py" begin --operation build --profile provider --engine unix:///fixture.sock --revision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --output images.json)
+run=$(python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" begin --operation build --profile provider --engine unix:///fixture.sock --revision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --output images.json)
 mkdir "$run/inputs/build"
 printf '%s\\n' "$2" > "$run/inputs/build/built-image-id"
 touch "$repository_root/ready"
 until [[ -f $repository_root/release ]]; do sleep 0.01; done
-python3 -B "$repository_root/make/work.py" publish "$run" --image-id-file "$run/inputs/build/built-image-id" --tag nmrnet-repro/provider:local
+python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" publish "$run" --image-id-file "$run/inputs/build/built-image-id" --tag nmrnet-repro/provider:local
 """,
                 "publication",
                 str(self.root),

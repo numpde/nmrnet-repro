@@ -508,7 +508,7 @@ case "$1" in
                         tests.test_acquisition_run
                         tests.test_checker_launcher
                         tests.operator.normative.test_build_selection
-                        tests.operator.normative.test_retained_runs tests.operator.normative.test_runtime_outputs)
+                        tests.operator.normative.test_runtime_outputs tests.test_acquisition_bootstrap)
                 elif [[ "$1" == test/unit/packages/wheelhouse ]]; then
                     command+=(tests.test_acquisition_wheelhouse tests.test_acquisition_run
                         tests.test_wheelhouse tests.test_wheelhouse_acquire tests.test_wheelhouse_launcher
@@ -860,7 +860,7 @@ case "$1" in
                         tests.test_docker_context_selection)
                 fi
                 if [[ "$1" == test/repository/provider ]]; then
-                    repository_tests=(-v repository_checks.test_conventions
+                    repository_tests=(-v tests.test_acquisition_bootstrap repository_checks.test_conventions
                         repository_checks.test_scientific_lint.ImportOrderDetectionTests
                         repository_checks.test_scientific_lint.ScientificLintTests.test_provider_core_import_order
                         repository_checks.quality.test_source_inventory
@@ -871,7 +871,6 @@ case "$1" in
                         repository_checks.quality.test_python_bytecode_posture
                         repository_checks.quality.test_runtime_policy_posture
                         repository_checks.quality.test_tuple_generator_posture
-                        tests.operator.normative.test_retained_runs
                         tests.test_provider_consumer_launcher)
                 fi
                 command+=(--env HOME=/tmp/checker-home "$checker_image_id" bash -eu -c

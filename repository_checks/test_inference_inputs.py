@@ -33,9 +33,12 @@ class CapturedInputTests(unittest.TestCase):
 
     def test_installer_is_captured_and_precedes_scientific_installation(self):
         root = Path("/workspace")
-        prefix = "host/bootstrap/acquisition/acquisition_tool/installer/"
+        prefix = "make/bootstrap/acquisition/acquisition_tool/installer/"
         selectors = set((root / "containers/inference/image-inputs.txt").read_text().splitlines())
         inputs = {
+            "make/bootstrap/acquisition/type_requirements.py",
+            prefix + "tools/adapters/__init__.py",
+            prefix + "tools/adapters/pip_install.py",
             prefix + "requirements/installer-release.json",
             prefix + "tools/container_guard.py",
             prefix + "tools/installer.py",

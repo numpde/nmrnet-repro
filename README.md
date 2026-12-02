@@ -33,6 +33,13 @@ immutable image.
 installs the daily cleanup timer. Unfinished runs and selected dependencies stay
 protected. Scientific model payloads are not disposable run output.
 
+The source pin at `make/bootstrap/release.json` authenticates the shared host
+helpers in `make/bootstrap/acquisition/`. Operator choices, retained runs and
+cleanup use that source directly; there are no separately maintained copies.
+This source pin is independent of the runtime SDK pins. Image retirement refuses
+unfinished operations for the selected engine, including unknown legacy engine
+bindings; missing image receipts do not prove that a build has settled.
+
 ### Named deployment workflow
 
 The current source port uses the same checked-in Compose and operator workflow

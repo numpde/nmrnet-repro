@@ -254,8 +254,8 @@ if [[ "$1" == download ]]; then
         printf '%s\n' 'After acquisition, repeat the offline probe.'
         exit
     fi
-    python3 -I -S -B "$repository_root/host/bootstrap/acquisition/acquisition_tool/source_update.py" verify --source-dir "$repository_root/host/bootstrap/acquisition"
-    source "$repository_root/host/bootstrap/acquisition/acquisition_tool/owner.sh"
+    python3 -I -S -B "$repository_root/make/bootstrap/acquisition/acquisition_tool/source_update.py" verify --source-dir "$repository_root/make/bootstrap/acquisition"
+    source "$repository_root/make/bootstrap/acquisition/acquisition_tool/owner.sh"
     source "$repository_root/tools/acquisition_wheelhouse.sh"
     wheelhouse_warm=false
     if acquisition_scope --endpoint "$NMRNET_DOCKER_ENDPOINT_INPUT" --bootstrap-image "$image" -- nmrnet_acquire_wheelhouse; then :; else exit "$?"; fi

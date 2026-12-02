@@ -113,8 +113,8 @@ class SourceInventoryUnitTests(unittest.TestCase):
             root = Path(directory)
             for name in (
                 "host/bootstrap.py",
-                "host/bootstrap/acquisition/generated.py",
-                "host/bootstrap/acquisition/unlisted.py",
+                "make/bootstrap/acquisition/generated.py",
+                "make/bootstrap/acquisition/unlisted.py",
                 "host/bootstrap/other.py",
                 "tools/z.py",
                 "tools/nested/a.py",
@@ -128,7 +128,7 @@ class SourceInventoryUnitTests(unittest.TestCase):
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("pass\n")
-            manifest = root / "host/bootstrap/acquisition/acquisition-manifest.json"
+            manifest = root / "make/bootstrap/acquisition/acquisition-manifest.json"
             manifest.write_text(
                 json.dumps(
                     {
@@ -142,9 +142,9 @@ class SourceInventoryUnitTests(unittest.TestCase):
             with patch.object(sources, "ROOT", root):
                 self.assertEqual(
                     [
-                        root / "host/bootstrap/acquisition/unlisted.py",
                         root / "host/bootstrap/other.py",
                         root / "host/bootstrap.py",
+                        root / "make/bootstrap/acquisition/unlisted.py",
                         root / "nmrnet_inference/nested/future.py",
                         root / "nmrnet_provider/nested/future.py",
                         root / "tools/nested/a.py",
@@ -154,9 +154,9 @@ class SourceInventoryUnitTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     [
-                        root / "host/bootstrap/acquisition/unlisted.py",
                         root / "host/bootstrap/other.py",
                         root / "host/bootstrap.py",
+                        root / "make/bootstrap/acquisition/unlisted.py",
                         root / "nmrnet_inference/nested/future.py",
                         root / "nmrnet_provider/nested/future.py",
                         root / "repository_checks/check.py",
@@ -172,7 +172,7 @@ class SourceInventoryUnitTests(unittest.TestCase):
     def test_generated_classification_keeps_text_and_symlink_visibility(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            snapshot = root / "host/bootstrap/acquisition"
+            snapshot = root / "make/bootstrap/acquisition"
             snapshot.mkdir(parents=True)
             generated = snapshot / "generated.py"
             generated.write_text("issued source\n")
@@ -180,7 +180,7 @@ class SourceInventoryUnitTests(unittest.TestCase):
             unlisted.write_text("unlisted source\n")
             link = snapshot / "linked.py"
             link.symlink_to(generated)
-            manifest = root / "host/bootstrap/acquisition/acquisition-manifest.json"
+            manifest = root / "make/bootstrap/acquisition/acquisition-manifest.json"
             manifest.write_text(
                 json.dumps(
                     {

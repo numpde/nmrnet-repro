@@ -172,8 +172,8 @@ if [[ "$1" == build ]]; then
         inputs_digest=CAPTURED_INPUTS_SHA256
     else
         parent_revision=$(repository_git -C "$repository_root" rev-parse --verify 'HEAD^{commit}')
-        image_run=$(python3 -B "$repository_root/make/work.py" begin --operation build --profile worker-cpu \
-            --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --revision "$parent_revision" --output images.json)
+        image_run=$(python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" begin --operation build --profile worker-cpu \
+            --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --revision "$parent_revision" --output images.json --wheelhouse "$wheelhouse_directory")
         capture_directory="$image_run/inputs/build"
         mkdir -m 700 -- "$capture_directory"
         # These checks read public source and scrubbed Git metadata. Stream
@@ -263,7 +263,7 @@ with open(manifest, "w") as target: json.dump(entries, target)
             printf -v inference_diagnostic '%s\n' 'Cannot record inference image: its wheel-selection label differs from the streamed manifest.'
             exit 2
         fi
-        python3 -B "$repository_root/make/work.py" publish "$image_run" \
+        python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" publish "$image_run" \
             --image-id-file "$capture_directory/built-image-id" --tag nmrnet-repro/inference:local
         capture_directory=
         # The native owner keeps a full public stdout pipe cancellable after

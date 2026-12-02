@@ -120,6 +120,7 @@ class TestImageBuildContextPostureTests(unittest.TestCase):
                     in {
                         "containers",
                         "host",
+                        "make",
                         "tools",
                         "requirements",
                         "NMRNetplusplus",

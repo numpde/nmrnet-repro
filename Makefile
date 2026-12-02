@@ -73,10 +73,10 @@ test/integration/rdkit-runtime:
 .PHONY: packages/images/retire test/unit/packages/images
 .PHONY: provider-tools/verify-checked-in-source-hashes provider-tools/update-checked-in-source-from-pinned-release provider-tools/import-checked-in-source
 provider-tools/verify-checked-in-source-hashes:
-	python3 -I -S -B host/bootstrap/acquisition/acquisition_tool/source_update.py verify --source-dir host/bootstrap/acquisition
+	python3 -I -S -B make/bootstrap/acquisition/acquisition_tool/source_update.py verify --source-dir make/bootstrap/acquisition
 
 provider-tools/update-checked-in-source-from-pinned-release:
-	python3 -I -S -B host/bootstrap/acquisition/acquisition_tool/source_update.py update --source-dir host/bootstrap/acquisition --pin-file requirements/provider-tools-source.json
+	bash make/bootstrap/acquisition/acquisition_tool/maintain_source.sh update --source-dir make/bootstrap/acquisition --pin-file make/bootstrap/release.json
 
 unexport INPUT_RELEASE_ARCHIVE NMRNET_SOURCE_ARCHIVE_VALUE NMRNET_SOURCE_ARCHIVE_INPUT
 override NMRNET_SOURCE_ARCHIVE_VALUE :=
@@ -86,7 +86,7 @@ provider-tools/import-checked-in-source: private override NMRNET_SOURCE_ARCHIVE_
 provider-tools/import-checked-in-source: override export NMRNET_SOURCE_ARCHIVE_INPUT = $(value NMRNET_SOURCE_ARCHIVE_VALUE)
 provider-tools/import-checked-in-source:
 	@test -n "$${NMRNET_SOURCE_ARCHIVE_INPUT}" || { printf '%s\n' 'Set INPUT_RELEASE_ARCHIVE=<archive path> on the Make command line.' >&2; exit 2; }
-	python3 -I -S -B host/bootstrap/acquisition/acquisition_tool/source_update.py import --source-dir host/bootstrap/acquisition --pin-file requirements/provider-tools-source.json --archive "$${NMRNET_SOURCE_ARCHIVE_INPUT}"
+	python3 -I -S -B make/bootstrap/acquisition/acquisition_tool/source_update.py import --source-dir make/bootstrap/acquisition --pin-file make/bootstrap/release.json --archive "$${NMRNET_SOURCE_ARCHIVE_INPUT}"
 
 packages/images/retire:
 	bash tools/image_retirement.sh
@@ -438,12 +438,12 @@ provider/prepare:
 
 .PHONY: up down config status logs
 up down config status logs:
-	@source make/operator.sh; \
+	@source make/bootstrap/acquisition/tools/operator.sh "$$(pwd -P)"; \
 	deployment=$$(choose DEPLOYMENT '$(notdir $(patsubst %/,%,$(wildcard deployments/*/)))'); \
 	select_docker; python3 -B make/runtime.py "$@" --host "$$docker_host" --deployment "$$deployment"
 
 build:
-	@source make/operator.sh; \
+	@source make/bootstrap/acquisition/tools/operator.sh "$$(pwd -P)"; \
 	profile=$$(choose PROFILE 'provider geometry worker-cpu checker'); \
 	pool=$$(choose WHEELHOUSE); select_docker; \
 	export NMRNET_DOCKER_CONTEXT_INPUT="$$docker_context" NMRNET_DOCKER_CONTEXT_INPUT_ORIGIN='command line' NMRNET_DOCKER_ENDPOINT_INPUT="$$docker_host"; \
@@ -457,10 +457,10 @@ build:
 	bash tools/image_retirement.sh || { status=$$?; printf 'Image build succeeded; retirement is incomplete (status %s). Retry make packages/images/retire.\n' "$$status" >&2; }
 
 tmp/clean:
-	@python3 -B make/work.py clean
+	@python3 -B make/bootstrap/acquisition/tools/work.py --root "$$(pwd -P)" clean
 
 tmp/timer/install:
-	@python3 -B make/work.py timer-install
+	@python3 -B make/bootstrap/acquisition/tools/work.py --root "$$(pwd -P)" timer-install
 
 test/unit/provider/host:
 	bash tools/container.sh $@

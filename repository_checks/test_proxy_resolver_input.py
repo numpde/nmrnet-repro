@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from repository_checks.quality.sources import ROOT
 
-spec = importlib.util.spec_from_file_location("acquisition_dns", ROOT / "host/bootstrap/acquisition/acquisition_tool/dns.py")
+spec = importlib.util.spec_from_file_location("acquisition_dns", ROOT / "make/bootstrap/acquisition/acquisition_tool/dns.py")
 dns = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(dns)
 

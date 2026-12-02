@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import sys
 
-from work import latest_output, read_image_id, run_lock, run_snapshot
+from bootstrap.acquisition.tools.work import latest_output, read_image_id, require_settled_engine_runs, run_lock, run_snapshot
 
 
 def image_identity(facts):
@@ -19,6 +19,9 @@ def image_identity(facts):
 
 
 def protected_images(checkout, engine):
+    # The caller holds the checkout image lease; only operation owners can
+    # settle unfinished runs, including those with no returned image receipt.
+    require_settled_engine_runs(checkout, engine)
     with run_lock(checkout) as parent:
         entries, protected = run_snapshot(parent)
         for name in sorted(protected):
@@ -28,10 +31,6 @@ def protected_images(checkout, engine):
             if facts is not None:
                 if facts["outcome"] == "success":
                     yield image_identity(facts)
-            else:
-                receipt = directory / "inputs/build/built-image-id"
-                if receipt.exists() or receipt.is_symlink():
-                    yield read_image_id(receipt)
 
 
 if __name__ == "__main__":
@@ -55,6 +54,6 @@ if __name__ == "__main__":
                 print(identity)
         elif options.action == "iid":
             print(read_image_id(options.receipt))
-    except (OSError, TypeError, ValueError, LookupError) as error:
+    except (OSError, TypeError, ValueError, LookupError, RuntimeError) as error:
         sys.stderr.write(f"Cannot read retained image output: {error}\n")
         raise SystemExit(2) from error

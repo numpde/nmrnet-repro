@@ -17,7 +17,7 @@ lint.extend-ignore = ["PLR", "E501", "B028", "EM101", "EM102", "G004", "RUF015",
 # pytest's PT009/PT027 spelling preferences do not apply to that runner.
 # The exact released proxy keeps its early SDK guard. The paired authored
 # import-order gate scans host and still rejects every later import.
-lint.per-file-ignores = { "host/bootstrap/acquisition/provider_core/bound_http_proxy.py" = ["E402"], "tools/*" = ["E402"], "repository_checks/*" = ["E402", "PT009", "PT027"], "tests/*" = ["E402", "PT009", "PT027"], "nmrnet_inference/*" = ["E402"], "nmrnet_provider/*" = ["E402"] }
+lint.per-file-ignores = { "make/bootstrap/acquisition/provider_core/bound_http_proxy.py" = ["E402"], "tools/*" = ["E402"], "repository_checks/*" = ["E402", "PT009", "PT027"], "tests/*" = ["E402", "PT009", "PT027"], "nmrnet_inference/*" = ["E402"], "nmrnet_provider/*" = ["E402"] }
 lint.unfixable = ["T20", "F841"]
 lint.flake8-unused-arguments.ignore-variadic-names = true
 lint.pydocstyle.convention = "numpy"

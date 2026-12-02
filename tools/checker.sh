@@ -193,8 +193,8 @@ fi
 if [[ $1 == build ]] && ! "$print_command"; then
     source "$repository_root/tools/git_metadata.sh"
     revision=$(repository_git -C "$repository_root" rev-parse --verify 'HEAD^{commit}')
-    image_run=$(python3 -B "$repository_root/make/work.py" begin --operation build --profile checker \
-        --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --revision "$revision" --output images.json)
+    image_run=$(python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" begin --operation build --profile checker \
+        --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --revision "$revision" --output images.json --wheelhouse "$wheelhouse_directory")
     capture="$image_run/inputs/build"
     mkdir -m 700 -- "$capture"
 fi
@@ -227,10 +227,13 @@ fi
 inputs=(containers/checker/Dockerfile containers/checker/Dockerfile.dockerignore
     tools/checker.py tools/checker.sh tools/artifacts.py tools/container_guard.py requirements/checker-dependencies.json
     requirements/wheelhouse-tool-assets.in
-    host/bootstrap/acquisition/acquisition_tool/installer/tools/container_guard.py
-    host/bootstrap/acquisition/acquisition_tool/installer/tools/installer.py
-    host/bootstrap/acquisition/acquisition_tool/installer/requirements/installer-release.json
-    host/bootstrap/acquisition/acquisition_tool/installer/wheels/pip-26.2.2-py3-none-any.whl)
+    make/bootstrap/acquisition/type_requirements.py
+    make/bootstrap/acquisition/acquisition_tool/installer/tools/adapters/__init__.py
+    make/bootstrap/acquisition/acquisition_tool/installer/tools/adapters/pip_install.py
+    make/bootstrap/acquisition/acquisition_tool/installer/tools/container_guard.py
+    make/bootstrap/acquisition/acquisition_tool/installer/tools/installer.py
+    make/bootstrap/acquisition/acquisition_tool/installer/requirements/installer-release.json
+    make/bootstrap/acquisition/acquisition_tool/installer/wheels/pip-26.2.2-py3-none-any.whl)
 if ! "$print_command"; then
     for input in "${inputs[@]}"; do
         [[ -f "$repository_root/$input" && ! -L "$repository_root/$input" ]] || {
@@ -342,7 +345,7 @@ if ! cmp -s -- "$admission_directory/stdout" <(printf '%s %s\n' "$image_id" "$in
     printf -v inference_diagnostic '%s\n' 'Cannot record checker image: observed identity or captured-input label differs.'
     exit 2
 fi
-python3 -B "$repository_root/make/work.py" publish "$image_run" \
+python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" publish "$image_run" \
     --image-id-file "$capture/built-image-id" --untagged
 inference_native 'checker image reporting' untimed stdio bash -eu -c '
     printf "Checker image recorded: %s\n" "$1"

@@ -61,8 +61,13 @@ if [[ ${1-} == --pool-owner && ${3-} == map-owner ]]; then
 fi
 exec bash "$(dirname "$0")/docker-real.sh" "$@"
 """)
-        installer = Path("host/bootstrap/acquisition/acquisition_tool/installer")
+        installer = Path("make/bootstrap/acquisition/acquisition_tool/installer")
+        helper = Path("make/bootstrap/acquisition/type_requirements.py")
+        (self.root / helper).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / helper, self.root / helper)
         for name in (
+            "tools/adapters/__init__.py",
+            "tools/adapters/pip_install.py",
             "tools/container_guard.py",
             "tools/installer.py",
             "requirements/installer-release.json",
@@ -479,16 +484,19 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
     def test_offline_build_retains_consumed_bytes_and_records_observed_id(self):
         selected = self.root / "tools/checker.py"
         expected = hashlib.sha256(selected.read_bytes()).hexdigest()
-        installer = Path("host/bootstrap/acquisition/acquisition_tool/installer")
+        installer = Path("make/bootstrap/acquisition/acquisition_tool/installer")
         installer_inputs = [
             installer / name
             for name in (
+                "tools/adapters/__init__.py",
+                "tools/adapters/pip_install.py",
                 "tools/container_guard.py",
                 "tools/installer.py",
                 "requirements/installer-release.json",
                 "wheels/pip-26.2.2-py3-none-any.whl",
             )
         ]
+        installer_inputs.append(Path("make/bootstrap/acquisition/type_requirements.py"))
         installer_hashes = {str(path): hashlib.sha256((self.root / path).read_bytes()).hexdigest() for path in installer_inputs}
         result = self.launch("build", additions={"CHECKER_FIXTURE_MUTATE": str(selected), "CHECKER_FIXTURE_PROBE_LEASE": "1"})
         self.assertEqual(0, result.returncode, msg=result.stderr)

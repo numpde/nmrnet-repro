@@ -64,7 +64,7 @@ class AcquisitionClientTests(unittest.TestCase):
                 "-I",
                 "-S",
                 "-B",
-                str(self.root / "host/bootstrap/acquisition/acquisition_tool/identity.py"),
+                str(self.root / "make/bootstrap/acquisition/acquisition_tool/identity.py"),
                 "--endpoint",
                 "unix:///var/run/docker.sock",
                 "--image",
@@ -706,7 +706,7 @@ class AcquisitionClientTests(unittest.TestCase):
         self._scope_cleanup_report_signal(signal.SIGTERM)
 
     def _scope_cleanup_report_signal(self, interrupt):
-        owner = (self.root / "host/bootstrap/acquisition/acquisition_tool/owner.sh").read_text()
+        owner = (self.root / "make/bootstrap/acquisition/acquisition_tool/owner.sh").read_text()
         marker = "python3 -I -S -B -c '\n"
         self.assertEqual(1, owner.count(marker))
         program = ("\n" + owner.split(marker)[1].split('\' "$_acq_diagnostic"', 1)[0]).encode()

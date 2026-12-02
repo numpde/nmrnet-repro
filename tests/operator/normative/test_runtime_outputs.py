@@ -10,14 +10,15 @@ import unittest
 from unittest.mock import patch
 
 from make import runtime
-from make.work import allocate_run, publish_images
+from make.bootstrap.acquisition.tools.work import allocate_run, publish_images
 
 
 class RuntimeOutputTests(unittest.TestCase):
     def setUp(self):
         self.checkout = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (self.checkout / "make").mkdir()
-        for name in ("work.py", "images.py"):
+        shutil.copytree(runtime.ROOT / "make/bootstrap", self.checkout / "make/bootstrap")
+        for name in ("images.py",):
             shutil.copyfile(runtime.ROOT / "make" / name, self.checkout / "make" / name)
         self.enterContext(patch.object(runtime, "ROOT", self.checkout))
         self.host = "unix:///fixture.sock"

@@ -16,7 +16,7 @@ ROOT = Path("/workspace")
 class BuildSelectionTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        for relative in ("Makefile", "make/operator.sh", "make/work.py"):
+        for relative in ("Makefile", "make/bootstrap/acquisition/tools/operator.sh", "make/bootstrap/acquisition/tools/work.py"):
             target = self.root / relative
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / relative, target)

@@ -143,17 +143,17 @@ class EngineMetadataFixtureTests(unittest.TestCase):
             command = [
                 sys.executable,
                 "-B",
-                str(fixture.root / "host/bootstrap/acquisition/acquisition_tool/source_update.py"),
+                str(fixture.root / "make/bootstrap/acquisition/acquisition_tool/source_update.py"),
                 "verify",
                 "--source-dir",
-                str(fixture.root / "host/bootstrap/acquisition"),
+                str(fixture.root / "make/bootstrap/acquisition"),
             ]
             verified = subprocess.run(command, env=fixture.environment, capture_output=True, text=True, check=False)
             self.assertEqual(0, verified.returncode, msg=verified.stderr)
-            (fixture.root / "host/bootstrap/acquisition/acquisition_tool/owner.sh").unlink()
+            (fixture.root / "make/bootstrap/acquisition/acquisition_tool/owner.sh").unlink()
             rejected = subprocess.run(command, env=fixture.environment, capture_output=True, text=True, check=False)
             self.assertEqual(1, rejected.returncode, msg=rejected.stderr)
-            self.assertIn("Acquisition source is missing files from its recorded release.", rejected.stderr)
+            self.assertIn("acquisition_tool/owner.sh", rejected.stderr)
             self.assertEqual([], fixture.calls())
 
     def inspect(self, fixture, arguments, additions):

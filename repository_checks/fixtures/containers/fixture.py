@@ -65,10 +65,10 @@ class LauncherFixture:
         ):
             shutil.copyfile(ROOT / "tools" / name, root / "tools" / name)
         (root / "host").mkdir()
-        shutil.copytree(ROOT / "host/bootstrap/acquisition", root / "host/bootstrap/acquisition")
-        shutil.copyfile(ROOT / "Makefile", root / "Makefile")
         (root / "make").mkdir()
-        for name in ("work.py", "images.py"):
+        shutil.copytree(ROOT / "make/bootstrap", root / "make/bootstrap")
+        shutil.copyfile(ROOT / "Makefile", root / "Makefile")
+        for name in ("images.py",):
             shutil.copyfile(ROOT / "make" / name, root / "make" / name)
         shutil.copytree(ROOT / "containers", root / "containers")
         for name in ("container_guard.py", "artifacts.py", "wheelhouse.py", "build_unicore.py", "package_lock.py"):

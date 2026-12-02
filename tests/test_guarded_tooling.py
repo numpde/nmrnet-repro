@@ -2,13 +2,14 @@
 
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-from make.work import allocate_run, publish_images
+from make.bootstrap.acquisition.tools.work import allocate_run, publish_images
 
 MODULES = (
     "checker",
@@ -114,8 +115,8 @@ class ToolingLauncherTests(unittest.TestCase):
         self.root = Path(temporary.name)
         (self.root / "tools").mkdir()
         (self.root / "make").mkdir()
-        for name in ("work.py", "images.py"):
-            (self.root / "make" / name).write_bytes(Path("make", name).read_bytes())
+        shutil.copytree(Path("make/bootstrap"), self.root / "make/bootstrap")
+        (self.root / "make/images.py").write_bytes(Path("make/images.py").read_bytes())
         for name in (
             "container",
             "core_image",

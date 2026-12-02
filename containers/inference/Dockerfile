@@ -12,9 +12,10 @@ ENV NMRNET_IN_CONTAINER=1 \
     MKL_NUM_THREADS=2
 
 WORKDIR /opt/build
-COPY host/bootstrap/acquisition/acquisition_tool/installer/tools/ /opt/installer-build/tools/
-COPY host/bootstrap/acquisition/acquisition_tool/installer/requirements/installer-release.json /opt/provider-tools/installer/release.json
-COPY host/bootstrap/acquisition/acquisition_tool/installer/wheels/ /opt/provider-tools/installer/wheels/
+COPY make/bootstrap/acquisition/type_requirements.py /opt/installer-build/type_requirements.py
+COPY make/bootstrap/acquisition/acquisition_tool/installer/tools/ /opt/installer-build/tools/
+COPY make/bootstrap/acquisition/acquisition_tool/installer/requirements/installer-release.json /opt/provider-tools/installer/release.json
+COPY make/bootstrap/acquisition/acquisition_tool/installer/wheels/ /opt/provider-tools/installer/wheels/
 RUN cd /opt/installer-build \
     && NMR_PROVIDER_TOOLS_IN_CONTAINER=1 python3 -B -m tools.installer --record /opt/provider-tools/installer/release.json --pool /opt/provider-tools/installer/wheels \
     && rm -rf /opt/installer-build

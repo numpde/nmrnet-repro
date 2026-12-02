@@ -23,7 +23,7 @@ class AcquisitionRunTests(unittest.TestCase):
         (tools / "docker_client.sh").write_text(
             "docker_client_prepare() { NMRNET_DOCKER_CONTEXT_INPUT=fixture; NMRNET_DOCKER_ENDPOINT_INPUT=unix:///fixture.sock; }\n"
         )
-        owner = self.root / "host/bootstrap/acquisition/acquisition_tool"
+        owner = self.root / "make/bootstrap/acquisition/acquisition_tool"
         owner.mkdir(parents=True)
         (owner / "source_update.py").write_text("# The SDK tests own verifier mechanics.\n")
         (owner / "owner.sh").write_text("""

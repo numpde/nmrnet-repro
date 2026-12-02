@@ -25,9 +25,11 @@ nmrnet_provider/worker_main.py
 !wheelhouse/
 !wheelhouse/**
 !host/
-!host/bootstrap/
-!host/bootstrap/acquisition/
-!host/bootstrap/acquisition/acquisition_tool/
-!host/bootstrap/acquisition/acquisition_tool/__init__.py
-!host/bootstrap/acquisition/acquisition_tool/installer/
-!host/bootstrap/acquisition/acquisition_tool/installer/**
+!make/
+!make/bootstrap/
+!make/bootstrap/acquisition/
+!make/bootstrap/acquisition/type_requirements.py
+!make/bootstrap/acquisition/acquisition_tool/
+!make/bootstrap/acquisition/acquisition_tool/__init__.py
+!make/bootstrap/acquisition/acquisition_tool/installer/
+!make/bootstrap/acquisition/acquisition_tool/installer/**

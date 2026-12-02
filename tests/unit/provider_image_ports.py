@@ -17,7 +17,7 @@ class ImageSource:
         self.repository.mkdir()
         self.files = [
             "Makefile",
-            "make/work.py",
+            "make/bootstrap/acquisition/tools/work.py",
             "make/images.py",
             "tools/provider.sh",
             "tools/provider_logging.sh",
@@ -30,11 +30,14 @@ class ImageSource:
             "containers/provider/Dockerfile",
             "containers/provider/Dockerfile.dockerignore",
             "requirements/provider-core-install.lock",
-            "host/bootstrap/acquisition/acquisition_tool/__init__.py",
-            "host/bootstrap/acquisition/acquisition_tool/installer/requirements/installer-release.json",
-            "host/bootstrap/acquisition/acquisition_tool/installer/tools/container_guard.py",
-            "host/bootstrap/acquisition/acquisition_tool/installer/tools/installer.py",
-            "host/bootstrap/acquisition/acquisition_tool/installer/wheels/pip-26.2.2-py3-none-any.whl",
+            "make/bootstrap/acquisition/acquisition_tool/__init__.py",
+            "make/bootstrap/acquisition/acquisition_tool/installer/requirements/installer-release.json",
+            "make/bootstrap/acquisition/type_requirements.py",
+            "make/bootstrap/acquisition/acquisition_tool/installer/tools/adapters/__init__.py",
+            "make/bootstrap/acquisition/acquisition_tool/installer/tools/adapters/pip_install.py",
+            "make/bootstrap/acquisition/acquisition_tool/installer/tools/container_guard.py",
+            "make/bootstrap/acquisition/acquisition_tool/installer/tools/installer.py",
+            "make/bootstrap/acquisition/acquisition_tool/installer/wheels/pip-26.2.2-py3-none-any.whl",
             "requirements/wheelhouse-tool-assets.in",
             "tools/streamed_build.sh",
             "host/git_stream_sources.py",
@@ -64,8 +67,7 @@ class ImageSource:
             target = self.repository / name
             target.parent.mkdir(parents=True, exist_ok=True)
             body = (name + " authored fixture\n").encode()
-            if name in (
-                "make/work.py",
+            if name.startswith("make/bootstrap/acquisition/") or name in (
                 "make/images.py",
                 "tools/provider_image.sh",
                 "tools/core_image.sh",

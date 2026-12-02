@@ -6,10 +6,11 @@ ENV NMRNET_IN_CONTAINER=1 PROVIDER_CORE_IN_CONTAINER=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /opt/build
 COPY tools/container_guard.py tools/artifacts.py tools/wheelhouse.py tools/provider_environment.py tools/baseline_prepare.py tools/container_resources.py ./tools/
 COPY requirements/provider-core-install.lock ./requirements/
-COPY host/bootstrap/acquisition/acquisition_tool/__init__.py ./acquisition_tool/__init__.py
-COPY host/bootstrap/acquisition/acquisition_tool/installer/tools/ ./acquisition_tool/installer/tools/
-COPY host/bootstrap/acquisition/acquisition_tool/installer/requirements/installer-release.json /opt/provider-tools/installer/release.json
-COPY host/bootstrap/acquisition/acquisition_tool/installer/wheels/ /opt/provider-tools/installer/wheels/
+COPY make/bootstrap/acquisition/acquisition_tool/__init__.py ./acquisition_tool/__init__.py
+COPY make/bootstrap/acquisition/type_requirements.py ./type_requirements.py
+COPY make/bootstrap/acquisition/acquisition_tool/installer/tools/ ./acquisition_tool/installer/tools/
+COPY make/bootstrap/acquisition/acquisition_tool/installer/requirements/installer-release.json /opt/provider-tools/installer/release.json
+COPY make/bootstrap/acquisition/acquisition_tool/installer/wheels/ /opt/provider-tools/installer/wheels/
 COPY nmrnet_provider/ ./nmrnet_provider/
 COPY nmrnet_inference/predict.py nmrnet_inference/model.py nmrnet_inference/release.py nmrnet_inference/prediction_contribution.py ./nmrnet_inference/
 # The caller freezes both contexts and disables build networking. Only locked

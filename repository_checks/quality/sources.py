@@ -9,9 +9,8 @@ from tools.container_guard import require_container
 
 require_container()
 
+import json
 from pathlib import Path
-
-from host.bootstrap.acquisition.acquisition_tool.source_update import read_manifest
 
 ROOT = Path("/workspace")
 REPOSITORY_ROOT = ROOT
@@ -40,7 +39,7 @@ def python_sources(*, production_only):
     repository_checks. The caller must choose the check's responsibility.
     """
     # silent-defaults: allow-contract -- The required production_only choice selects host and contained tools or all authored roots; future inference modules belong to both inventories; proof=repository_checks/quality/test_source_inventory.py::SourceInventoryUnitTests.test_python_source_selection_respects_explicit_scope
-    roots = ("host", "tools") if production_only else PYTHON_ROOTS
+    roots = ("host", "tools", "make/bootstrap") if production_only else PYTHON_ROOTS
     directories = [ROOT / name for name in (*roots, *OPTIONAL_PYTHON_ROOTS)]
     generated = generated_sdk_sources()
     return sorted(path for directory in directories for path in directory.rglob("*.py") if path not in generated)
@@ -60,8 +59,8 @@ def generated_sdk_sources():
     General text and symlink inventories still inspect the complete subtree.
     Unlisted acquisition files remain authored inputs to semantic policies.
     """
-    snapshot = ROOT / "host/bootstrap/acquisition"
-    manifest = read_manifest((snapshot / "acquisition-manifest.json").read_bytes())
+    snapshot = ROOT / "make/bootstrap/acquisition"
+    manifest = json.loads((snapshot / "acquisition-manifest.json").read_bytes())
     names = set(manifest["payload_files"]) | {"acquisition-manifest.json"}
     paths = (snapshot / name for name in names)
     return {path for path in paths if path.is_file() and not path.is_symlink()}

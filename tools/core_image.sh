@@ -30,8 +30,8 @@ build_core_image() {
     else
         source "$repository_root/tools/git_metadata.sh"
         revision=$(repository_git -C "$repository_root" rev-parse --verify 'HEAD^{commit}')
-        image_run=$(python3 -B "$repository_root/make/work.py" begin --operation build --profile "$kind" \
-            --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --revision "$revision" --output images.json)
+        image_run=$(python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" begin --operation build --profile "$kind" \
+            --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --revision "$revision" --output images.json --wheelhouse "$wheelhouse_directory")
         image_input_directory="$image_run/inputs/build"
         mkdir -m 700 -- "$image_input_directory"
         if container_native "$description image input capture" untimed discard bash -eu -c '
@@ -93,7 +93,7 @@ build_core_image() {
         printf -v pending_diagnostic 'Cannot record %s image: its wheel-selection label differs from the streamed manifest.\n' "$description"
         exit 2
     fi
-    python3 -B "$repository_root/make/work.py" publish "$image_run" \
+    python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" publish "$image_run" \
         --image-id-file "$image_input_directory/built-image-id" --tag "nmrnet-repro/$kind:local"
     image_input_directory=
     if container_native "$description build reporting" untimed stdio bash -eu -c \

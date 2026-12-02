@@ -14,7 +14,7 @@ from pathlib import Path
 
 from tests.unit.wheel_pool_fixtures import locked, wheel
 from tests.fixtures.image_outputs import image_output, publish_image
-from make.work import NoRetainedOutput
+from make.bootstrap.acquisition.tools.work import NoRetainedOutput
 
 from repository_checks.fixtures.containers.fixture import LauncherFixture
 from repository_checks.quality.sources import ROOT

@@ -86,9 +86,9 @@ class DocumentationTests(unittest.TestCase):
             "notes/025_prediction_sdk_migration.txt",
             "notes/026_sdk_scientific_failure_evidence.txt",
         }
-        manifest = json.loads((ROOT / "host/bootstrap/acquisition/acquisition-manifest.json").read_text())
+        manifest = json.loads((ROOT / "make/bootstrap/acquisition/acquisition-manifest.json").read_text())
         names = set(manifest["payload_files"]) | {"acquisition-manifest.json"}
-        exceptions.update("host/bootstrap/acquisition/" + name for name in names)
+        exceptions.update("make/bootstrap/acquisition/" + name for name in names)
         leftovers = [
             name
             for name in paths

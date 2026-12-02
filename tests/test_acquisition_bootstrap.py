@@ -1,7 +1,7 @@
 """Checked-in acquisition source follows its own pin, independent of SDK wheels."""
 
 import os
-import runpy
+import json
 import subprocess
 import tempfile
 import unittest
@@ -12,11 +12,14 @@ ROOT = Path.cwd()
 
 class AcquisitionSourceTests(unittest.TestCase):
     def test_checked_in_source_matches_its_reviewed_pin(self):
-        bundle = ROOT / "host/bootstrap/acquisition"
-        updater = runpy.run_path(str(bundle / "acquisition_tool/source_update.py"))
-        manifest = updater["verify"](bundle)
-        pin = updater["read_pin"](ROOT / "requirements/provider-tools-source.json")
-        self.assertEqual(manifest["release_version"], pin["version"])
+        bundle = ROOT / "make/bootstrap/acquisition"
+        subprocess.run([
+            "python3", "-I", "-S", "-B", str(bundle / "acquisition_tool/source_update.py"),
+            "verify", "--source-dir", str(bundle),
+        ], check=True)
+        manifest = json.loads((bundle / "acquisition-manifest.json").read_bytes())
+        pin = json.loads((ROOT / "make/bootstrap/release.json").read_bytes())
+        self.assertEqual(pin["version"], manifest["release_version"])
 
     def test_import_archive_input_is_literal_and_private_to_the_import_target(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -99,12 +102,12 @@ class AcquisitionSourceTests(unittest.TestCase):
                     b"-I",
                     b"-S",
                     b"-B",
-                    b"host/bootstrap/acquisition/acquisition_tool/source_update.py",
+                    b"make/bootstrap/acquisition/acquisition_tool/source_update.py",
                     b"import",
                     b"--source-dir",
-                    b"host/bootstrap/acquisition",
+                    b"make/bootstrap/acquisition",
                     b"--pin-file",
-                    b"requirements/provider-tools-source.json",
+                    b"make/bootstrap/release.json",
                     b"--archive",
                     archive.encode(),
                     b"",
