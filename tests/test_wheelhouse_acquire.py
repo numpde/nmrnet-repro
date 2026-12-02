@@ -42,7 +42,7 @@ class SharedAcquisitionTests(unittest.TestCase):
             + "\n"
         )
         self.declaration = self.root / "inference.in"
-        self.url = "https://download.pytorch.org/whl/torch-2.13.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=" + "a" * 64
+        self.url = "https://download.pytorch.org/whl/torch-2.13.0%2Bcpu-cp314-cp314-manylinux_2_28_x86_64.whl#sha256=" + "a" * 64
         self.declaration.write_text("torch @ " + self.url + "\n")
 
     def test_scientific_and_sdk_projection_reuse_captured_source_authority(self):

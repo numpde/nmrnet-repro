@@ -23,7 +23,7 @@ marker is not proof that a process is contained.</p>
 <pre><code class="language-sh">git submodule update --init --recursive
 </code></pre>
 <p>Python workers use this pinned Debian base:</p>
-<pre><code>docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c</code></pre>
+<pre><code>docker.io/library/python:3.14.10-slim-bookworm@sha256:59f6892d5620527923071f2ae8c374f90a9208728b70ff6e72e80d75ae2dc8ff</code></pre>
 <pre><code class="language-sh">make packages/base-images/python/download</code></pre>
 <p>This explicit bootstrap target uses Docker daemon routing; <code>NETWORK_INTERFACE</code>
 does not control daemon pulls. Package and artifact acquisition then uses the

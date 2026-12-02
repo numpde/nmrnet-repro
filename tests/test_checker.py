@@ -41,7 +41,7 @@ class CheckerDependencyFixture(unittest.TestCase):
         self.document = {
             "schema": "nmrnet.checker-dependencies.v1",
             "platform": "linux/amd64",
-            "base": "docker.io/library/python:3.12.12-slim-bookworm@sha256:" + "a" * 64,
+            "base": "docker.io/library/python:3.14.10-slim-bookworm@sha256:" + "a" * 64,
             "packages": [],
         }
         for name, version, filename in (

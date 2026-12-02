@@ -61,9 +61,9 @@ def direct_requirements(paths):
                 constraint = " @ " + url
                 if normalized_name(name) == "torch":
                     filename = unquote(Path(urlsplit(url).path).name)
-                    match = re.fullmatch(r"torch-([^/]+\+cpu)-cp312-cp312-manylinux_2_28_x86_64\.whl", filename)
+                    match = re.fullmatch(r"torch-([^/]+\+cpu)-cp314-cp314-manylinux_2_28_x86_64\.whl", filename)
                     if match is None:
-                        raise ValueError("Direct Torch URL does not identify the declared CPU Python 3.12 platform wheel")
+                        raise ValueError("Direct Torch URL does not identify the declared CPU Python 3.14 platform wheel")
                     constraint = "==" + match[1]
             else:
                 match = PIN.fullmatch(line)

@@ -84,7 +84,7 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
         for name in ("Dockerfile", "Dockerfile.dockerignore"):
             (self.root / "containers/checker" / name).write_text("fixture recipe\n")
         self.document["base"] = (
-            "docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c"
+            "docker.io/library/python:3.14.10-slim-bookworm@sha256:59f6892d5620527923071f2ae8c374f90a9208728b70ff6e72e80d75ae2dc8ff"
         )
         self.write()
         self.complete()

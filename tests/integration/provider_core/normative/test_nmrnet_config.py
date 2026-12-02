@@ -64,10 +64,11 @@ class ProviderConfigurationTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(type(configured.native), NativePolicy)
             self.assertEqual(
                 (configured.policy.feed_seconds, configured.policy.hello_seconds,
-                 configured.policy.observation_seconds, configured.policy.recovery_seconds,
-                 configured.policy.retry_max_seconds, configured.policy.settle_seconds),
+                 configured.policy.observation_seconds, configured.recovery_seconds,
+                 configured.retry_max_seconds, configured.policy.settle_seconds),
                 (0.2, 2, 0.2, 30, 30, 5),
             )
+            self.assertEqual(configured.policy.drain_retry_seconds, configured.retry_max_seconds)
             self.assertEqual(configured.native, NativePolicy(allocation_seconds=30, prediction_seconds=90, source_seconds=10))
             body = json.loads(hello_body(
                 display_name=configured.display_name, description=configured.description,

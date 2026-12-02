@@ -2,7 +2,7 @@ FROM scratch AS science_inputs
 COPY wheelhouse/science/ /wheels/
 FROM scratch AS runtime_wheels
 COPY wheelhouse/runtime/ /wheels/
-FROM docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c
+FROM docker.io/library/python:3.14.10-slim-bookworm@sha256:59f6892d5620527923071f2ae8c374f90a9208728b70ff6e72e80d75ae2dc8ff
 
 # Build-time repository tools use the same admission marker as contained runtime lanes.
 ENV NMRNET_IN_CONTAINER=1 \
@@ -40,7 +40,7 @@ RUN --mount=type=bind,from=runtime_wheels,source=/wheels,target=/runtime-wheels 
     && rm -rf /opt/build
 
 # -I children consume image-owned installed upstream code, without PYTHONPATH.
-COPY NMRNetplusplus/uninmr/ /usr/local/lib/python3.12/site-packages/uninmr/
+COPY NMRNetplusplus/uninmr/ /usr/local/lib/python3.14/site-packages/uninmr/
 COPY NMRNetplusplus/LICENSE /opt/nmrnet/LICENSE
 WORKDIR /opt/nmrnet
 RUN install -d -m 0700 -o 1000 -g 1000 /native/prediction \

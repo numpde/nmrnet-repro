@@ -1,12 +1,12 @@
 {
-  "checked_at": "2026-10-13T17:54:07.461093+00:00",
-  "scope": "PyPI exact-version advisory metadata; package-specific checked_at values override the baseline date; not a complete security audit",
+  "checked_at": "2026-12-02T17:22:45.662127+00:00",
+  "scope": "PyPI exact-version advisory metadata; not a complete security audit",
   "inputs_sha256": {
-    "inference.in": "a1abd8080154efc74f1f0120dd1142e59930d1905dc0d8a31b7e10271476bdfc",
-    "build.in": "7a4ac887d1ca1fbe8734925698b19d13eb7365b80f8c7ddb66f9835bd0c145be",
+    "inference.in": "080a10326d8d7a6353c1a0c0d669b6e010544aa8ecc96a69812ea892ea072ef7",
+    "build.in": "556734656f359a5c7f3b7ae7d22c46b64dc912acfc029b518904dceec5120db4",
     "unicore-source.json": "c58cad18b89a3db3358a6e1995b27287fd0b434e8ee3b37f4e26c87f72e39200"
   },
-  "lock_sha256": "834e337f221210821d7bc5aec7c341f4125a60c74fab413f0e28be555e386aba",
+  "lock_sha256": "9825ab0ca57e9677fc95dbc5157e2d67a8cb5a32f4124ffffd5370c5746c7ea9",
   "packages": [
     {
       "name": "absl-py",
@@ -30,7 +30,6 @@
       "name": "certifi",
       "version": "2026.10.23",
       "url": "https://pypi.org/pypi/certifi/2026.10.23/json",
-      "checked_at": "2026-10-26T08:37:21.346511+00:00",
       "vulnerabilities": []
     },
     {
@@ -47,8 +46,8 @@
     },
     {
       "name": "filelock",
-      "version": "4.1.1",
-      "url": "https://pypi.org/pypi/filelock/4.1.1/json",
+      "version": "4.3.2",
+      "url": "https://pypi.org/pypi/filelock/4.3.2/json",
       "vulnerabilities": []
     },
     {
@@ -113,8 +112,8 @@
     },
     {
       "name": "lmdb",
-      "version": "1.5.1",
-      "url": "https://pypi.org/pypi/lmdb/1.5.1/json",
+      "version": "1.7.5",
+      "url": "https://pypi.org/pypi/lmdb/1.7.5/json",
       "vulnerabilities": []
     },
     {
@@ -149,8 +148,8 @@
     },
     {
       "name": "opentelemetry-api",
-      "version": "1.45.1",
-      "url": "https://pypi.org/pypi/opentelemetry-api/1.45.1/json",
+      "version": "1.45.3",
+      "url": "https://pypi.org/pypi/opentelemetry-api/1.45.3/json",
       "vulnerabilities": []
     },
     {
@@ -185,14 +184,14 @@
     },
     {
       "name": "opentelemetry-sdk",
-      "version": "1.45.1",
-      "url": "https://pypi.org/pypi/opentelemetry-sdk/1.45.1/json",
+      "version": "1.45.3",
+      "url": "https://pypi.org/pypi/opentelemetry-sdk/1.45.3/json",
       "vulnerabilities": []
     },
     {
       "name": "opentelemetry-semantic-conventions",
-      "version": "0.66b1",
-      "url": "https://pypi.org/pypi/opentelemetry-semantic-conventions/0.66b1/json",
+      "version": "0.66b3",
+      "url": "https://pypi.org/pypi/opentelemetry-semantic-conventions/0.66b3/json",
       "vulnerabilities": []
     },
     {
@@ -223,15 +222,13 @@
       "name": "pydantic",
       "version": "2.14.3",
       "url": "https://pypi.org/pypi/pydantic/2.14.3/json",
-      "vulnerabilities": [],
-      "checked_at": "2026-11-24T13:58:28.069254+00:00"
+      "vulnerabilities": []
     },
     {
       "name": "pydantic-core",
       "version": "2.50.4",
       "url": "https://pypi.org/pypi/pydantic-core/2.50.4/json",
-      "vulnerabilities": [],
-      "checked_at": "2026-11-24T13:58:28.068591+00:00"
+      "vulnerabilities": []
     },
     {
       "name": "python-dateutil",
@@ -271,8 +268,8 @@
     },
     {
       "name": "setuptools",
-      "version": "84.0.0",
-      "url": "https://pypi.org/pypi/setuptools/84.0.0/json",
+      "version": "84.1.0",
+      "url": "https://pypi.org/pypi/setuptools/84.1.0/json",
       "vulnerabilities": []
     },
     {
@@ -333,8 +330,7 @@
       "name": "typing-inspection",
       "version": "0.4.5",
       "url": "https://pypi.org/pypi/typing-inspection/0.4.5/json",
-      "vulnerabilities": [],
-      "checked_at": "2026-11-24T13:58:27.186863+00:00"
+      "vulnerabilities": []
     },
     {
       "name": "tzdata",

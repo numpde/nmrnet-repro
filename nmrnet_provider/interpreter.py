@@ -51,7 +51,7 @@ from provider_core.conversation import (
     ToolReply,
 )
 from provider_core.diagnostics import operator_redactor
-from provider_core.interpreter import Interpreter, ModelReportedInterpretationProblem, ModelWindowExpired
+from provider_core.interpreter import ModelReportedInterpretationProblem, ModelWindowExpired
 from provider_core.response_json import ResponseRejected
 from provider_core.result_verbosity import ResultVerbosity
 from provider_core.uploads import UploadInputRejected
@@ -290,23 +290,11 @@ class InputInterpreter:
     InputPreparation object holds prepared structures for later prediction.
     """
 
-    def __init__(self, endpoint_factories, *, timeout_seconds, context_bytes, secrets, on_endpoint_failure=None):
+    def __init__(self, new_interpreter, *, secrets, on_endpoint_failure=None):
         self._on_endpoint_failure = on_endpoint_failure
         self._secrets = secrets
         self._redact = operator_redactor(secrets=secrets)
-        self._conversation = Interpreter(
-            endpoint_factories,
-            interpretation_budget_seconds=timeout_seconds,
-            reject_combined_messages_and_tools_over_bytes=context_bytes,
-            # Preserve the effective 0.6.19 interpreter policy now explicit in the SDK
-            end_model_visit_after_turns=12,
-            end_model_visit_after_rejections=3,
-            total_http_attempts_per_turn=2,
-            connection_timeout_seconds=10,
-            retain_history_up_to_bytes=1024 * 1024,
-            retain_history_up_to_records=48,
-            secrets=secrets,
-        )
+        self._conversation = new_interpreter()
         self._tools = json.loads(_TOOLS)
         self._operations = []
         self._diagnostic_recipient = None

@@ -256,7 +256,7 @@ class InferenceClientConfigTests(unittest.TestCase):
                     self.assertEqual(1, len(calls), msg="A second native call overwrote unknown retirement")
                     # silent-defaults: allow-contract -- Build inspects the pinned base image; import inspects the image recorded before the launch.
                     image = (
-                        "docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c"
+                        "docker.io/library/python:3.14.10-slim-bookworm@sha256:59f6892d5620527923071f2ae8c374f90a9208728b70ff6e72e80d75ae2dc8ff"
                         if action == "build"
                         else json.loads(before[0])["images"][0]["id"]
                     )
@@ -475,7 +475,7 @@ class InferenceClientConfigTests(unittest.TestCase):
                         "inspect",
                         "--format",
                         "{{.Id}}",
-                        "docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c",
+                        "docker.io/library/python:3.14.10-slim-bookworm@sha256:59f6892d5620527923071f2ae8c374f90a9208728b70ff6e72e80d75ae2dc8ff",
                     ],
                     engine_calls[0],
                 )
@@ -660,7 +660,7 @@ class InferenceClientConfigTests(unittest.TestCase):
                         "inspect",
                         "--format",
                         "{{.Id}}",
-                        "docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c",
+                        "docker.io/library/python:3.14.10-slim-bookworm@sha256:59f6892d5620527923071f2ae8c374f90a9208728b70ff6e72e80d75ae2dc8ff",
                     ],
                     engine_calls[0],
                 )
@@ -784,7 +784,7 @@ class InferenceClientConfigTests(unittest.TestCase):
                                 "inspect",
                                 "--format",
                                 "{{.Id}}",
-                                "docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c",
+                                "docker.io/library/python:3.14.10-slim-bookworm@sha256:59f6892d5620527923071f2ae8c374f90a9208728b70ff6e72e80d75ae2dc8ff",
                             ],
                             engine_calls[0],
                         )

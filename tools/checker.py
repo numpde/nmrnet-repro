@@ -71,9 +71,9 @@ def admitted_declaration(path):
         raise ValueError("Cannot admit checker dependencies: unsupported schema or platform")
     if (
         not isinstance(document["base"], str)
-        or re.fullmatch(r"docker\.io/library/python:3\.12\.12-slim-bookworm@sha256:[0-9a-f]{64}", document["base"]) is None
+        or re.fullmatch(r"docker\.io/library/python:3\.14\.10-slim-bookworm@sha256:[0-9a-f]{64}", document["base"]) is None
     ):
-        raise ValueError("Cannot admit checker dependencies: base must pin the Python 3.12.12 Bookworm image digest")
+        raise ValueError("Cannot admit checker dependencies: base must pin the Python 3.14.10 Bookworm image digest")
     packages = document["packages"]
     if not isinstance(packages, list) or not packages:
         raise ValueError("Cannot admit checker dependencies: packages must be a nonempty list")

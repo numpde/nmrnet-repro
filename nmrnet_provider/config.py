@@ -79,7 +79,7 @@ class InterpreterEndpointSettings:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class InterpreterSettings:
+class InterpreterConfig:
     endpoints: tuple[InterpreterEndpointSettings, ...]
     timeout_seconds: float
 
@@ -125,6 +125,8 @@ class ServiceSettings:
     description: str
     offering: AnalysisOffering
     policy: JobServicePolicy
+    recovery_seconds: float
+    retry_max_seconds: float
     native: "NativePolicy"
 
 
@@ -132,7 +134,7 @@ class ServiceSettings:
 class ProviderConfig:
     api: ApiSettings
     publication: ApiPublicationMaterial
-    interpreter: InterpreterSettings
+    interpreter: InterpreterConfig
     uploads: UploadSettings
     preparation: PreparationSettings
     lifecycle: LifecycleSettings
@@ -270,7 +272,7 @@ def _interpreter(table, read_file, digest):
             "retirement_seconds": 5,
         }
         endpoints.append(_endpoint(endpoint, read_file))
-    return InterpreterSettings(tuple(endpoints), table["timeout_seconds"])
+    return InterpreterConfig(tuple(endpoints), table["timeout_seconds"])
 
 
 def _endpoint(table, read_file):
@@ -371,8 +373,15 @@ def _service(table):
         raise ConfigurationRejected("cannot read the packaged offering description as UTF-8.", cause=cause) from None
     offering = AnalysisOffering(ANALYSIS_KIND_REF, description)
     hello_body(display_name=table["display_name"], description=table["description"], analysis_offerings=(offering,))
+    _fields(table["policy"], {"feed_seconds", "hello_seconds", "observation_seconds",
+                              "recovery_seconds", "retry_max_seconds", "settle_seconds"}, "service.policy")
+    policy = dict(table["policy"])
+    recovery_seconds = policy.pop("recovery_seconds")
+    require_positive_number(recovery_seconds)
+    retry_max_seconds = policy.pop("retry_max_seconds")
+    policy["drain_retry_seconds"] = retry_max_seconds
     return ServiceSettings(
         table["display_name"], table["description"], offering,
-        JobServicePolicy(**table["policy"]),
+        JobServicePolicy(**policy), recovery_seconds, retry_max_seconds,
         NativePolicy(table["allocation_seconds"], table["prediction_seconds"], table["source_seconds"]),
     )

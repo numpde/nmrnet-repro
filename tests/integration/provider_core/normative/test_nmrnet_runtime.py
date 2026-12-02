@@ -11,7 +11,7 @@ from nmrnet_inference.prediction_contribution import PredictionContribution, con
 from nmrnet_provider.config import load_provider_config
 from nmrnet_provider.geometry_client import GeometryClient
 from nmrnet_provider.interpreter import InputInterpreter
-from nmrnet_provider.runtime import capture_prose_services, new_input_preparation, open_prediction
+from nmrnet_provider.runtime import capture_interpreter_settings, new_input_preparation, open_prediction
 from nmrnet_provider.smiles_client import SmilesClient
 from provider_core.execution_setup import ExecutionSettings
 from provider_core.uploads import JobUploads
@@ -21,25 +21,25 @@ class ConfiguredRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_each_job_reuses_captured_services_with_its_own_input_owners(self):
         with tempfile.TemporaryDirectory() as temporary:
             config = load_provider_config(ConfigFiles(temporary).path)
-            services = capture_prose_services(config)
+            settings = capture_interpreter_settings(config)
             stopping = asyncio.Event()
             with (
                 patch("nmrnet_provider.runtime.InputInterpreter", wraps=InputInterpreter) as interpreters,
                 patch("nmrnet_provider.runtime.JobUploads", wraps=JobUploads) as uploads,
             ):
                 first = new_input_preparation(
-                    config, "job:first", stopping=stopping, prose_services=services, on_notice=lambda *_: None
+                    config, "job:first", stopping=stopping, interpreter_settings=settings, on_notice=lambda *_: None
                 )
                 second = new_input_preparation(
-                    config, "job:second", stopping=stopping, prose_services=services, on_notice=lambda *_: None
+                    config, "job:second", stopping=stopping, interpreter_settings=settings, on_notice=lambda *_: None
                 )
             try:
                 self.assertIsNot(first, second)
                 self.assertIsNot(first._chooser, second._chooser)
+                self.assertIsNot(first._chooser._conversation, second._chooser._conversation)
                 self.assertEqual(2, interpreters.call_count)
                 for call in interpreters.call_args_list:
-                    self.assertIs(call.args[0], services)
-                    self.assertEqual(call.kwargs["timeout_seconds"], config.interpreter.timeout_seconds)
+                    self.assertIs(call.args[0].__self__, settings)
                     self.assertEqual(("PRIVATE_MODEL_KEY",), call.kwargs["secrets"])
                 self.assertEqual([call.args[0] for call in uploads.call_args_list], ["job:first", "job:second"])
                 for call in uploads.call_args_list:

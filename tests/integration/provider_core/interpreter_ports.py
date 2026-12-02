@@ -15,6 +15,7 @@ from nmrnet_provider.xyz import prepare_xyz
 from provider_core.attempt_record import acknowledge_start
 from provider_core.chat import ChatEndpoint, ChatEndpointSpec
 from provider_core.interpreter import EndpointFactory
+from provider_core.interpreter_settings import InterpreterSettings
 from provider_core.transport import HttpTransport
 from provider_core.uploads import VerifiedUpload
 from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
@@ -78,11 +79,22 @@ def fixture_interpreter(endpoints, *, timeout_seconds, on_endpoint_failure=None)
     """Give each scripted visit its own preconstructed fixture carrier."""
     # repo-check: allow-tuple-generator -- The released Interpreter rejects factory collections that are not tuples; proof=provider_core/interpreter.py::Interpreter.__init__.
     factories = tuple(create_autospec(EndpointFactory, instance=True, return_value=endpoint) for endpoint in endpoints)
-    return InputInterpreter(
+    settings = InterpreterSettings(
         factories,
-        timeout_seconds=timeout_seconds,
-        context_bytes=60000,
-        # repo-check: allow-tuple-generator -- The released Interpreter rejects secret collections that are not tuples; proof=provider_core/interpreter.py::Interpreter.__init__.
+        policy={
+            "interpretation_budget_seconds": timeout_seconds,
+            "reject_combined_messages_and_tools_over_bytes": 60000,
+            "end_model_visit_after_turns": 12,
+            "end_model_visit_after_rejections": 3,
+            "total_http_attempts_per_turn": 2,
+            "connection_timeout_seconds": 10,
+            "retain_history_up_to_bytes": 1024 * 1024,
+            "retain_history_up_to_records": 48,
+        },
         secrets=tuple(endpoint.spec.api_key for endpoint in endpoints),
+    )
+    return InputInterpreter(
+        settings.new_interpreter,
+        secrets=settings.diagnostic_secrets,
         on_endpoint_failure=on_endpoint_failure,
     )

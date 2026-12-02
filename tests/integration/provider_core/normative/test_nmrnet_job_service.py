@@ -25,10 +25,12 @@ from tests.integration.nmrnet.prediction_process_worker import open_fixture_pred
 from tests.integration.nmrnet.session_ports import CoordinateJsonPreparation
 
 from nmrnet_provider.session import NMRNetSession
+from nmrnet_provider.process import fail_hello_retry_policy
 from provider_core.api import ProviderAPI
 from provider_core.api_config import api_settings_with_material
 from provider_core.delivery_client import DeliveryEndpoint
 from provider_core.delivery_store import DeliveryQueue, QueueLimits
+from provider_core.execution import ConditionRecovery, ObservationRecovery
 from provider_core.job_service import HostFailurePolicy, JobOffering, JobService, JobServicePolicy
 from provider_core.ownership import LiveAttemptLimits
 from provider_core.shared_delivery_client import SharedDeliveryClient
@@ -203,13 +205,21 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                         feed_seconds=0.01,
                         hello_seconds=3600,
                         observation_seconds=0.1,
-                        recovery_seconds=5,
-                        retry_max_seconds=5,
+                        drain_retry_seconds=5,
                         settle_seconds=2,
                     ),
                     new_api=new_api,
                     new_delivery=lambda: SharedDeliveryClient(endpoint, publication, exchange_seconds=1, retirement_seconds=1),
                     stopping=stop,
+                    execution_stopping=stop,
+                    allowed_job_states=frozenset({"open"}),
+                    delivery_retry_initial_seconds=0.01,
+                    delivery_retry_max_seconds=5,
+                    observation_recovery=ObservationRecovery(5, 5, JobService.retry_notice, JobService.recovery_notice),
+                    condition_recovery=ConditionRecovery(5, 5, JobService.retry_notice, JobService.recovery_notice),
+                    new_hello_retry_policy=fail_hello_retry_policy,
+                    on_hello_accepted=None,
+                    pre_start_delay_seconds=None,
                 )
                 try:
                     with patch.object(inbox, "_respond", side_effect=lose_first_ack):

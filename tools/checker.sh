@@ -4,7 +4,7 @@
 # https://github.com/numpde/magnet-deploy/blob/2d4ee50b0359e71900fce9289ea01f46d0f41249/Makefile#L387-L425
 set -euo pipefail
 
-readonly base='docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c'
+readonly base='docker.io/library/python:3.14.10-slim-bookworm@sha256:59f6892d5620527923071f2ae8c374f90a9208728b70ff6e72e80d75ae2dc8ff'
 # Finite client deadlines follow dapp32's child-before-teardown proof:
 # https://github.com/numpde/dapp32/blob/39819ec60d0b38169b0beb20f0742b308eb4fe74/tests/checks/test_release_approval_image.py#L342-L360
 # Keep inference_native's TERM grace and held ownership; client retirement does

@@ -97,7 +97,7 @@ class DockerClientTests(unittest.TestCase):
                 "bash",
                 str(self.root / "tools/docker.sh"),
                 "require-images",
-                "docker.io/library/python:3.12.12-slim-bookworm@sha256:" + "a" * 64,
+                "docker.io/library/python:3.14.10-slim-bookworm@sha256:" + "a" * 64,
             ],
             env=self.environment | {"FAKE_IMAGE_PRELOAD_BEHAVIOR": behavior},
             text=True,
@@ -1186,7 +1186,7 @@ def _fake_command():
     observation = Path(os.environ["FAKE_DOCKER_OBSERVATION"])
     staged = observation.with_suffix(".pending")
     if preload_inspection:
-        if arguments[6] != "docker.io/library/python:3.12.12-slim-bookworm@sha256:" + "a" * 64:
+        if arguments[6] != "docker.io/library/python:3.14.10-slim-bookworm@sha256:" + "a" * 64:
             return 97
         behavior = os.environ["FAKE_IMAGE_PRELOAD_BEHAVIOR"]
         if behavior not in {"available", "missing", "daemon-unavailable"}:

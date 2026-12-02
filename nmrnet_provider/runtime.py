@@ -15,29 +15,39 @@ from nmrnet_provider.source_call import execution_settings
 from provider_core.api import ProviderAPI
 from provider_core.chat import ChatEndpointFactory
 from provider_core.interpreter import ProseService
+from provider_core.interpreter_settings import InterpreterSettings
 from provider_core.uploads import JobUploads, UploadRecovery
 
 
-def capture_prose_services(config):
-    """Capture each configured HTTPS interpreter binding once per provider life.
-
-    A new Job receives its own interpreter and HTTP carrier. Only the service's
-    retry timing survives across Jobs; the interpreter can wait within an
-    acknowledged Job. This does not postpone Job START while a model backs off.
-    """
+def capture_interpreter_settings(config):
+    """Capture routed endpoint owners once; create one managed conversation per Job."""
     # repo-check: allow-tuple-generator -- SDK Interpreter requires a nonempty tuple of factories; captured services preserve retry state across Jobs; proof=tests/integration/provider_core/normative/test_nmrnet_runtime.py::ConfiguredRuntimeTests.test_each_job_reuses_captured_services_with_its_own_input_owners
-    return tuple(
+    services = tuple(
         ProseService(
             ChatEndpointFactory(
-                spec=settings.spec,
-                trust=settings.trust,
-                proxy_socket=settings.proxy_socket,
-                retirement_seconds=settings.retirement_seconds,
-                request_bytes=settings.request_bytes,
-                response_bytes=settings.response_bytes,
+                spec=endpoint.spec,
+                trust=endpoint.trust,
+                proxy_socket=endpoint.proxy_socket,
+                retirement_seconds=endpoint.retirement_seconds,
+                request_bytes=endpoint.request_bytes,
+                response_bytes=endpoint.response_bytes,
             )
         )
-        for settings in config.interpreter.endpoints
+        for endpoint in config.interpreter.endpoints
+    )
+    return InterpreterSettings(
+        services,
+        policy={
+            "interpretation_budget_seconds": config.interpreter.timeout_seconds,
+            "reject_combined_messages_and_tools_over_bytes": min(service.context_bytes for service in services),
+            "end_model_visit_after_turns": 12,
+            "end_model_visit_after_rejections": 3,
+            "total_http_attempts_per_turn": 2,
+            "connection_timeout_seconds": 10,
+            "retain_history_up_to_bytes": 1024 * 1024,
+            "retain_history_up_to_records": 48,
+        },
+        secrets=tuple(endpoint.spec.api_key for endpoint in config.interpreter.endpoints),
     )
 
 
@@ -68,7 +78,7 @@ def open_prediction(config, *, declaration_sha256):
     )
 
 
-def new_input_preparation(config, job_ref, *, stopping, prose_services, on_notice):
+def new_input_preparation(config, job_ref, *, stopping, interpreter_settings, on_notice):
     """Construct one acknowledged Job's source owners without starting I/O."""
     source_api_transport = config.api.http.new_transport()
     source_store_transport = config.uploads.http.new_transport()
@@ -82,23 +92,18 @@ def new_input_preparation(config, job_ref, *, stopping, prose_services, on_notic
         recovery=UploadRecovery(
             maximum_attempts=3,
             initial_seconds=config.service.policy.feed_seconds,
-            maximum_seconds=config.service.policy.retry_max_seconds,
+            maximum_seconds=config.service.retry_max_seconds,
             stopping=stopping,
             on_retry=lambda failure, seconds: on_notice(
                 failure, {"event": "source_retry", "job_ref": job_ref, "retry_seconds": seconds}
             ),
         ),
     )
-    # The scientific owner gets a fresh Interpreter for this Attempt, but the
-    # captured service bindings must not be rebuilt for each selected Job.
-    if not prose_services:
-        raise ValueError("NMRNet requires the captured configured prose services for this Attempt.")
+    # The scientific owner gets a fresh managed conversation for this Attempt;
+    # the provider-lifetime settings retain shared endpoint retry state.
     chooser = InputInterpreter(
-        prose_services,
-        timeout_seconds=config.interpreter.timeout_seconds,
-        context_bytes=min(service.context_bytes for service in prose_services),
-        # repo-check: allow-tuple-generator -- SDK Interpreter requires credentials as a tuple whose members are nonempty strings; proof=tests/integration/provider_core/normative/test_nmrnet_runtime.py::ConfiguredRuntimeTests.test_each_job_reuses_captured_services_with_its_own_input_owners
-        secrets=tuple(settings.spec.api_key for settings in config.interpreter.endpoints),
+        interpreter_settings.new_interpreter,
+        secrets=interpreter_settings.diagnostic_secrets,
         on_endpoint_failure=lambda index, failure: on_notice(
             failure, {"event": "interpreter_endpoint_failed", "job_ref": job_ref, "endpoint_index": index}
         ),

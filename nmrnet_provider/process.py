@@ -17,6 +17,8 @@ import re
 import signal
 
 from provider_core.failure_collection import FailureCollector
+from provider_core.execution import ConditionRecovery, ObservationRecovery
+from provider_core.api_errors import ApiFailure
 from provider_core.job_service import HostFailurePolicy, JobOffering, JobService
 from provider_core.lifetime import ProviderLifetime
 from provider_core.provider_clients import ProviderClients
@@ -24,13 +26,21 @@ from provider_core.response_json import ResponseRejected, read_document
 
 from nmrnet_provider.config import ConfigurationRejected, load_provider_config, read_startup_file
 from nmrnet_provider.process_reports import failure_evidence
-from nmrnet_provider.runtime import capture_prose_services, new_input_preparation, open_prediction
+from nmrnet_provider.runtime import capture_interpreter_settings, new_input_preparation, open_prediction
 from nmrnet_provider.session import NMRNetSession
 from tools.artifacts import safe_member_name
 
 # This module's logger holds no runtime policy or startup input.
 # repo-check: allow-module-constant
 _LOG = logging.getLogger(__name__)
+
+
+def fail_hello_retry_policy(_api):
+    """Preserve the previous fatal-on-failed-Hello policy."""
+    def refuse(failure: ApiFailure) -> float:
+        raise failure
+
+    return refuse
 
 
 def route_provider_config(config, *, api, interpreter, store):
@@ -155,9 +165,8 @@ async def run_provider(config, *, prediction, execution_identity, selected_artif
         delivery_exchange_seconds=config.api.http.exchange_seconds,
         delivery_retirement_seconds=config.api.http.retirement_seconds,
     )
-    # repo-check: allow-tuple-generator -- Retain all endpoint keys for repeated private diagnostic redaction; proof=tests/integration/provider_core/adversarial/test_nmrnet_process.py::test_bad_selected_model_identity_refuses_before_native_or_api_work
-    secrets = tuple(endpoint.spec.api_key for endpoint in config.interpreter.endpoints)
-    prose_services = capture_prose_services(config)
+    interpreter_settings = capture_interpreter_settings(config)
+    secrets = interpreter_settings.diagnostic_secrets
 
     def notice(failure, facts):
         _LOG.warning("Input observation: %s", json.dumps({
@@ -181,7 +190,7 @@ async def run_provider(config, *, prediction, execution_identity, selected_artif
                         selected_artifacts=selected_artifacts,
                         new_input_preparation=partial(
                             new_input_preparation, config, stopping=stopping,
-                            prose_services=prose_services, on_notice=notice,
+                            interpreter_settings=interpreter_settings, on_notice=notice,
                         ),
                     )
 
@@ -196,7 +205,29 @@ async def run_provider(config, *, prediction, execution_identity, selected_artif
                     limits=config.lifecycle.live_limits, maximum_preparations=1,
                     display_name=config.service.display_name, description=config.service.description,
                     policy=config.service.policy, new_api=clients.new_api, new_delivery=clients.new_delivery,
-                    stopping=stopping, diagnostic_secrets=secrets,
+                    stopping=stopping,
+                    execution_stopping=stopping,
+                    allowed_job_states=frozenset({"open"}),
+                    delivery_retry_initial_seconds=config.service.policy.feed_seconds,
+                    delivery_retry_max_seconds=config.service.retry_max_seconds,
+                    observation_recovery=ObservationRecovery(
+                        gap_seconds=config.service.recovery_seconds,
+                        backoff_max_seconds=config.service.retry_max_seconds,
+                        on_retry=JobService.retry_notice,
+                        on_recovered=JobService.recovery_notice,
+                    ),
+                    condition_recovery=ConditionRecovery(
+                        window_seconds=config.service.recovery_seconds,
+                        backoff_max_seconds=config.service.retry_max_seconds,
+                        on_retry=JobService.retry_notice,
+                        on_recovered=JobService.recovery_notice,
+                    ),
+                    new_hello_retry_policy=fail_hello_retry_policy,
+                    on_hello_accepted=None,
+                    pre_start_delay_seconds=lambda: min(
+                        service.retry_seconds for service in interpreter_settings.services
+                    ),
+                    diagnostic_secrets=secrets,
                 )
                 await service.serve()
     finally:
