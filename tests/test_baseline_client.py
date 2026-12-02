@@ -253,7 +253,7 @@ class BaselineClientTests(unittest.TestCase):
                 self.assertEqual([], self.engine_calls())
                 if arguments[0] == "--print":
                     self.assertEqual(0, result.returncode)
-                    self.assertFalse((self.root / ".work/baseline/runs").exists())
+                    self.assertEqual([], list((self.root / "tmp").glob("*_baseline-run*")))
 
     def test_full_unread_mismatch_reports_after_cleanup_and_cancels_before_drain(self):
         payload = 'printf "%s" "$1" >&2'

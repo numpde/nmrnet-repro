@@ -154,22 +154,20 @@ required before extraction, although the reference consumes only a dictionary,
 labelled validation data, two fold-0 checkpoints, their scalers, and release logs.
 Allow additional space for extracted artifacts, packages, images, and results.</p>
 <p>Downloads resume retained <code>.part</code> files. Prepared directories are published
-without replacing existing results; extraction and <code>baseline/prepare</code> refuse
-an existing destination. Generated files remain under ignored <code>.work/</code>.
+without replacing existing results; extraction refuses an existing destination.
+Each <code>baseline/prepare</code> creates a new dated run under <code>tmp/</code>,
+with scientific output in <code>outputs/prepared/</code>.
 Preparation selects two intact labelled examples for each element, with at most
 128 atoms and 130 tokens. It preserves original record bytes and atom order.
 Its <code>provenance.json</code> also records the preparation image ID, repository revision
 and size/SHA-256 of the mounted Python tools. These tool hashes identify the
 executed checkout bytes, including uncommitted edits that Git HEAD alone omits.</p>
-<p>Keep the operational <code>.work/</code> roots (<code>downloads</code>, <code>prepared</code>, <code>preparation</code>,
-<code>inference</code>, <code>baseline</code>, <code>packages-stage</code> and <code>checker</code>) at their maintained paths. Completed
-captures belong under <code>.work/qualification/&lt;topic-or-run&gt;/</code>; the original
-<code>.work/qualification/20261014/</code> baseline evidence stays in place. Captured scripts
-are evidence of historical commands and paths; use maintained Make commands to
-rerun workflows. Retain reusable inputs while offline execution is needed,
-qualification evidence while its claims are published, and
-debug captures until the issue is resolved or reviewed replacement evidence is
-accepted. Review package stages before adoption or removal.
+<p>Keep reusable archive downloads and extracted scientific inputs at their maintained
+<code>.work/downloads/</code> and <code>.work/prepared/</code> paths. Build, package,
+checker and baseline workflow outputs use dated <code>tmp/</code> runs managed by
+the shared retention owner. Consumers select successful outputs for the chosen
+engine and copy required inputs under the cleanup lock. Historical captures are
+evidence of past commands; use maintained Make commands to rerun workflows.
 The selected cache's <code>preparation/</code> set holds the reviewed RDKit dependency wheels
 for reading molecular structures and generating conformers offline, separately
 from its <code>inference/</code> set. Its evidence and limits are in
@@ -270,7 +268,8 @@ This command uses the already prepared inputs; it does not download or build the
 preflights both H/C models, runs each twice and compares source-aligned predictions:</p>
 <pre><code class="language-sh">make baseline/run RUN_ID=reference-cpu-1 LABEL_ATOL=0.0001 ATOL=0 RTOL=0
 </code></pre>
-<p>Use a fresh <code>RUN_ID</code> for each attempt; environment-only settings are not accepted.
+<p>Supply <code>RUN_ID</code> as a label within the newly allocated dated run;
+reusing the label does not overwrite a prior run. Environment-only settings are not accepted.
 <code>RUN_ID</code> must start with a letter or digit and contain
 1-80 letters, digits, dots, underscores or hyphens. Each tolerance must be finite
 and nonnegative. <code>LABEL_ATOL</code> allows absolute rounding error when checking labels
@@ -295,14 +294,17 @@ commit and records the source declaration's hash. These checks are implemented
 in <a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/baseline.sh">tools/baseline.sh</a> and
 <a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/baseline_run.py">tools/baseline_run.py</a>. Both commands run offline with
 read-only inputs.</p>
-<p>Evidence is retained under <code>.work/baseline/runs/&lt;RUN_ID&gt;/</code>, including model
+<p>The command selects the newest successful baseline preparation for the same
+engine once, then captures its required files into the new run. A missing or
+invalid selected preparation fails without falling back to another output.</p>
+<p>Evidence is retained under <code>tmp/&lt;date&gt;_baseline-run/outputs/&lt;RUN_ID&gt;/</code>, including model
 preflights, separate H/C <code>run-1</code> and <code>run-2</code> outputs and logs, verification receipts
 and comparisons. <code>attempt.json</code> and a successful <code>complete.json</code> record the
 execution image ID, repository revision and mounted tool hashes. The run's
 <code>prepared_receipt</code> hash links back to the unchanged preparation provenance;
 <a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/baseline_prepare.py">tools/baseline_prepare.py</a> computes these file
-identities inside the container. Existing destinations are refused. Failed
-attempts preserve their available evidence; use a new <code>RUN_ID</code> for another attempt.
+identities inside the container. Failed attempts preserve their available evidence
+in the unfinished dated run; another attempt allocates a new run.
 After creating a new attempt directory, the runner retains caught failures and
 their exception chains in <code>failure.log</code>, synchronizes it, then re-raises the
 original error. Admission failures create no attempt; abrupt termination or

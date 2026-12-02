@@ -11,7 +11,6 @@ import math
 import os
 import pickle
 import re
-import shutil
 import tempfile
 from pathlib import Path
 
@@ -331,48 +330,45 @@ def prepare(
 
     output.parent.mkdir(parents=True, exist_ok=True)
     staged = Path(tempfile.mkdtemp(prefix=f".{output.name}.partial-", dir=output.parent))
-    try:
-        receipt = {
-            "record_id": declaration["record_id"],
-            "doi": declaration["doi"],
-            "execution": execution,
-            "sources": sources,
-            "dictionary": {
-                "symbols_before_task": symbols_before_mask,
-                "symbols": tokens,
-                "task_special_token": {"symbol": "[MASK]", "index": mask_index},
-            },
-            "selection": {"count_per_element": count, "max_atoms": max_atoms, "max_tokens": max_tokens},
-            "elements": {},
-        }
-        with (
-            lmdb.open(str(paths["data"]), subdir=False, readonly=True, lock=False, readahead=False, meminit=False) as environment,
-            environment.begin() as transaction,
-        ):
-            for element in ("H", "C"):
-                with transaction.cursor() as cursor:
-                    selected, records = select_records(
-                        cursor, element=element, dictionary_tokens=tokens, count=count, max_atoms=max_atoms, max_tokens=max_tokens
-                    )
-                files = write_split(staged / element, selected, dictionary_bytes)
-                receipt["elements"][element] = {
-                    "records": records,
-                    "record_count": len(records),
-                    "selected_atom_count": sum(len(record["selected_atom_indices"]) for record in records),
-                    "files": files,
-                }
-        (staged / "provenance.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
-        for root, _, files in os.walk(staged, topdown=False):
-            for name in files:
-                with (Path(root) / name).open("rb") as stream:
-                    os.fsync(stream.fileno())
-            artifacts.fsync_directory(Path(root))
-        artifacts.publish_directory(staged, output)
-        artifacts.fsync_directory(output.parent)
-        return receipt
-    finally:
-        if staged.exists():
-            shutil.rmtree(staged)
+    # Preserve partial scientific output in the owning dated run after failure.
+    receipt = {
+        "record_id": declaration["record_id"],
+        "doi": declaration["doi"],
+        "execution": execution,
+        "sources": sources,
+        "dictionary": {
+            "symbols_before_task": symbols_before_mask,
+            "symbols": tokens,
+            "task_special_token": {"symbol": "[MASK]", "index": mask_index},
+        },
+        "selection": {"count_per_element": count, "max_atoms": max_atoms, "max_tokens": max_tokens},
+        "elements": {},
+    }
+    with (
+        lmdb.open(str(paths["data"]), subdir=False, readonly=True, lock=False, readahead=False, meminit=False) as environment,
+        environment.begin() as transaction,
+    ):
+        for element in ("H", "C"):
+            with transaction.cursor() as cursor:
+                selected, records = select_records(
+                    cursor, element=element, dictionary_tokens=tokens, count=count, max_atoms=max_atoms, max_tokens=max_tokens
+                )
+            files = write_split(staged / element, selected, dictionary_bytes)
+            receipt["elements"][element] = {
+                "records": records,
+                "record_count": len(records),
+                "selected_atom_count": sum(len(record["selected_atom_indices"]) for record in records),
+                "files": files,
+            }
+    (staged / "provenance.json").write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
+    for root, _, files in os.walk(staged, topdown=False):
+        for name in files:
+            with (Path(root) / name).open("rb") as stream:
+                os.fsync(stream.fileno())
+        artifacts.fsync_directory(Path(root))
+    artifacts.publish_directory(staged, output)
+    artifacts.fsync_directory(output.parent)
+    return receipt
 
 
 def main():

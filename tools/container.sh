@@ -708,7 +708,7 @@ case "$1" in
                     unit_tests=(-v tests.test_prediction_input tests.test_provider_input)
                 fi
                 if [[ "$1" == test/unit/baseline-launcher ]]; then
-                    unit_tests=(-v tests.test_baseline_launcher tests.test_baseline_admission tests.test_baseline_client)
+                    unit_tests=(-v tests.test_baseline_outputs tests.test_baseline_launcher tests.test_baseline_admission tests.test_baseline_client)
                 fi
                 checker_image
                 unit_image=$checker_image_id

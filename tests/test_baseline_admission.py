@@ -75,7 +75,7 @@ class BaselineAdmissionTests(unittest.TestCase):
 
     def assert_no_run(self):
         self.assertFalse(any(call["arguments"][0] == "run" for call in self.engine_calls()))
-        self.assertFalse((self.root / ".work/baseline/runs").exists())
+        self.assertEqual([], list((self.root / "tmp").glob("*_baseline-run*")))
 
     def test_saved_record_bytes_reject_before_any_engine_dispatch(self):
         image = self.image_record
@@ -123,7 +123,6 @@ class BaselineAdmissionTests(unittest.TestCase):
         self.assert_no_run()
 
     def test_prepare_admits_only_observed_image_id(self):
-        subprocess.run(["/bin/rm", "-rf", "--", str(self.root / ".work/baseline")], check=True)
         result = self.call("prepare")
         self.assertEqual(0, result.returncode, msg=result.stderr)
         self.assertEqual("{{.Id}}", self.engine_calls()[0]["arguments"][3])
@@ -254,8 +253,9 @@ class BaselineAdmissionTests(unittest.TestCase):
         result = self.call()
         self.assertEqual(0, result.returncode, msg=result.stderr)
         self.assertEqual("scientific-fixture\n", result.stdout)
+        run, = (self.root / 'tmp').glob('*_baseline-run')
         self.assertEqual(
-            f"Baseline comparison finished. Inspect {self.root}/.work/baseline/runs/reference-1/complete.json.\n",
+            f"Baseline comparison finished. Inspect {run}/outputs/reference-1/complete.json.\n",
             result.stderr,
         )
         calls = self.engine_calls()
@@ -409,7 +409,7 @@ class BaselineAdmissionTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, msg=result.stderr)
         self.assertEqual([], self.engine_calls())
         self.assertFalse(self.observation.exists())
-        self.assertFalse((self.root / ".work/baseline/runs").exists())
+        self.assertEqual([], list((self.root / "tmp").glob("*_baseline-run*")))
 
 
 def fake_docker():
@@ -445,9 +445,28 @@ def fake_docker():
         with calls.open("a") as log:
             log.write(json.dumps(record) + "\n")
         if "BASELINE_RUN_BEHAVIOR" in os.environ:
-            return scientific_fixture()
-        sys.stdout.write("scientific-fixture\n")
-        return 0
+            status = scientific_fixture()
+        else:
+            sys.stdout.write("scientific-fixture\n")
+            status = 0
+        if status == 0:
+            for index, argument in enumerate(arguments):
+                if argument != "--mount":
+                    continue
+                mount = dict(item.split("=", 1) for item in arguments[index + 1].split(",") if "=" in item)
+                if mount.get("dst") == "/baseline":
+                    output = Path(mount["src"]) / 'prepared'
+                    output.mkdir()
+                    (output / 'provenance.json').write_text('{}')
+                    for element in ('H', 'C'):
+                        (output / element).mkdir()
+                        for name in ('valid.lmdb', 'valid_dbid.pkl', 'dict.txt'):
+                            (output / element / name).write_bytes(b'fixture')
+                elif mount.get("dst") == "/runs":
+                    output = Path(mount["src"]) / Path(arguments[arguments.index("--output") + 1]).name
+                    output.mkdir()
+                    (output / "complete.json").write_text('{}')
+        return status
     if len(arguments) != 5 or arguments[:3] != ["image", "inspect", "--format"]:
         return 97
     if arguments[3] not in ("{{.Id}}", '{{.Id}}|{{ index .Config.Labels "io.nmrnet-repro.upstream-revision" }}'):

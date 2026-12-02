@@ -12,6 +12,33 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tests.fixtures.image_outputs import publish_image
+from make.bootstrap.acquisition.tools.work import allocate_run, complete_run
+
+
+def planned_run(root, action):
+    return root / 'tmp' / f'DATED_RUN_baseline-{action}.in-progress'
+
+
+def planned_input(root, action, name):
+    if name.startswith('.work/prepared/'):
+        return root / name
+    if name == 'inputs/prepared':
+        return planned_run(root, action) / name
+    return planned_run(root, action) / 'inputs/checkout' / name
+
+
+def seed_preparation(root):
+    run = allocate_run(root, 'baseline-prepare',
+                       {'engine': 'unix:///var/run/docker.sock', 'profile': 'worker-cpu',
+                        'dependencies': []}, 'baseline.json')
+    payload = run / 'outputs/prepared'
+    payload.mkdir(parents=True)
+    (payload / 'provenance.json').write_text('{}')
+    for element in ('H', 'C'):
+        (payload / element).mkdir()
+        for name in ('valid.lmdb', 'valid_dbid.pkl', 'dict.txt'):
+            (payload / element / name).write_bytes(b'fixture')
+    complete_run(root, run, {'receipt': 'outputs/prepared/provenance.json'}, 'success')
 
 
 def decode_command(text):
@@ -79,6 +106,7 @@ class BaselineLauncherTests(unittest.TestCase):
         ):
             (self.root / name).write_text("{}")
         self.image_record = publish_image(self.root, "worker-cpu", "sha256:" + "a" * 64, "unix:///var/run/docker.sock")
+        shutil.copyfile("make/baseline_outputs.py", self.root / "make/baseline_outputs.py")
         self.repository_revision = "d" * 40
         (self.root / "git-bin").mkdir()
         (self.root / "git-bin/git").symlink_to(Path(__file__).resolve().parent / "fixtures/git_metadata.sh")
@@ -92,6 +120,7 @@ class BaselineLauncherTests(unittest.TestCase):
 
     # silent-defaults: allow-contract -- This local command fixture normally previews the preparation lane; callers explicitly select other scenarios; proof=tests/test_baseline_launcher.py::BaselineLauncherTests.test_prepare_checks_both_embedded_inputs_before_scientific_imports
     def command(self, action="prepare"):
+        self.action = action
         return subprocess.run(
             ["bash", str(self.root / "tools/baseline.sh"), "--print", action],
             env={
@@ -130,7 +159,7 @@ class BaselineLauncherTests(unittest.TestCase):
         self.assertNotIn("--gpus", args)
         self.assertNotIn("--device", args)
         self.assertNotIn("--privileged", args)
-        self.assertFalse((self.root / ".work/baseline").exists())
+        self.assertEqual([], list((self.root / "tmp").glob("*_baseline-prepare*")))
         self.assertEqual(args[args.index("--image-id") + 1], "sha256:" + "a" * 64)
         self.assertEqual(args[args.index("--repository-revision") + 1], self.repository_revision)
         sources = [(args[index + 1], args[index + 2]) for index, item in enumerate(args) if item == "--tool-source"]
@@ -144,7 +173,7 @@ class BaselineLauncherTests(unittest.TestCase):
         )
         for name, mounted_path in sources:
             self.assertIn(
-                f"type=bind,src={self.root / name},dst={mounted_path},readonly",
+                f"type=bind,src={planned_input(self.root, self.action, name)},dst={mounted_path},readonly",
                 [args[index + 1] for index, item in enumerate(args) if item == "--mount"],
             )
         self.assertEqual("NMRNET_IN_CONTAINER=1", args[args.index("--env") + 1])
@@ -166,8 +195,8 @@ class BaselineLauncherTests(unittest.TestCase):
         }
         self.assertEqual(
             set(mounts),
-            {f"type=bind,src={self.root / source},dst={destination},readonly" for source, destination in expected.items()}
-            | {f"type=bind,src={self.root / '.work/baseline'},dst=/baseline"},
+            {f"type=bind,src={planned_input(self.root, self.action, source)},dst={destination},readonly" for source, destination in expected.items()}
+            | {f"type=bind,src={planned_run(self.root, 'prepare') / 'outputs'},dst=/baseline"},
         )
         self.assertEqual("/workspace", args[args.index("--workdir") + 1])
         self.assertIn("tools.baseline_prepare", args)
@@ -203,7 +232,6 @@ class BaselineLauncherTests(unittest.TestCase):
             self.image_record.relative_to(self.root).as_posix(),
             ".work/prepared/data/provenance.json",
             ".work/prepared/data",
-            ".work/baseline",
         ):
             with self.subTest(name=name):
                 path = self.root / name
@@ -224,14 +252,10 @@ class BaselineLauncherTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("provenance.json", result.stderr)
 
-    def test_existing_output_is_preserved_and_rejected(self):
-        output = self.root / ".work/baseline/prepared"
-        output.mkdir(parents=True)
-        (output / "keep").write_text("existing")
-        result = self.command()
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual("existing", (output / "keep").read_text())
-        self.assertEqual("", result.stdout)
+    def test_preview_does_not_allocate_a_run(self):
+        before = sorted((self.root / 'tmp').iterdir())
+        self.assertEqual(0, self.command().returncode)
+        self.assertEqual(before, sorted((self.root / 'tmp').iterdir()))
 
     def test_unknown_lane_is_rejected(self):
         self.assertNotEqual(self.command("unknown").returncode, 0)
@@ -241,14 +265,11 @@ class BaselinePredictionParityLauncherTests(unittest.TestCase):
     def setUp(self):
         BaselineLauncherTests.setUp(self)
         for name in (
-            ".work/baseline/prepared/H",
-            ".work/baseline/prepared/C",
             "tests/integration/prediction_parity",
             "nmrnet_inference",
         ):
             (self.root / name).mkdir(parents=True, exist_ok=True)
         for name in (
-            ".work/baseline/prepared/provenance.json",
             "tests/integration/prediction_parity/test_prediction_model.py",
             "nmrnet_inference/__init__.py",
             "nmrnet_inference/model.py",
@@ -271,13 +292,13 @@ class BaselinePredictionParityLauncherTests(unittest.TestCase):
             "requirements/inference.lock": "/input/inference.lock",
             "requirements/unicore-source.json": "/input/unicore-source.json",
             "artifacts/reference-cpu-float32.json": "/input/reference-cpu-float32.json",
-            ".work/baseline/prepared": "/prepared",
-            "tests": "/workspace/tests",
+            "inputs/prepared": "/prepared",
+            "tests/integration/prediction_parity": "/workspace/tests/integration/prediction_parity",
             "nmrnet_inference": "/workspace/nmrnet_inference",
         }
         self.assertEqual(
             set(mounts),
-            {f"type=bind,src={self.root / source},dst={destination},readonly" for source, destination in expected.items()},
+            {f"type=bind,src={planned_input(self.root, self.action, source)},dst={destination},readonly" for source, destination in expected.items()},
         )
         self.assertEqual("none", args[args.index("--network") + 1])
         self.assertEqual("never", args[args.index("--pull") + 1])
@@ -294,8 +315,7 @@ class BaselinePredictionParityLauncherTests(unittest.TestCase):
         self.assertIn("NMRNET_QUALIFICATION_REPOSITORY_REVISION=" + "d" * 40, environments)
         self.assertIn("NMRNET_QUALIFICATION_UPSTREAM_REVISION=" + "b" * 40, environments)
         self.assertIn("test_prediction_model.py", " ".join(args))
-        self.assertFalse((self.root / ".work/baseline/runs").exists())
-        self.assertFalse((self.root / ".work/baseline/prepared/results").exists())
+        self.assertEqual([], list((self.root / "tmp").glob("*_baseline-run*")))
 
     def test_parity_does_not_require_original_extracted_archives(self):
         shutil.rmtree(self.root / ".work/prepared")
@@ -310,7 +330,7 @@ class BaselineReleasedModelLauncherTests(unittest.TestCase):
         self.assertEqual(0, whole.returncode, msg=whole.stderr)
         self.assertEqual(0, focused.returncode, msg=focused.stderr)
         whole_args, focused_args = decode_command(whole.stdout), decode_command(focused.stdout)
-        self.assertEqual(whole_args[:-1], focused_args[:-1])
+        self.assertEqual([item.replace("baseline-model-parity", "baseline-state-parity") for item in whole_args[:-1]], focused_args[:-1])
         self.assertEqual(
             "test_prediction_release.ReleasedPredictionTests.test_loaded_state_matches_verified_checkpoint_bytes",
             focused_args[-1],
@@ -344,9 +364,9 @@ class BaselineReleasedModelLauncherTests(unittest.TestCase):
             ("nmrnet_inference", "/workspace/nmrnet_inference"),
             (".work/prepared/checkpoints", "/checkpoints"),
             (".work/prepared/weight", "/weight"),
-            (".work/baseline/prepared", "/prepared"),
+            ("inputs/prepared", "/prepared"),
         ):
-            self.assertIn(f"type=bind,src={self.root / source},dst={destination},readonly", mounts)
+            self.assertIn(f"type=bind,src={planned_input(self.root, self.action, source)},dst={destination},readonly", mounts)
         for flag, value in (
             ("--memory", "4g"),
             ("--memory-swap", "4g"),
@@ -355,24 +375,24 @@ class BaselineReleasedModelLauncherTests(unittest.TestCase):
         ):
             self.assertEqual(value, args[args.index(flag) + 1])
         self.assertIn("test_prediction_release.py", args)
-        self.assertFalse((self.root / ".work/baseline/runs").exists())
+        self.assertEqual([], list((self.root / "tmp").glob("*_baseline-run*")))
 
 
 class BaselineRunLauncherTests(unittest.TestCase):
     def setUp(self):
         BaselineLauncherTests.setUp(self)
-        for name in (".work/baseline/prepared", ".work/prepared/checkpoints", "nmrnet_inference"):
+        for name in (".work/prepared/checkpoints", "nmrnet_inference"):
             (self.root / name).mkdir(parents=True)
         for name in ("baseline_model.py", "baseline_output.py", "baseline_result.py", "baseline_run.py"):
             (self.root / "tools" / name).write_text("")
         for name in (
-            ".work/baseline/prepared/provenance.json",
             ".work/prepared/checkpoints/provenance.json",
             "artifacts/checkpoints.selection.json",
             "requirements/inference.lock",
             "nmrnet_inference/model.py",
         ):
             (self.root / name).write_text("fixture")
+        seed_preparation(self.root)
         self.revision = "b" * 40
         self.environment = {
             **os.environ,
@@ -388,6 +408,7 @@ class BaselineRunLauncherTests(unittest.TestCase):
 
     # silent-defaults: allow-contract -- This local run fixture normally previews argv instead of executing the scientific lane; proof=tests/test_baseline_launcher.py::BaselineRunLauncherTests.test_run_checks_both_embedded_inputs_before_scientific_imports
     def command(self, *, print_command=True, environment=None):
+        self.action = "run"
         args = ["bash", str(self.root / "tools/baseline.sh")]
         if print_command:
             args.append("--print")
@@ -425,13 +446,13 @@ class BaselineRunLauncherTests(unittest.TestCase):
             "nmrnet_inference/model.py": "/workspace/nmrnet_inference/model.py",
             "requirements/inference.lock": "/input/inference.lock",
             "requirements/unicore-source.json": "/input/unicore-source.json",
-            ".work/baseline/prepared": "/prepared",
+            "inputs/prepared": "/prepared",
             ".work/prepared/checkpoints": "/checkpoints",
         }
         self.assertEqual(
             set(mounts),
-            {f"type=bind,src={self.root / source},dst={destination},readonly" for source, destination in readonly.items()}
-            | {f"type=bind,src={self.root / '.work/baseline/runs'},dst=/runs"},
+            {f"type=bind,src={planned_input(self.root, self.action, source)},dst={destination},readonly" for source, destination in readonly.items()}
+            | {f"type=bind,src={planned_run(self.root, 'run') / 'outputs'},dst=/runs"},
         )
         for flag, value in (
             ("--network", "none"),
@@ -457,10 +478,10 @@ class BaselineRunLauncherTests(unittest.TestCase):
         self.assertEqual({(name, f"/workspace/{name}") for name in readonly if name.endswith(".py")}, set(sources))
         for name, mounted_path in sources:
             self.assertIn(
-                f"type=bind,src={self.root / name},dst={mounted_path},readonly",
+                f"type=bind,src={planned_input(self.root, self.action, name)},dst={mounted_path},readonly",
                 [args[index + 1] for index, item in enumerate(args) if item == "--mount"],
             )
-        self.assertFalse((self.root / ".work/baseline/runs").exists())
+        self.assertEqual([], list((self.root / "tmp").glob("*_baseline-run*")))
 
     def test_missing_tolerances_and_unsafe_run_id_reject(self):
         for name in ("LABEL_ATOL", "ATOL", "RTOL", "RUN_ID"):
@@ -477,16 +498,6 @@ class BaselineRunLauncherTests(unittest.TestCase):
             (self.root / ".work/prepared" / name / "provenance.json").unlink()
             (self.root / ".work/prepared" / name).rmdir()
         self.assertEqual(0, self.command().returncode)
-
-    def test_existing_run_and_symlinked_runs_parent_reject(self):
-        runs = self.root / ".work/baseline/runs"
-        runs.mkdir()
-        (runs / "reference-1").mkdir()
-        self.assertNotEqual(self.command().returncode, 0)
-        (runs / "reference-1").rmdir()
-        runs.rmdir()
-        runs.symlink_to(self.root / "elsewhere")
-        self.assertNotEqual(self.command().returncode, 0)
 
     def test_wrong_image_revision_rejects_before_run_or_output_creation(self):
         binary = self.root / "bin"
@@ -508,7 +519,7 @@ class BaselineRunLauncherTests(unittest.TestCase):
             self.addCleanup(subprocess.run, ["/bin/rm", "-rf", "--", directory], check=True)
         self.assertEqual(2, result.returncode, msg=result.stderr)
         self.assertIn("revision", result.stderr)
-        self.assertFalse((self.root / ".work/baseline/runs").exists())
+        self.assertEqual([], list((self.root / "tmp").glob("*_baseline-run*")))
 
     def test_run_checks_both_embedded_inputs_before_scientific_imports(self):
         assert_image_admission(self, self.run_arguments(), "tools.baseline_run")

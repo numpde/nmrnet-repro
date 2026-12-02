@@ -102,7 +102,7 @@ trap baseline_exit EXIT
 trap 'baseline_interrupt 129' HUP
 trap 'baseline_interrupt 130' INT
 trap 'baseline_interrupt 143' TERM
-directories=(tools artifacts requirements .work)
+directories=(tools artifacts requirements)
 tool_sources=(tools/container_guard.py tools/artifacts.py tools/baseline_prepare.py)
 declarations=(release.json)
 inputs=(requirements/inference.lock requirements/unicore-source.json)
@@ -110,7 +110,6 @@ if [[ "$action" == prepare ]]; then
     directories+=(.work/prepared .work/prepared/data .work/prepared/weight)
     declarations+=(data.selection.json weight.selection.json)
     inputs+=(.work/prepared/data/provenance.json .work/prepared/weight/provenance.json)
-    output_parent="$repository_root/.work/baseline"
     output_name=prepared
     memory=2g
 elif [[ "$action" == run ]]; then
@@ -127,18 +126,17 @@ elif [[ "$action" == run ]]; then
         printf '%s\n' 'Cannot run baseline: RUN_ID must be 1-80 letters, digits, dots, underscores or hyphens, starting with a letter or digit.' >&2
         exit 2
     fi
-    directories+=(.work/prepared .work/baseline .work/baseline/prepared .work/prepared/checkpoints)
+    directories+=(.work/prepared .work/prepared/checkpoints)
     tool_sources+=(nmrnet_inference/model.py tools/baseline_model.py tools/baseline_output.py tools/baseline_result.py tools/baseline_run.py)
     declarations+=(checkpoints.selection.json)
-    inputs+=(.work/baseline/prepared/provenance.json .work/prepared/checkpoints/provenance.json)
-    output_parent="$repository_root/.work/baseline/runs"
+    inputs+=(.work/prepared/checkpoints/provenance.json)
     output_name="$NMRNET_RUN_ID_INPUT"
     memory=4g
 else
     tool_sources=(tools/container_guard.py tools/artifacts.py tools/baseline_prepare.py)
-    directories+=(.work/baseline .work/baseline/prepared tests nmrnet_inference)
+    directories+=(tests nmrnet_inference)
     declarations=(reference-cpu-float32.json)
-    inputs+=(.work/baseline/prepared/provenance.json tests/integration/prediction_parity/test_prediction_model.py)
+    inputs+=(tests/integration/prediction_parity nmrnet_inference)
     output_parent=
     output_name=
     memory=1g
@@ -149,13 +147,9 @@ else
         tool_sources+=(tools/baseline.sh tools/inference_native.sh tools/docker_client.sh tools/git_metadata.sh)
         directories+=(.work/prepared .work/prepared/checkpoints .work/prepared/weight)
         declarations+=(release.json checkpoints.selection.json weight.selection.json prediction-models.json)
-        inputs+=(.work/prepared/checkpoints/provenance.json .work/prepared/weight/provenance.json tests/integration/prediction_parity/test_prediction_release.py)
+        inputs+=(.work/prepared/checkpoints/provenance.json .work/prepared/weight/provenance.json)
         memory=4g
     fi
-fi
-if [[ "$action" != *parity && ( -L "$output_parent" || ( -e "$output_parent" && ! -d "$output_parent" ) ) ]]; then
-    printf 'Cannot %s baseline: output parent must be a directory without a symlink.\n' "$action" >&2
-    exit 2
 fi
 inputs+=("${tool_sources[@]}")
 for name in "${declarations[@]}"; do inputs+=("artifacts/$name"); done
@@ -166,18 +160,14 @@ for name in "${directories[@]}"; do
     fi
 done
 for name in "${inputs[@]}"; do
-    if [[ -L "$repository_root/$name" || ! -f "$repository_root/$name" ]]; then
-        printf 'Cannot %s baseline: %s must be a regular file without a symlink.\n' "$action" "$name" >&2
+    if [[ -L "$repository_root/$name" || ! -e "$repository_root/$name" ]]; then
+        printf 'Cannot %s baseline: %s must be an existing input without a symlink.\n' "$action" "$name" >&2
         exit 2
     fi
 done
 source "$repository_root/tools/image_lifecycle.sh"
 image_lifecycle_lock shared
 image_id=$(python3 -B "$repository_root/make/images.py" selected --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --profile worker-cpu)
-if [[ "$action" != *parity && ( -e "$output_parent/$output_name" || -L "$output_parent/$output_name" ) ]]; then
-    printf 'Cannot %s baseline: output %s already exists; the existing result is preserved.\n' "$action" "$output_name" >&2
-    exit 2
-fi
 source "$repository_root/tools/git_metadata.sh"
 repository_revision="$(repository_git -C "$repository_root" rev-parse --verify HEAD)"
 if [[ ! "$repository_revision" =~ ^[0-9a-f]{40}$ ]]; then
@@ -304,7 +294,22 @@ if ! "$print_command"; then
     admission_directory=
     admission_removal_started=false
 fi
-if [[ "$action" != *parity ]] && ! "$print_command"; then mkdir -p -- "$output_parent"; fi
+if "$print_command"; then
+    # This command plan does not allocate a run or select scientific inputs.
+    baseline_run="$repository_root/tmp/DATED_RUN_baseline-$action.in-progress"
+else
+    capture=(python3 -B -m make.baseline_outputs --root "$repository_root" begin
+        --action "$action" --engine "$NMRNET_DOCKER_ENDPOINT_INPUT"
+        --revision "$repository_revision" --image "$image_id")
+    for name in "${inputs[@]}"; do capture+=(--input "$name"); done
+    if [[ "$action" == run ]]; then
+        capture+=(--run-id "$NMRNET_RUN_ID_INPUT" --label-atol "$NMRNET_LABEL_ATOL_INPUT"
+            --atol "$NMRNET_ATOL_INPUT" --rtol "$NMRNET_RTOL_INPUT")
+    fi
+    baseline_run=$(PYTHONPATH="$repository_root" "${capture[@]}")
+fi
+captured_checkout="$baseline_run/inputs/checkout"
+output_parent="$baseline_run/outputs"
 # Follow tools/container.sh's test lane: Python must not be PID 1, whose default
 # signal behavior would make local Docker-client cancellation insufficient.
 command=("${engine[@]}" run --rm --init --network none --pull never --read-only
@@ -315,14 +320,14 @@ command=("${engine[@]}" run --rm --init --network none --pull never --read-only
 identity_arguments=(--image-id "$image_id" --repository-revision "$repository_revision")
 for source_name in "${tool_sources[@]}"; do
     mounted_path="/workspace/$source_name"
-    command+=(--mount "type=bind,src=$repository_root/$source_name,dst=$mounted_path,readonly")
+    command+=(--mount "type=bind,src=$captured_checkout/$source_name,dst=$mounted_path,readonly")
     identity_arguments+=(--tool-source "$source_name" "$mounted_path")
 done
 for name in "${declarations[@]}"; do
-    command+=(--mount "type=bind,src=$repository_root/artifacts/$name,dst=/input/$name,readonly")
+    command+=(--mount "type=bind,src=$captured_checkout/artifacts/$name,dst=/input/$name,readonly")
 done
 for name in inference.lock unicore-source.json; do
-    command+=(--mount "type=bind,src=$repository_root/requirements/$name,dst=/input/$name,readonly")
+    command+=(--mount "type=bind,src=$captured_checkout/requirements/$name,dst=/input/$name,readonly")
 done
 # containers/inference/Dockerfile installs both declarations into /opt/inference.
 # Admit their exact checkout bytes before either module can import scientific code.
@@ -343,7 +348,7 @@ if [[ "$action" == prepare ]]; then
         --data-selection /input/data.selection.json --dictionary-selection /input/weight.selection.json
         --output /baseline/prepared --count 2 --max-atoms 128 --max-tokens 130)
 elif [[ "$action" == run ]]; then
-    command+=(--mount "type=bind,src=$repository_root/.work/baseline/prepared,dst=/prepared,readonly"
+    command+=(--mount "type=bind,src=$baseline_run/inputs/prepared,dst=/prepared,readonly"
         --mount "type=bind,src=$repository_root/.work/prepared/checkpoints,dst=/checkpoints,readonly"
         --mount "type=bind,src=$output_parent,dst=/runs"
         "$image_id" python3 -B -c "$verify_and_run" tools.baseline_run
@@ -368,9 +373,9 @@ else
     command+=(--env "NMRNET_QUALIFICATION_IMAGE_ID=$image_id"
         --env "NMRNET_QUALIFICATION_REPOSITORY_REVISION=$repository_revision"
         --env "NMRNET_QUALIFICATION_UPSTREAM_REVISION=$revision"
-        --mount "type=bind,src=$repository_root/.work/baseline/prepared,dst=/prepared,readonly"
-        --mount "type=bind,src=$repository_root/tests,dst=/workspace/tests,readonly"
-        --mount "type=bind,src=$repository_root/nmrnet_inference,dst=/workspace/nmrnet_inference,readonly"
+        --mount "type=bind,src=$baseline_run/inputs/prepared,dst=/prepared,readonly"
+        --mount "type=bind,src=$captured_checkout/tests/integration/prediction_parity,dst=/workspace/tests/integration/prediction_parity,readonly"
+        --mount "type=bind,src=$captured_checkout/nmrnet_inference,dst=/workspace/nmrnet_inference,readonly"
         "$image_id" python3 -B -c 'from pathlib import Path
 import runpy
 import sys
@@ -392,6 +397,10 @@ else
     # The reviewed owner streams both native outputs directly and supplies no
     # scientific deadline. Keep this shell so EXIT owns client configuration.
     if inference_native "baseline $action" untimed stdio "${command[@]}"; then
+        "$inference_retirement_confirmed"
+        PYTHONPATH="$repository_root" python3 -B -m make.baseline_outputs --root "$repository_root" publish --run "$baseline_run"
+        baseline_run=${baseline_run%.in-progress}
+        output_parent="$baseline_run/outputs"
         if [[ $action == prepare || $action == run ]]; then
             source "$repository_root/tools/operator_guidance.sh"
             if [[ $action == prepare ]]; then
