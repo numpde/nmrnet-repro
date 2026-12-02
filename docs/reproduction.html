@@ -163,8 +163,11 @@ Its <code>provenance.json</code> also records the preparation image ID, reposito
 and size/SHA-256 of the mounted Python tools. These tool hashes identify the
 executed checkout bytes, including uncommitted edits that Git HEAD alone omits.</p>
 <p>Keep reusable archive downloads and extracted scientific inputs at their maintained
-<code>.work/downloads/</code> and <code>.work/prepared/</code> paths. Build, package,
-checker and baseline workflow outputs use dated <code>tmp/</code> runs managed by
+<code>data/archives/</code> and <code>data/prepared/</code> paths, outside scheduled
+temporary-output cleanup. Weights commands capture their actual input files and
+retain verification or inspection output in the dated run's
+<code>logs/artifacts.log</code>; successful commands print the completed record
+and log paths. Build, package, weights, checker and baseline workflow outputs use dated <code>tmp/</code> runs managed by
 the shared retention owner. Consumers select successful outputs for the chosen
 engine and copy required inputs under the cleanup lock. Historical captures are
 evidence of past commands; use maintained Make commands to rerun workflows.
@@ -351,7 +354,7 @@ run outcomes and source/image identities.</p>
 prediction worker receives checkpoints; the controller owns API credentials and
 durable state. The SDK process-call owner confirms prediction-worker termination and scratch cleanup through the native supervisor.
 Reader and conformer workers retain their source-specific protocols. The host controls the retained runtime containers.
-Successful runs retain source-hashed summaries under <code>.work/qualification/</code>;
+Successful qualification runs retain source-hashed summaries in their dated <code>tmp/</code> run's <code>outputs/</code> directory;
 failed runs retain private receipts and diagnostic evidence at the reported
 paths. Runtime output stays in bounded Docker logs; it is not exported beside
 those receipts. Preserve retained owners before attempting recovery.</p>

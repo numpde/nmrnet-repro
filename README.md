@@ -24,9 +24,7 @@ cache and local Docker context. Other profiles are `geometry`, `worker-cpu` and
 are offered on the terminal; profile suggestions use recent successful outputs.
 Image builds retain their captured inputs, private build
 log and verified image output under `tmp/<UTC>_build/`. Selection uses the latest
-successful build for the selected profile and engine. The old
-`.work/provider/image-id` and `.work/preparation/image-id` files are neither
-updated nor used as fallbacks.
+successful build for the selected profile and engine.
 Before stopping a provider, `up` checks that Compose resolves to that selected
 immutable image.
 `make tmp/clean` expires unprotected completed output; `make tmp/timer/install`
@@ -61,8 +59,8 @@ ordinary deployment never copies keys. Credential rotation requires a newly
 issued API credential and actual provider recreation, followed by a signed
 check and review of pending outbox deliveries before retiring the old key.
 
-The prediction worker needs `.work/prepared/weight/` and
-`.work/prepared/checkpoints/`, including their `provenance.json` extraction
+The prediction worker needs `data/prepared/weight/` and
+`data/prepared/checkpoints/`, including their `provenance.json` extraction
 receipts. The existing `weights/download` and `weights/extract` targets for
 `weight.zip` and `checkpoints.zip` prepare those read-only binds; deployment
 does not extract or grant access to model files. The selected dictionary,
@@ -71,11 +69,17 @@ and verified by the native released-model loader. See the existing
 [model preparation instructions](https://numpde.github.io/nmrnet-repro/reproduction.html)
 for archive acquisition and extraction.
 
+Scientific archives and extracted models remain durable under `data/`; the
+scheduled cleanup never removes them. Each weights operation retains its inputs,
+verification or inspection log, and result in a dated `tmp/` run and prints the
+completed record and log paths. ProArt's deployment overlay explicitly retains
+its existing model locations until a separately coordinated service cutover.
+
 On 2026-12-02, the `nmr-localhost` CPU images were built and started on fw's
 rootless `science` engine, and the API accepted the provider's signed Hello.
 The provider's credential mounts are read-only; native workers receive no
-credentials or GPU grants. Automated tests and new scientific Jobs remain
-deferred. This local startup does not qualify the ProArt deployment. See
+credentials or GPU grants. Focused workflow and lifecycle tests pass; no new
+scientific Job was submitted. This local startup does not qualify the ProArt deployment. See
 [the deferred responsibilities](docs/notes/028_deployment_workflow_port.html). Retained
 legacy generations and ProArt services are preserved; the old generation
 install/update commands are no longer part of the operator interface.

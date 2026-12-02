@@ -107,9 +107,9 @@ tool_sources=(tools/container_guard.py tools/artifacts.py tools/baseline_prepare
 declarations=(release.json)
 inputs=(requirements/inference.lock requirements/unicore-source.json)
 if [[ "$action" == prepare ]]; then
-    directories+=(.work/prepared .work/prepared/data .work/prepared/weight)
+    directories+=(data/prepared data/prepared/data data/prepared/weight)
     declarations+=(data.selection.json weight.selection.json)
-    inputs+=(.work/prepared/data/provenance.json .work/prepared/weight/provenance.json)
+    inputs+=(data/prepared/data/provenance.json data/prepared/weight/provenance.json)
     output_name=prepared
     memory=2g
 elif [[ "$action" == run ]]; then
@@ -126,10 +126,10 @@ elif [[ "$action" == run ]]; then
         printf '%s\n' 'Cannot run baseline: RUN_ID must be 1-80 letters, digits, dots, underscores or hyphens, starting with a letter or digit.' >&2
         exit 2
     fi
-    directories+=(.work/prepared .work/prepared/checkpoints)
+    directories+=(data/prepared data/prepared/checkpoints)
     tool_sources+=(nmrnet_inference/model.py tools/baseline_model.py tools/baseline_output.py tools/baseline_result.py tools/baseline_run.py)
     declarations+=(checkpoints.selection.json)
-    inputs+=(.work/prepared/checkpoints/provenance.json)
+    inputs+=(data/prepared/checkpoints/provenance.json)
     output_name="$NMRNET_RUN_ID_INPUT"
     memory=4g
 else
@@ -145,9 +145,9 @@ else
         # Record the host grant/lifecycle owners with the mounted Python sources
         # in the portable fixture observation; these scripts are not run inside.
         tool_sources+=(tools/baseline.sh make/bootstrap/acquisition/tools/inference_native.sh tools/docker_client.sh tools/git_metadata.sh)
-        directories+=(.work/prepared .work/prepared/checkpoints .work/prepared/weight)
+        directories+=(data/prepared data/prepared/checkpoints data/prepared/weight)
         declarations+=(release.json checkpoints.selection.json weight.selection.json prediction-models.json)
-        inputs+=(.work/prepared/checkpoints/provenance.json .work/prepared/weight/provenance.json)
+        inputs+=(data/prepared/checkpoints/provenance.json data/prepared/weight/provenance.json)
         memory=4g
     fi
 fi
@@ -340,7 +340,7 @@ for name in ("inference.lock", "unicore-source.json"):
 runpy.run_module(sys.argv.pop(1), run_name="__main__")'
 if [[ "$action" == prepare ]]; then
     for name in data weight; do
-        command+=(--mount "type=bind,src=$repository_root/.work/prepared/$name,dst=/prepared/$name,readonly")
+        command+=(--mount "type=bind,src=$repository_root/data/prepared/$name,dst=/prepared/$name,readonly")
     done
     command+=(--mount "type=bind,src=$output_parent,dst=/baseline"
         "$image_id" python3 -B -c "$verify_and_run" tools.baseline_prepare
@@ -349,7 +349,7 @@ if [[ "$action" == prepare ]]; then
         --output /baseline/prepared --count 2 --max-atoms 128 --max-tokens 130)
 elif [[ "$action" == run ]]; then
     command+=(--mount "type=bind,src=$baseline_run/inputs/prepared,dst=/prepared,readonly"
-        --mount "type=bind,src=$repository_root/.work/prepared/checkpoints,dst=/checkpoints,readonly"
+        --mount "type=bind,src=$repository_root/data/prepared/checkpoints,dst=/checkpoints,readonly"
         --mount "type=bind,src=$output_parent,dst=/runs"
         "$image_id" python3 -B -c "$verify_and_run" tools.baseline_run
         --prepared /prepared --checkpoint-root /checkpoints --declaration /input/release.json
@@ -362,7 +362,7 @@ else
     if [[ "$action" == model-parity || "$action" == state-parity ]]; then
         test_pattern=test_prediction_release.py
         for name in checkpoints weight; do
-            command+=(--mount "type=bind,src=$repository_root/.work/prepared/$name,dst=/$name,readonly")
+            command+=(--mount "type=bind,src=$repository_root/data/prepared/$name,dst=/$name,readonly")
         done
     fi
     if [[ "$action" == state-parity ]]; then

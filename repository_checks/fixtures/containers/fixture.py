@@ -118,6 +118,7 @@ class LauncherFixture:
             shutil.copyfile(ROOT / "requirements" / name, root / "requirements" / name)
         shutil.copyfile(ROOT / "requirements/provider-core-release.json", root / "requirements/provider-core-release.json")
         (root / "artifacts").mkdir()
+        shutil.copyfile(ROOT / "artifacts/release.json", root / "artifacts/release.json")
         (root / "artifacts/nmrnet-source.paths").write_text("source_revision " + "a" * 40 + "\nLICENSE\nuninmr\n")
         manifest = "".join(
             hashlib.sha256((root / "NMRNetplusplus" / name).read_bytes()).hexdigest() + "  " + name + "\n"
@@ -275,7 +276,7 @@ class LauncherFixture:
         (self.root / "artifacts").mkdir(exist_ok=True)
         for name in ("release.json", "checkpoints.selection.json", "data.selection.json", "weight.selection.json"):
             shutil.copyfile(ROOT / "artifacts" / name, self.root / "artifacts" / name)
-        for name in (".work/prepared/checkpoints", ".work/prepared/data", ".work/prepared/weight"):
+        for name in ("data/prepared/checkpoints", "data/prepared/data", "data/prepared/weight"):
             directory = self.root / name
             directory.mkdir(parents=True)
             (directory / "provenance.json").write_text("{}\n")

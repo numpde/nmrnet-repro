@@ -52,7 +52,7 @@ class ProviderPreparationTests(unittest.TestCase):
         self.assertNotIn("container.sh:delivery/image/build", owners)
         self.assertTrue(all(root == expected and interface == "lo" for _, root, interface, _ in calls))
         self.assertEqual(["weight.zip", "weight.zip", "checkpoints.zip", "checkpoints.zip"], [call[3] for call in calls[-4:]])
-        receipts = [fixture.root / ".work/prepared" / name / "provenance.json" for name in ("weight", "checkpoints")]
+        receipts = [fixture.root / "data/prepared" / name / "provenance.json" for name in ("weight", "checkpoints")]
         original = [(path.read_bytes(), path.stat().st_ino) for path in receipts]
         fixture.journal.unlink()
         second = fixture.run(selection)

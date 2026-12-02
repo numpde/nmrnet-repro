@@ -60,8 +60,8 @@ if [[ ${TEST_WAIT_PHASE-} == "$phase" ]]; then
 fi
 if [[ ${TEST_FAIL_PHASE-} == "$phase" ]]; then exit 37; fi
 if [[ $phase == 'container.sh:extract' ]]; then
-    mkdir -p "$root/.work/prepared/${NMRNET_ARCHIVE_INPUT%.zip}"
-    printf '{"fixture":"creation-only"}\n' > "$root/.work/prepared/${NMRNET_ARCHIVE_INPUT%.zip}/provenance.json"
+    mkdir -p "$root/data/prepared/${NMRNET_ARCHIVE_INPUT%.zip}"
+    printf '{"fixture":"creation-only"}\n' > "$root/data/prepared/${NMRNET_ARCHIVE_INPUT%.zip}/provenance.json"
 fi
 source "$root/tools/operator_guidance.sh"
 inference_native() { shift 3; "$@"; }

@@ -2,3 +2,19 @@ name: nmrnet-0afe8dc0042e806a879f
 configs:
   deployment_provider: {file: deployments/nmr-dapp32-com/provider.toml}
   prediction_models: {file: artifacts/prediction-models.json}
+
+# The running ProArt deployment keeps its existing durable asset locations.
+# Relocate these only with an explicitly coordinated ProArt service cutover.
+services:
+  prediction:
+    volumes:
+    - type: bind
+      source: .work/prepared/weight
+      target: /weight
+      read_only: true
+      bind: {create_host_path: false}
+    - type: bind
+      source: .work/prepared/checkpoints
+      target: /checkpoints
+      read_only: true
+      bind: {create_host_path: false}

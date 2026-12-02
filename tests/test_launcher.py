@@ -692,17 +692,17 @@ while :; do sleep 0.1; done
         mounts = [arguments[i + 1] for i, item in enumerate(arguments) if item == "--mount"]
         self.assertEqual(
             {
-                f"type=bind,src={Path.cwd()}/tools/artifacts.py,dst=/workspace/tools/artifacts.py,readonly",
-                f"type=bind,src={Path.cwd()}/tools/container_guard.py,dst=/workspace/tools/container_guard.py,readonly",
-                f"type=bind,src={Path.cwd()}/artifacts/release.json,dst=/inputs/release.json,readonly",
-                f"type=bind,src={Path.cwd()}/.work/downloads,dst=/downloads",
+                f"type=bind,src={Path.cwd()}/tmp/20000101-000000-000000_weights-download.in-progress/inputs/tools/artifacts.py,dst=/workspace/tools/artifacts.py,readonly",
+                f"type=bind,src={Path.cwd()}/tmp/20000101-000000-000000_weights-download.in-progress/inputs/tools/container_guard.py,dst=/workspace/tools/container_guard.py,readonly",
+                f"type=bind,src={Path.cwd()}/tmp/20000101-000000-000000_weights-download.in-progress/inputs/artifacts/release.json,dst=/inputs/release.json,readonly",
+                f"type=bind,src={Path.cwd()}/data/archives,dst=/downloads",
             },
             set(mounts),
         )
         self.assertEqual(4, len(mounts))
         self.assertNotIn("docker.sock", " ".join(mounts))
         writable = [mount for mount in mounts if not mount.endswith(",readonly")]
-        self.assertEqual([f"type=bind,src={Path.cwd()}/.work/downloads,dst=/downloads"], writable)
+        self.assertEqual([f"type=bind,src={Path.cwd()}/data/archives,dst=/downloads"], writable)
 
     def test_ambient_archive_does_not_select_a_download(self):
         environment = {**os.environ, "ARCHIVE": "weight.zip", "NMRNET_NETWORK_INTERFACE_INPUT": "lo"}
@@ -718,12 +718,16 @@ while :; do sleep 0.1; done
     def test_check_lane_reads_downloads_offline(self):
         with tempfile.TemporaryDirectory() as temporary:
             checkout = Path(temporary)
-            (checkout / "tools").mkdir()
+            for name in ("tools/artifacts.py", "tools/container_guard.py", "artifacts/release.json"):
+                target = checkout / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(Path(name).read_bytes())
+            (checkout / "tools").mkdir(exist_ok=True)
             (checkout / "tools/container.sh").write_bytes(Path("tools/container.sh").read_bytes())
             (checkout / "tools/docker_client.sh").write_bytes(Path("tools/docker_client.sh").read_bytes())
             (checkout / "tools/docker.sh").write_bytes(Path("tools/docker.sh").read_bytes())
             (checkout / "tools/acquisition_interface.sh").write_bytes(Path("tools/acquisition_interface.sh").read_bytes())
-            (checkout / ".work/downloads").mkdir(parents=True)
+            (checkout / "data/archives").mkdir(parents=True)
             (checkout / "make/bootstrap/acquisition/tools/inference_native.sh").parent.mkdir(parents=True, exist_ok=True)
             (checkout / "make/bootstrap/acquisition/tools/inference_native.sh").write_bytes(Path("make/bootstrap/acquisition/tools/inference_native.sh").read_bytes())
             (checkout / "tools/operator_guidance.sh").write_bytes(Path("tools/operator_guidance.sh").read_bytes())
@@ -750,9 +754,9 @@ while :; do sleep 0.1; done
             self.assertIn("NMRNET_IN_CONTAINER=1", arguments)
             self.assertEqual("tools.artifacts", arguments[arguments.index("-m") + 1])
             self.assertIn(
-                f"type=bind,src={checkout}/tools/container_guard.py,dst=/workspace/tools/container_guard.py,readonly", mounts
+                f"type=bind,src={checkout}/tmp/20000101-000000-000000_weights-check.in-progress/inputs/tools/container_guard.py,dst=/workspace/tools/container_guard.py,readonly", mounts
             )
-            self.assertIn(f"type=bind,src={checkout}/tools/artifacts.py,dst=/workspace/tools/artifacts.py,readonly", mounts)
+            self.assertIn(f"type=bind,src={checkout}/tmp/20000101-000000-000000_weights-check.in-progress/inputs/tools/artifacts.py,dst=/workspace/tools/artifacts.py,readonly", mounts)
 
     def test_symlink_staging_is_rejected_before_engine_access(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -762,7 +766,7 @@ while :; do sleep 0.1; done
             (checkout / "tools/docker_client.sh").write_bytes(Path("tools/docker_client.sh").read_bytes())
             (checkout / "tools/docker.sh").write_bytes(Path("tools/docker.sh").read_bytes())
             (checkout / "tools/acquisition_interface.sh").write_bytes(Path("tools/acquisition_interface.sh").read_bytes())
-            (checkout / ".work").symlink_to(checkout / "elsewhere", target_is_directory=True)
+            (checkout / "data").symlink_to(checkout / "elsewhere", target_is_directory=True)
             (checkout / "make/bootstrap/acquisition/tools/inference_native.sh").parent.mkdir(parents=True, exist_ok=True)
             (checkout / "make/bootstrap/acquisition/tools/inference_native.sh").write_bytes(Path("make/bootstrap/acquisition/tools/inference_native.sh").read_bytes())
             (checkout / "tools/operator_guidance.sh").write_bytes(Path("tools/operator_guidance.sh").read_bytes())
@@ -779,15 +783,19 @@ while :; do sleep 0.1; done
     def test_extract_reads_selected_inputs_offline_and_only_writes_prepared(self):
         with tempfile.TemporaryDirectory() as temporary:
             checkout = Path(temporary)
-            (checkout / "tools").mkdir()
+            for name in ("tools/artifacts.py", "tools/container_guard.py", "artifacts/release.json"):
+                target = checkout / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(Path(name).read_bytes())
+            (checkout / "tools").mkdir(exist_ok=True)
             (checkout / "tools/container.sh").write_bytes(Path("tools/container.sh").read_bytes())
             (checkout / "tools/docker_client.sh").write_bytes(Path("tools/docker_client.sh").read_bytes())
             (checkout / "tools/docker.sh").write_bytes(Path("tools/docker.sh").read_bytes())
-            (checkout / ".work/downloads").mkdir(parents=True)
+            (checkout / "data/archives").mkdir(parents=True)
             (checkout / "make/bootstrap/acquisition/tools/inference_native.sh").parent.mkdir(parents=True, exist_ok=True)
             (checkout / "make/bootstrap/acquisition/tools/inference_native.sh").write_bytes(Path("make/bootstrap/acquisition/tools/inference_native.sh").read_bytes())
             (checkout / "tools/operator_guidance.sh").write_bytes(Path("tools/operator_guidance.sh").read_bytes())
-            (checkout / "artifacts").mkdir()
+            (checkout / "artifacts").mkdir(exist_ok=True)
             (checkout / "artifacts/weight.selection.json").write_text("{}")
             result = subprocess.run(
                 ["bash", str(checkout / "tools/container.sh"), "--print", "extract"],
@@ -809,11 +817,11 @@ while :; do sleep 0.1; done
             mounts = [arguments[i + 1] for i, item in enumerate(arguments) if item == "--mount"]
             self.assertEqual(6, len(mounts))
             writable = [mount for mount in mounts if not mount.endswith(",readonly")]
-            self.assertEqual([f"type=bind,src={checkout}/.work/prepared,dst=/prepared"], writable)
-            self.assertIn(f"type=bind,src={checkout}/.work/downloads,dst=/downloads,readonly", mounts)
-            self.assertIn(f"type=bind,src={checkout}/artifacts/weight.selection.json,dst=/inputs/selection.json,readonly", mounts)
+            self.assertEqual([f"type=bind,src={checkout}/data/prepared,dst=/prepared"], writable)
+            self.assertIn(f"type=bind,src={checkout}/data/archives,dst=/downloads,readonly", mounts)
+            self.assertIn(f"type=bind,src={checkout}/tmp/20000101-000000-000000_weights-extract.in-progress/inputs/artifacts/weight.selection.json,dst=/inputs/selection.json,readonly", mounts)
             self.assertEqual("/prepared/weight", arguments[arguments.index("--output") + 1])
-            (checkout / ".work/prepared").symlink_to(checkout / "elsewhere", target_is_directory=True)
+            (checkout / "data/prepared").symlink_to(checkout / "elsewhere", target_is_directory=True)
             denied = subprocess.run(
                 ["bash", str(checkout / "tools/container.sh"), "--print", "extract"],
                 env={

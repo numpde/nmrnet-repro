@@ -70,7 +70,7 @@ prepare_step() {
 
 prepare_models() {
     local archive=$1
-    local prepared=$repository_root/.work/prepared/${archive%.zip}
+    local prepared=$repository_root/data/prepared/${archive%.zip}
     if [[ -e $prepared || -L $prepared ]]; then
         # This decides whether creation is needed, not whether model bytes are
         # admitted. The prediction owner still checks the five selected inputs
@@ -86,8 +86,8 @@ prepare_models() {
     fi
     # An existing archive goes straight to extraction's byte verification;
     # absence alone requires acquisition. A partial download resumes there.
-    if [[ ! -e $repository_root/.work/downloads/$archive && ! -L $repository_root/.work/downloads/$archive ]]; then
-        prepare_step "Acquire $archive in $repository_root/.work/downloads/" weights/download "ARCHIVE=$archive"
+    if [[ ! -e $repository_root/data/archives/$archive && ! -L $repository_root/data/archives/$archive ]]; then
+        prepare_step "Acquire $archive in $repository_root/data/archives/" weights/download "ARCHIVE=$archive"
     fi
     prepare_step "Extract $archive" weights/extract "ARCHIVE=$archive"
     if ! "$print_command"; then printf 'Extracted model files to %s/\n' "$prepared" >&2; fi

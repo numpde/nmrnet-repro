@@ -20,7 +20,7 @@ def planned_run(root, action):
 
 
 def planned_input(root, action, name):
-    if name.startswith('.work/prepared/'):
+    if name.startswith('data/prepared/'):
         return root / name
     if name == 'inputs/prepared':
         return planned_run(root, action) / name
@@ -82,7 +82,7 @@ class BaselineLauncherTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        for name in ("tools", "artifacts", "requirements", ".work/prepared/data", ".work/prepared/weight"):
+        for name in ("tools", "artifacts", "requirements", "data/prepared/data", "data/prepared/weight"):
             (self.root / name).mkdir(parents=True, exist_ok=True)
         (self.root / "tools/image_lifecycle.sh").write_bytes(Path("tools/image_lifecycle.sh").read_bytes())
         (self.root / "tools/baseline.sh").write_bytes(Path("tools/baseline.sh").read_bytes())
@@ -100,8 +100,8 @@ class BaselineLauncherTests(unittest.TestCase):
             "artifacts/reference-cpu-float32.json",
             "artifacts/data.selection.json",
             "artifacts/weight.selection.json",
-            ".work/prepared/data/provenance.json",
-            ".work/prepared/weight/provenance.json",
+            "data/prepared/data/provenance.json",
+            "data/prepared/weight/provenance.json",
             "requirements/inference.lock",
             "requirements/unicore-source.json",
         ):
@@ -191,8 +191,8 @@ class BaselineLauncherTests(unittest.TestCase):
             "artifacts/weight.selection.json": "/input/weight.selection.json",
             "requirements/inference.lock": "/input/inference.lock",
             "requirements/unicore-source.json": "/input/unicore-source.json",
-            ".work/prepared/data": "/prepared/data",
-            ".work/prepared/weight": "/prepared/weight",
+            "data/prepared/data": "/prepared/data",
+            "data/prepared/weight": "/prepared/weight",
         }
         self.assertEqual(
             set(mounts),
@@ -231,8 +231,8 @@ class BaselineLauncherTests(unittest.TestCase):
         for name in (
             "artifacts/data.selection.json",
             self.image_record.relative_to(self.root).as_posix(),
-            ".work/prepared/data/provenance.json",
-            ".work/prepared/data",
+            "data/prepared/data/provenance.json",
+            "data/prepared/data",
         ):
             with self.subTest(name=name):
                 path = self.root / name
@@ -248,7 +248,7 @@ class BaselineLauncherTests(unittest.TestCase):
                     saved.rename(path)
 
     def test_missing_prepared_receipt_rejects(self):
-        (self.root / ".work/prepared/data/provenance.json").unlink()
+        (self.root / "data/prepared/data/provenance.json").unlink()
         result = self.command()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("provenance.json", result.stderr)
@@ -319,7 +319,7 @@ class BaselinePredictionParityLauncherTests(unittest.TestCase):
         self.assertEqual([], list((self.root / "tmp").glob("*_baseline-run*")))
 
     def test_parity_does_not_require_original_extracted_archives(self):
-        shutil.rmtree(self.root / ".work/prepared")
+        shutil.rmtree(self.root / "data/prepared")
         result = self.command()
         self.assertEqual(0, result.returncode, msg=result.stderr)
 
@@ -340,7 +340,7 @@ class BaselineReleasedModelLauncherTests(unittest.TestCase):
     def setUp(self):
         BaselinePredictionParityLauncherTests.setUp(self)
         for name in ("checkpoints", "weight"):
-            root = self.root / ".work/prepared" / name
+            root = self.root / "data/prepared" / name
             root.mkdir(exist_ok=True)
             (root / "provenance.json").write_text("fixture")
         (self.root / "artifacts/checkpoints.selection.json").write_text("fixture")
@@ -363,8 +363,8 @@ class BaselineReleasedModelLauncherTests(unittest.TestCase):
             ("tools/git_metadata.sh", "/workspace/tools/git_metadata.sh"),
             ("artifacts/prediction-models.json", "/input/prediction-models.json"),
             ("nmrnet_inference", "/workspace/nmrnet_inference"),
-            (".work/prepared/checkpoints", "/checkpoints"),
-            (".work/prepared/weight", "/weight"),
+            ("data/prepared/checkpoints", "/checkpoints"),
+            ("data/prepared/weight", "/weight"),
             ("inputs/prepared", "/prepared"),
         ):
             self.assertIn(f"type=bind,src={planned_input(self.root, self.action, source)},dst={destination},readonly", mounts)
@@ -382,12 +382,12 @@ class BaselineReleasedModelLauncherTests(unittest.TestCase):
 class BaselineRunLauncherTests(unittest.TestCase):
     def setUp(self):
         BaselineLauncherTests.setUp(self)
-        for name in (".work/prepared/checkpoints", "nmrnet_inference"):
+        for name in ("data/prepared/checkpoints", "nmrnet_inference"):
             (self.root / name).mkdir(parents=True)
         for name in ("baseline_model.py", "baseline_output.py", "baseline_result.py", "baseline_run.py"):
             (self.root / "tools" / name).write_text("")
         for name in (
-            ".work/prepared/checkpoints/provenance.json",
+            "data/prepared/checkpoints/provenance.json",
             "artifacts/checkpoints.selection.json",
             "requirements/inference.lock",
             "nmrnet_inference/model.py",
@@ -448,7 +448,7 @@ class BaselineRunLauncherTests(unittest.TestCase):
             "requirements/inference.lock": "/input/inference.lock",
             "requirements/unicore-source.json": "/input/unicore-source.json",
             "inputs/prepared": "/prepared",
-            ".work/prepared/checkpoints": "/checkpoints",
+            "data/prepared/checkpoints": "/checkpoints",
         }
         self.assertEqual(
             set(mounts),
@@ -496,8 +496,8 @@ class BaselineRunLauncherTests(unittest.TestCase):
 
     def test_run_does_not_need_original_preparation_data(self):
         for name in ("data", "weight"):
-            (self.root / ".work/prepared" / name / "provenance.json").unlink()
-            (self.root / ".work/prepared" / name).rmdir()
+            (self.root / "data/prepared" / name / "provenance.json").unlink()
+            (self.root / "data/prepared" / name).rmdir()
         self.assertEqual(0, self.command().returncode)
 
     def test_wrong_image_revision_rejects_before_run_or_output_creation(self):

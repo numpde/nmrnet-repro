@@ -58,7 +58,7 @@ caller_cancellation=0
 network=none
 
 begin_lane_run() {
-    local operation=$1 revision status
+    local operation=$1 profile=${2:-$lane} revision status
     if "$print_command"; then
         artifact_run="$repository_root/tmp/20000101-000000-000000_$operation.in-progress"
         return
@@ -66,7 +66,7 @@ begin_lane_run() {
     source "$repository_root/tools/git_metadata.sh"
     revision=$(repository_git -C "$repository_root" rev-parse --verify 'HEAD^{commit}')
     if artifact_run=$(python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" begin \
-        --operation "$operation" --profile "$lane" --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --revision "$revision" --output result.json); then :; else
+        --operation "$operation" --profile "$profile" --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --revision "$revision" --output result.json); then :; else
         status=$?
         artifact_run=
         exit "$status"
@@ -111,6 +111,52 @@ publish_lane_run() {
     artifact_run=${artifact_run%.in-progress}
     if [[ -n $check_input_directory ]]; then check_input_directory="$artifact_run/inputs/repository"; fi
     if [[ -n $probe_directory ]]; then probe_directory="$artifact_run/outputs"; fi
+}
+
+prepare_archive_run() {
+    local name capture_status
+    local -a sources=(tools/artifacts.py tools/container_guard.py artifacts/release.json)
+    if [[ $lane == extract ]]; then sources+=("artifacts/${archive%.zip}.selection.json"); fi
+    for name in "${sources[@]}"; do
+        if [[ ! -f $repository_root/$name || -L $repository_root/$name ]]; then
+            printf 'Cannot capture archive input: require a regular file without a symlink at %s.\n' "$repository_root/$name" >&2
+            exit 2
+        fi
+    done
+    begin_lane_run "weights-$lane" "$archive"
+    if "$print_command"; then return; fi
+    umask 077
+    if (
+        set -e
+        mkdir -- "$artifact_run/inputs/tools" "$artifact_run/inputs/artifacts" || exit "$?"
+        for name in "${sources[@]}"; do
+            cp -- "$repository_root/$name" "$artifact_run/inputs/$name" || exit "$?"
+            chmod 600 -- "$artifact_run/inputs/$name" || exit "$?"
+        done
+    ); then :; else
+        capture_status=$?
+        # No archive worker has been dispatched; partial host capture is settled.
+        python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" \
+            fail "$artifact_run" --exit-status "$capture_status"
+        exit "$capture_status"
+    fi
+    printf 'Archive workflow: %s\n' "$artifact_run" >&2
+}
+
+publish_archive_run() {
+    local output="data/archives/$archive" facts
+    if [[ $lane == extract ]]; then output="data/prepared/${archive%.zip}/provenance.json"; fi
+    if [[ ! -f $repository_root/$output || -L $repository_root/$output ]]; then
+        python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" \
+            fail "$artifact_run" --exit-status 2
+        artifact_run=${artifact_run%.in-progress}.failed
+        printf -v pending_diagnostic 'Cannot publish archive workflow: expected verified output at %s; retain %s.\n' \
+            "$repository_root/$output" "$artifact_run"
+        exit 2
+    fi
+    printf -v facts '{"action":"%s","archive":"%s","durable_output":"%s","log":"logs/artifacts.log"}' "$lane" "$archive" "$output"
+    publish_lane_run "$facts"
+    next_actions=$(printf 'Workflow record: %s/result.json\nOutput log: %s/logs/artifacts.log\n%s' "$artifact_run" "$artifact_run" "$next_actions")
 }
 
 checker_image() {
@@ -339,16 +385,16 @@ case "$1" in
                     esac ;;
             esac
             if [[ $1 == download ]]; then
-                next_actions=$(printf 'Verified archive available at %s/.work/downloads/%s\n' "$repository_root" "$archive"; printf '%s\n' "$next_actions")
+                next_actions=$(printf 'Verified archive available at %s/data/archives/%s\n' "$repository_root" "$archive"; printf '%s\n' "$next_actions")
             elif [[ $1 == extract ]]; then
-                next_actions=$(printf 'Extracted members to %s/.work/prepared/%s/\n' "$repository_root" "${archive%.zip}"; printf '%s\n' "$next_actions")
+                next_actions=$(printf 'Extracted members to %s/data/prepared/%s/\n' "$repository_root" "${archive%.zip}"; printf '%s\n' "$next_actions")
             fi
             if [[ "$1" == download ]]; then
                 network=host
-                prepare_directory "$repository_root/.work"
-                prepare_directory "$repository_root/.work/downloads"
-            elif [[ -L "$repository_root/.work" || -L "$repository_root/.work/downloads" || ! -d "$repository_root/.work/downloads" ]]; then
-                printf '%s\n' 'Cannot read archives: .work/downloads must be an existing directory without symlinks.' >&2
+                prepare_directory "$repository_root/data"
+                prepare_directory "$repository_root/data/archives"
+            elif [[ -L "$repository_root/data" || -L "$repository_root/data/archives" || ! -d "$repository_root/data/archives" ]]; then
+                printf '%s\n' 'Cannot read archives: data/archives must be an existing directory without symlinks.' >&2
                 exit 2
             fi
             if [[ "$1" == extract ]]; then
@@ -357,13 +403,14 @@ case "$1" in
                     printf 'Cannot extract %s: expected a regular selection declaration at %s.\n' "$archive" "$selection" >&2
                     exit 2
                 fi
-                prepare_directory "$repository_root/.work/prepared"
+                prepare_directory "$repository_root/data/prepared"
             fi
         fi
         if [[ "$network" == host ]]; then
+            prepare_archive_run
             command=(bash "$repository_root/tools/acquisition_run.sh")
             if "$print_command"; then command+=(--print); fi
-            command+=(--success-note "$next_actions" --image "$image" --)
+            command+=(--retired-receipt "$artifact_run/inputs/acquisition-retired" --image "$image" --)
         else
             if "$print_command"; then docker_client_prepare print || { printf '%s' "$docker_client_diagnostic" >&2; exit 2; }
             elif docker_client_prepare run; then :
@@ -526,6 +573,7 @@ case "$1" in
                 package_test_image=$checker_image_id
                 if [[ "$1" == test/unit/packages/images ]]; then
                     command+=(--mount "type=bind,src=$repository_root/Makefile,dst=/workspace/Makefile,readonly"
+                        --mount "type=bind,src=$repository_root/artifacts/release.json,dst=/workspace/artifacts/release.json,readonly"
                         --mount "type=bind,src=$repository_root/repository_checks,dst=/workspace/repository_checks,readonly")
                 fi
                 if [[ "$1" == test/unit/packages/wheelhouse ]]; then
@@ -541,7 +589,7 @@ case "$1" in
                     --mount "type=bind,src=$repository_root/make,dst=/workspace/make,readonly"
                     "$package_test_image" python3 -B -m unittest -v)
                 if [[ "$1" == test/unit/packages/images ]]; then
-                    command+=(tests.test_image_retirement tests.test_docker_client
+                    command+=(tests.test_image_retirement tests.test_docker_client tests.test_weights_workflow tests.test_artifacts
                         tests.unit.normative.test_provider_prepare tests.unit.adversarial.test_provider_prepare
                         tests.test_launcher
                         tests.test_acquisition_run
@@ -900,16 +948,20 @@ case "$1" in
                     bash "$repository_module" "${repository_tests[@]}")
                 ;;
             download|check|inspect|extract)
-                archive_mount="type=bind,src=$repository_root/.work/downloads,dst=/downloads"
+                if [[ $network != host ]]; then
+                    prepare_archive_run
+                    map_worker_owner "$artifact_run/inputs/mapped-owner" 'archive worker owner mapping'
+                fi
+                archive_mount="type=bind,src=$repository_root/data/archives,dst=/downloads"
                 if [[ "$1" != download ]]; then archive_mount+=,readonly; fi
                 # Module launch keeps the artifact owner and shared guard in one namespace.
-                command+=(--mount "type=bind,src=$repository_root/tools/artifacts.py,dst=/workspace/tools/artifacts.py,readonly"
-                    --mount "type=bind,src=$repository_root/tools/container_guard.py,dst=/workspace/tools/container_guard.py,readonly"
-                    --mount "type=bind,src=$repository_root/artifacts/release.json,dst=/inputs/release.json,readonly"
+                command+=(--mount "type=bind,src=$artifact_run/inputs/tools/artifacts.py,dst=/workspace/tools/artifacts.py,readonly"
+                    --mount "type=bind,src=$artifact_run/inputs/tools/container_guard.py,dst=/workspace/tools/container_guard.py,readonly"
+                    --mount "type=bind,src=$artifact_run/inputs/artifacts/release.json,dst=/inputs/release.json,readonly"
                     --mount "$archive_mount")
                 if [[ "$1" == extract ]]; then
-                    command+=(--mount "type=bind,src=$selection,dst=/inputs/selection.json,readonly"
-                        --mount "type=bind,src=$repository_root/.work/prepared,dst=/prepared")
+                    command+=(--mount "type=bind,src=$artifact_run/inputs/artifacts/${archive%.zip}.selection.json,dst=/inputs/selection.json,readonly"
+                        --mount "type=bind,src=$repository_root/data/prepared,dst=/prepared")
                 fi
                 if [[ "$network" == host ]]; then command+=(--); else command+=("$image"); fi
                 command+=(python3 -B -m tools.artifacts "$1"
@@ -952,17 +1004,42 @@ if "$print_command"; then
     fi
 else
     if [[ "$1" == download ]]; then
-        # The acquisition wrapper owns both native and container lifecycles;
-        # this caller prepared no Docker configuration or local scratch.
-        trap - EXIT HUP INT TERM
-        exec "${command[@]}"
+        # Join the acquisition controller without imposing a competing deadline.
+        # Its SDK receipt, not the local process exit alone, proves settlement.
+        if controller_native 'archive acquisition' untimed stdio "${command[@]}" \
+            > "$artifact_run/logs/artifacts.log" 2>&1; then native_status=0; else native_status=$?; fi
+        pending_diagnostic+=$inference_diagnostic
+        if "$inference_retirement_confirmed" && [[ $inference_cancellation_status == 0 && $caller_cancellation == 0 \
+            && -f $artifact_run/inputs/acquisition-retired && ! -L $artifact_run/inputs/acquisition-retired ]] \
+            && cmp -s -- "$artifact_run/inputs/acquisition-retired" <(printf 'retired\n'); then
+            if [[ $native_status == 0 ]]; then
+                publish_archive_run
+            else
+                python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" \
+                    fail "$artifact_run" --exit-status "$native_status"
+            fi
+        elif [[ $native_status == 0 ]]; then
+            printf -v pending_diagnostic '%sArchive acquisition retirement is unconfirmed; retain %s.\n' \
+                "$pending_diagnostic" "$artifact_run"
+            native_status=2
+        fi
+        exit "$native_status"
     fi
     # The shared owner supplies the launcher's original-signal/two-second
     # contract. There is no second ready/release/status or PID authority here.
-    if container_native 'contained lane' untimed stdio "${command[@]}"; then native_status=0; else native_status=$?; fi
+    if [[ $lane == check || $lane == inspect || $lane == extract ]]; then
+        if container_native 'archive verification or extraction' untimed stdio "${command[@]}" \
+            > "$artifact_run/logs/artifacts.log" 2>&1; then native_status=0; else native_status=$?; fi
+    else
+        if container_native 'contained lane' untimed stdio "${command[@]}"; then native_status=0; else native_status=$?; fi
+    fi
     pending_diagnostic+=$inference_diagnostic
     if ! "$inference_retirement_confirmed" || [[ $inference_cancellation_status != 0 || $native_status != 0 ]]; then
         exit "$native_status"
+    fi
+    if [[ $lane == check || $lane == inspect || $lane == extract ]]; then
+        publish_archive_run
+        exit 0
     fi
     if [[ "$1" == probe ]]; then
         if observed_owner="$(stat -c '%u:%g' "$probe_directory/ownership" 2>/dev/null)"; then :; else

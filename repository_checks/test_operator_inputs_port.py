@@ -199,8 +199,8 @@ class OperatorInputTests(unittest.TestCase):
     def test_check_is_non_mutating_including_input_inode_modes_and_mtime(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = LauncherFixture(Path(directory))
-            downloads = fixture.root / ".work/downloads"
-            downloads.mkdir()
+            downloads = fixture.root / "data/archives"
+            downloads.mkdir(parents=True)
             archive = downloads / "weight.zip"
             archive.write_bytes(b"synthetic archive")
             before = (archive.read_bytes(), archive.stat().st_ino, archive.stat().st_mtime_ns, archive.stat().st_mode)
@@ -335,14 +335,14 @@ class OperatorInputTests(unittest.TestCase):
                 self.assertEqual(2, result.returncode)
                 self.assertFalse(sentinel.exists())
                 self.assertFalse(fixture.calls())
-                self.assertFalse((fixture.root / ".work/downloads").exists())
+                self.assertFalse((fixture.root / "data/archives").exists())
                 self.assertFalse((fixture.root / ".work/packages-stage").exists())
 
     def test_make_accepts_explicit_archive_and_reviewed_stage_through_literal_aliases(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = LauncherFixture(Path(directory))
-            downloads = fixture.root / ".work/downloads"
-            downloads.mkdir()
+            downloads = fixture.root / "data/archives"
+            downloads.mkdir(parents=True)
             archive = downloads / "weight.zip"
             archive.write_bytes(b"fixture archive")
             result = fixture.make("weights/check", "ARCHIVE=weight.zip")

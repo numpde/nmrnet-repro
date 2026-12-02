@@ -11,12 +11,12 @@ services:
     volumes:
     - prediction:/native/prediction
     - type: bind
-      source: .work/prepared/weight
+      source: data/prepared/weight
       target: /weight
       read_only: true
       bind: {create_host_path: false}
     - type: bind
-      source: .work/prepared/checkpoints
+      source: data/prepared/checkpoints
       target: /checkpoints
       read_only: true
       bind: {create_host_path: false}
