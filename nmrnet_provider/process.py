@@ -35,12 +35,16 @@ from tools.artifacts import safe_member_name
 _LOG = logging.getLogger(__name__)
 
 
-def fail_hello_retry_policy(_api):
-    """Preserve the previous fatal-on-failed-Hello policy."""
-    def refuse(failure: ApiFailure) -> float:
+def hello_retry_policy(api, *, retry_seconds):
+    """Let the API authorize recovery; use the configured recovery pacing."""
+
+    def retry(failure: ApiFailure) -> float:
+        if api.can_refresh_hello(failure):
+            return retry_seconds
+
         raise failure
 
-    return refuse
+    return retry
 
 
 def route_provider_config(config, *, api, interpreter, store):
@@ -51,8 +55,10 @@ def route_provider_config(config, *, api, interpreter, store):
     Core and in-code runtime users retain their explicitly absent direct route;
     the process CLI requires all three grants and offers no direct-mode switch.
     """
-    if any(path is None for path in (api, interpreter, store)):
+
+    if any((path is None) for path in (api, interpreter, store)):
         raise ConfigurationRejected("all foreground HTTP roles require an explicit Unix proxy socket.")
+
     try:
         return replace(
             config,
@@ -60,47 +66,64 @@ def route_provider_config(config, *, api, interpreter, store):
             interpreter=replace(
                 config.interpreter,
                 # repo-check: allow-tuple-generator -- Capture routed endpoint membership and order while retaining the original startup settings; proof=tests/integration/provider_core/normative/test_nmrnet_process.py::test_required_process_routes_reach_every_http_role_without_changing_owner_settings
-                endpoints=tuple(replace(endpoint, proxy_socket=interpreter) for endpoint in config.interpreter.endpoints),
+                endpoints=tuple(
+                    replace(endpoint, proxy_socket=interpreter)
+                    for endpoint in config.interpreter.endpoints
+                ),
             ),
             uploads=replace(config.uploads, http=replace(config.uploads.http, proxy_socket=store)),
         )
     except ValueError as cause:
-        raise ConfigurationRejected("foreground routes require valid absolute Unix socket paths.", cause=cause) from None
-
+        raise ConfigurationRejected(
+            "foreground routes require valid absolute Unix socket paths.",
+            cause=cause
+        ) from None
 
 
 def _source_name(value):
-    if type(value) is not str or value.endswith("/") or value.startswith("/"):
+    if (type(value) is not str) or value.endswith("/") or value.startswith("/"):
         raise ConfigurationRejected("declared source/member names must be canonical repository/archive-relative file paths.")
+
     try:
         safe_member_name(value)
     except ValueError as cause:
         raise ConfigurationRejected(
-            "declared source/member path is unsafe; traversal and noncanonical paths are refused.", cause=cause
+            "declared source/member path is unsafe; traversal and noncanonical paths are refused.",
+            cause=cause
         ) from None
 
 
 def _declared_file(value, *, minimum_size):
-    if type(value) is not dict or set(value) != {"size", "sha256"}:
+    if (type(value) is not dict) or (set(value) != {"size", "sha256"}):
         raise ConfigurationRejected("declared file identity requires exactly size and sha256.")
-    if type(value["size"]) is not int or value["size"] < minimum_size:
+
+    if (type(value["size"]) is not int) or (value["size"] < minimum_size):
         raise ConfigurationRejected(f"declared file size must be an integer of at least {minimum_size} bytes.")
+
     return {"size": value["size"], "sha256": _declared_sha256(value["sha256"])}
 
 
 def _declared_sha256(digest):
-    if type(digest) is not str or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+    if (type(digest) is not str) or (re.fullmatch(r"[0-9a-f]{64}", digest) is None):
         raise ConfigurationRejected("declared file/archive sha256 must contain exactly 64 lowercase hexadecimal characters.")
+
     return digest
 
 
 def _declared_member(value, archive_hash):
-    if type(value) is not dict or set(value) != {"member", "size", "sha256"}:
+    if (type(value) is not dict) or (set(value) != {"member", "size", "sha256"}):
         raise ConfigurationRejected("selected model member requires exactly member, size and sha256.")
+
     _source_name(value["member"])
     archive_hash = _declared_sha256(archive_hash)
     identity = _declared_file({name: value[name] for name in ("size", "sha256")}, minimum_size=1)
-    return {"archive_sha256": archive_hash, "member": value["member"], "size": identity["size"], "sha256": identity["sha256"]}
+
+    return {
+        "archive_sha256": archive_hash,
+        "member": value["member"],
+        "size": identity["size"],
+        "sha256": identity["sha256"],
+    }
 
 
 def _declared_models(selection):
@@ -109,102 +132,147 @@ def _declared_models(selection):
     This is the public projection qualified by the native service at 3ee113a.
     The scientific owner still verifies the model bytes actually decoded.
     """
-    if type(selection) is not dict or set(selection) != {"dictionary", "checkpoint_archive", "elements"}:
+
+    if (type(selection) is not dict) or (set(selection) != {"dictionary", "checkpoint_archive", "elements"}):
         raise ConfigurationRejected("prediction declaration requires exactly dictionary, checkpoint_archive and elements.")
-    dictionary, archive, elements = selection["dictionary"], selection["checkpoint_archive"], selection["elements"]
+
+    (dictionary, archive, elements) = (selection["dictionary"], selection["checkpoint_archive"], selection["elements"])
+
     if (
-        type(dictionary) is not dict
-        or not {"archive_sha256", "member", "size", "sha256"} <= set(dictionary)
-        or set(dictionary) - {"archive", "archive_sha256", "member", "size", "sha256"}
+        (type(dictionary) is not dict) or
+        (not ({"archive_sha256", "member", "size", "sha256"} <= set(dictionary))) or
+        (set(dictionary) - {"archive", "archive_sha256", "member", "size", "sha256"})
     ):
-        raise ConfigurationRejected(
-            "dictionary requires its selected member identity; only optional archive acquisition metadata is accepted."
-        )
-    if type(archive) is not dict or "archive_sha256" not in archive or set(archive) - {"archive", "archive_sha256"}:
-        raise ConfigurationRejected(
-            "checkpoint_archive requires archive_sha256; only optional archive acquisition metadata is accepted."
-        )
+        raise ConfigurationRejected("dictionary requires its selected member identity; only optional archive acquisition metadata is accepted.")
+
     if (
-        type(elements) is not dict
-        or set(elements) != {"H", "C"}
-        or any(type(pair) is not dict or set(pair) != {"checkpoint", "scaler"} for pair in elements.values())
+        (type(archive) is not dict) or
+        ("archive_sha256" not in archive) or
+        (set(archive) - {"archive", "archive_sha256"})
+    ):
+        raise ConfigurationRejected("checkpoint_archive requires archive_sha256; only optional archive acquisition metadata is accepted.")
+
+    if (
+        (type(elements) is not dict) or
+        (set(elements) != {"H", "C"}) or
+        any(
+            ((type(pair) is not dict) or (set(pair) != {"checkpoint", "scaler"}))
+            for pair in elements.values()
+        )
     ):
         raise ConfigurationRejected("prediction elements require exactly H/C with checkpoint/scaler pairs.")
+
     return {
         "dictionary": _declared_member(
-            {name: dictionary[name] for name in ("member", "size", "sha256")}, dictionary["archive_sha256"]
+            {
+                name: dictionary[name]
+                for name in ("member", "size", "sha256")
+            },
+            dictionary["archive_sha256"]
         ),
         "elements": {
             element: {
-                role: _declared_member(elements[element][role], archive["archive_sha256"]) for role in ("checkpoint", "scaler")
+                role: _declared_member(elements[element][role], archive["archive_sha256"])
+                for role in ("checkpoint", "scaler")
             }
             for element in ("H", "C")
         },
     }
 
 
-
 def runtime_facts(models_path, config):
     """Retain observations of admitted inputs, never caller-authored execution claims."""
     raw = read_startup_file(models_path, maximum_bytes=65536)
+
     try:
         artifacts = _declared_models(read_document(raw, 65536))
     except ResponseRejected as cause:
         raise ConfigurationRejected("prediction declaration is not strict JSON.", cause=cause) from None
-    return {
-        "startup_configuration_sha256": config.source_sha256,
-        "prediction_declaration_sha256": hashlib.sha256(raw).hexdigest(),
-    }, artifacts
+
+    return (
+        {
+            "startup_configuration_sha256": config.source_sha256,
+            "prediction_declaration_sha256": hashlib.sha256(raw).hexdigest(),
+        },
+        artifacts,
+    )
 
 
 async def run_provider(config, *, prediction, execution_identity, selected_artifacts):
     """Retain the resident model until SDK Attempts and their input scopes settle."""
     stopping = asyncio.Event()
+
     clients = ProviderClients(
-        config.api, config.publication, config.delivery.endpoint,
+        config.api,
+        config.publication,
+        config.delivery.endpoint,
         delivery_exchange_seconds=config.api.http.exchange_seconds,
         delivery_retirement_seconds=config.api.http.retirement_seconds,
     )
+
     interpreter_settings = capture_interpreter_settings(config)
     secrets = interpreter_settings.diagnostic_secrets
 
     def notice(failure, facts):
-        _LOG.warning("Input observation: %s", json.dumps({
-            "facts": facts, "failure": failure_evidence(failure, secrets=secrets),
-        }, ensure_ascii=True))
+        _LOG.warning(
+            "Input observation: %s",
+            json.dumps(
+                {
+                    "facts": facts,
+                    "failure": failure_evidence(failure, secrets=secrets),
+                },
+                ensure_ascii=True,
+            ),
+        )
 
     lifetime = ProviderLifetime(config.lifecycle.lifetime_root)
     service = None
     failures = FailureCollector(message="NMRNet service and independent resource retirement failures")
     loop = asyncio.get_running_loop()
+
     for number in (signal.SIGINT, signal.SIGTERM):
         loop.add_signal_handler(number, stopping.set)
+
     try:
         with failures.capture():
             lifetime.open()
             await prediction.start()
+
             if not stopping.is_set():
+
                 def new_session():
                     return NMRNetSession(
-                        prediction=prediction, execution_identity=execution_identity,
+                        prediction=prediction,
+                        execution_identity=execution_identity,
                         selected_artifacts=selected_artifacts,
                         new_input_preparation=partial(
-                            new_input_preparation, config, stopping=stopping,
-                            interpreter_settings=interpreter_settings, on_notice=notice,
+                            new_input_preparation,
+                            config,
+                            stopping=stopping,
+                            interpreter_settings=interpreter_settings,
+                            on_notice=notice,
                         ),
                     )
 
                 service = JobService(
                     provider_ref=config.publication.provider_ref,
-                    offerings=(JobOffering(
-                        announcement=config.service.offering, host=prediction.host,
-                        consumer_id=config.lifecycle.scope.consumer_id,
-                        generation=config.lifecycle.scope.generation_id, new_session=new_session,
-                    ),),
+                    offerings=(
+                        JobOffering(
+                            announcement=config.service.offering,
+                            host=prediction.host,
+                            consumer_id=config.lifecycle.scope.consumer_id,
+                            generation=config.lifecycle.scope.generation_id,
+                            new_session=new_session,
+                        ),
+                    ),
                     host_failure_policy=HostFailurePolicy.STOP,
-                    limits=config.lifecycle.live_limits, maximum_preparations=1,
-                    display_name=config.service.display_name, description=config.service.description,
-                    policy=config.service.policy, new_api=clients.new_api, new_delivery=clients.new_delivery,
+                    limits=config.lifecycle.live_limits,
+                    maximum_preparations=1,
+                    display_name=config.service.display_name,
+                    description=config.service.description,
+                    policy=config.service.policy,
+                    new_api=clients.new_api,
+                    new_delivery=clients.new_delivery,
                     stopping=stopping,
                     execution_stopping=stopping,
                     allowed_job_states=frozenset({"open"}),
@@ -222,53 +290,74 @@ async def run_provider(config, *, prediction, execution_identity, selected_artif
                         on_retry=JobService.retry_notice,
                         on_recovered=JobService.recovery_notice,
                     ),
-                    new_hello_retry_policy=fail_hello_retry_policy,
+                    new_hello_retry_policy=partial(hello_retry_policy, retry_seconds=config.service.retry_max_seconds),
                     on_hello_accepted=None,
                     pre_start_delay_seconds=lambda: min(
-                        service.retry_seconds for service in interpreter_settings.services
+                        service.retry_seconds
+                        for service in interpreter_settings.services
                     ),
                     diagnostic_secrets=secrets,
                 )
+
                 await service.serve()
     finally:
         stopping.set()
+
         with failures.capture():
-            if service is not None and not service.shutdown_ready:
+            if (service is not None) and (not service.shutdown_ready):
                 raise RuntimeError("SDK service shutdown is unconfirmed; preserve existing workers and control volumes and inspect protected causes before replacement")
+
             # ProcessCall joins its original startup/invocation/retirement owners.
             # A failed close skips explicit lifetime release. Hard failure exits
             # nonzero; the operator must not replace the retained workers.
             await prediction.close()
+
             lifetime.close()
+
         for number in (signal.SIGINT, signal.SIGTERM):
             loop.remove_signal_handler(number)
+
     failures.raise_if_any()
 
 
 def main(arguments=None):
     parser = argparse.ArgumentParser(description=__doc__)
+
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--models", type=Path, required=True)
+
     for role in ("api", "interpreter", "store"):
         parser.add_argument("--" + role + "-proxy-socket", required=True)
+
     parser.add_argument("--check-config", action="store_true")
     options = parser.parse_args(arguments)
     secrets = ()
+
     try:
         config = route_provider_config(
-            load_provider_config(options.config), api=options.api_proxy_socket,
-            interpreter=options.interpreter_proxy_socket, store=options.store_proxy_socket,
+            load_provider_config(options.config),
+            api=options.api_proxy_socket,
+            interpreter=options.interpreter_proxy_socket,
+            store=options.store_proxy_socket,
         )
+
         # repo-check: allow-tuple-generator -- Keep the admitted keys available if any later startup phase fails; proof=tests/integration/provider_core/adversarial/test_nmrnet_process.py::test_bad_selected_model_identity_refuses_before_native_or_api_work
         secrets = tuple(endpoint.spec.api_key for endpoint in config.interpreter.endpoints)
-        execution, artifacts = runtime_facts(options.models, config)
+
+        (execution, artifacts) = runtime_facts(options.models, config)
+
         ProviderLifetime(config.lifecycle.lifetime_root)
         prediction = open_prediction(config, declaration_sha256=execution["prediction_declaration_sha256"])
+
         if not options.check_config:
-            asyncio.run(run_provider(config, prediction=prediction, execution_identity=execution, selected_artifacts=artifacts))
+            asyncio.run(
+                run_provider(config, prediction=prediction, execution_identity=execution, selected_artifacts=artifacts)
+            )
     except BaseException as cause:
         _LOG.error("NMRNet stopped: %s", json.dumps(failure_evidence(cause, secrets=secrets), ensure_ascii=True))
+
         return 1
+
     return 0
 
 

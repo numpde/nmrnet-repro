@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from tests.fakes.attempt_store import admission, record
+from tests.fakes.api import response_headers
 from tests.fakes.tls_peer import TlsPeer
 from tests.integration.nmrnet.interpreter_ports import tool_reply
 from tests.integration.nmrnet.prediction_process_worker import open_fixture_prediction
@@ -34,36 +35,108 @@ from provider_core.transport import HttpResponse
 
 
 class ForegroundProcessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_hello_timeout_recovers_in_same_foreground_process(self):
+        async with ProcessPeers() as fixture:
+            fixture.files.path.write_text(
+                fixture.files.path.read_text()
+                .replace("retry_max_seconds = 30", "retry_max_seconds = 2")
+                .replace("hello_seconds = 2", "hello_seconds = 60")
+            )
+
+            async def delay_first_hello(request, body):
+                response = await fixture.reply(request, body)
+                if len(fixture.hello_documents) == 1:
+                    await asyncio.sleep(fixture.config.api.http.exchange_seconds + 0.5)
+                return response
+
+            fixture.peer.response_factory = delay_first_hello
+            fixture.files.state.mkdir(mode=0o700)
+            process = await fixture.start()
+            original_pid = process.pid
+            await asyncio.wait_for(fixture.discovered.wait(), 10)
+            self.assertIsNone(process.returncode)
+            self.assertEqual(original_pid, process.pid)
+            self.assertEqual(["hello", "hello", "jobs"], fixture.events[:3])
+            self.assertEqual(fixture.hello_documents[0], fixture.hello_documents[1])
+            process.send_signal(signal.SIGTERM)
+            stdout, stderr = await asyncio.wait_for(asyncio.shield(fixture.output), 5)
+            self.assertEqual(0, process.returncode, msg=stderr.decode())
+            fixture.assert_lifetime_released()
+            self.assertNotIn(b"PRIVATE", stdout + stderr)
+
+    async def test_disallowed_hello_response_stops_without_retry_or_discovery(self):
+        async with ProcessPeers() as fixture:
+            fixture.peer.response_status = 400
+            fixture.peer.response_headers = response_headers(status=400, request_id=b"request:test")
+
+            async def refuse_hello(request, body):
+                await fixture.reply(request, body)
+                return json.dumps({
+                    "type": "urn:nmr-api:problem:invalid-request", "title": "Invalid request",
+                    "status": 400, "instance": "urn:nmr-api:request:test",
+                    "request_id": "request:test", "code": "invalid_request",
+                }).encode()
+
+            fixture.peer.response_factory = refuse_hello
+            fixture.files.state.mkdir(mode=0o700)
+            process = await fixture.start()
+            stdout, stderr = await asyncio.wait_for(asyncio.shield(fixture.output), 5)
+            self.assertNotEqual(0, process.returncode)
+            self.assertEqual(["hello", "hello"], fixture.events)
+            self.assertTrue(fixture.hello_documents[0]["analysis_offerings"])
+            self.assertEqual([], fixture.hello_documents[1]["analysis_offerings"])
+            self.assertIn(b'"status": 400', stdout + stderr)
+            self.assertFalse(fixture.discovered.is_set())
+            self.assertNotIn(b"PRIVATE", stdout + stderr)
+
     async def test_required_process_routes_reach_every_http_role_without_changing_owner_settings(self):
         async with ProcessPeers() as fixture:
             original = fixture.config
             first = original.interpreter.endpoints[0]
             second = replace(first, spec=replace(first.spec, configuration_id="secondary"))
             original = replace(original, interpreter=replace(original.interpreter, endpoints=(first, second)))
+
             routed = route_provider_config(
-                original, api="/routes/api.sock", interpreter="/routes/model.sock", store="/routes/store.sock"
+                original,
+                api="/routes/api.sock",
+                interpreter="/routes/model.sock",
+                store="/routes/store.sock"
             )
+
             pairs = [
                 (original.api.http, routed.api.http, "/routes/api.sock"),
                 (original.uploads.http, routed.uploads.http, "/routes/store.sock"),
             ]
-            for old, new, socket_path in pairs:
+
+            for (old, new, socket_path) in pairs:
                 self.assertEqual(new.proxy_socket, socket_path)
+
                 for name in ("trust", "exchange_seconds", "retirement_seconds"):
                     self.assertIs(getattr(new, name), getattr(old, name))
+
                 transport = new.new_transport()
+
                 self.assertEqual(transport._proxy_socket, socket_path)
                 await transport.retire()
                 self.assertIsNone(old.proxy_socket)
+
             for field in fields(original):
                 if field.name not in ("api", "interpreter", "uploads"):
                     self.assertIs(getattr(routed, field.name), getattr(original, field.name))
+
             self.assertIs(routed.api.identity, original.api.identity)
             self.assertIs(routed.uploads.limits, original.uploads.limits)
             self.assertEqual(routed.interpreter.timeout_seconds, original.interpreter.timeout_seconds)
+
             with self.assertRaises(ValueError):
-                route_provider_config(original, api="/routes/api.sock", interpreter="relative.sock", store="/routes/store.sock")
-            for old, new in zip(original.interpreter.endpoints, routed.interpreter.endpoints, strict=True):
+                route_provider_config(
+                    original,
+                    api="/routes/api.sock",
+                    interpreter="relative.sock",
+                    store="/routes/store.sock"
+                )
+
+            for (old, new) in zip(original.interpreter.endpoints, routed.interpreter.endpoints, strict=True):
                 self.assertIs(new.spec, old.spec)
                 self.assertIs(new.trust, old.trust)
                 self.assertIsNone(old.proxy_socket)
@@ -71,28 +144,45 @@ class ForegroundProcessTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((new.request_bytes, new.response_bytes), (old.request_bytes, old.response_bytes))
 
     async def test_actual_service_waits_for_captured_model_cooldown_before_discovery(self):
-        async with ProcessPeers() as fixture, TlsPeer(
-            "success", response_status=429, response_body=b'{}',
-            response_headers=((b"content-type", b"application/json"), (b"retry-after", b"8")),
-        ) as model:
+        async with (
+            ProcessPeers() as fixture,
+            TlsPeer(
+                "success",
+                response_status=429,
+                response_body=b'{}',
+                response_headers=((b"content-type", b"application/json"), (b"retry-after", b"8")),
+            ) as model,
+        ):
             endpoint = fixture.config.interpreter.endpoints[0]
             endpoint = replace(endpoint, spec=replace(endpoint.spec, url=model.origin + "/chat"), trust=model.trust)
-            config = replace(fixture.config, interpreter=replace(
-                fixture.config.interpreter, endpoints=(endpoint,), timeout_seconds=3,
-            ))
+
+            config = replace(
+                fixture.config,
+                interpreter=replace(
+                    fixture.config.interpreter,
+                    endpoints=(endpoint,),
+                    timeout_seconds=3,
+                ),
+            )
+
             settings = capture_interpreter_settings(config)
             captured_service = settings.services[0]
             capability = SimpleNamespace(prepare_smiles=AsyncMock(), retain_interpreter_diagnostics=Mock())
             instructions = SimpleNamespace(specification_text="Prepare CCl with two conformers.")
             first = InputInterpreter(settings.new_interpreter, secrets=settings.diagnostic_secrets)
+
             try:
                 with self.assertRaises(InterpretationFailed) as rejected:
                     await first.run(instructions, capability)
             finally:
                 await first.retire()
-            self.assertGreater(captured_service.retry_seconds, 3, msg=json.dumps(
-                failure_evidence(rejected.exception, secrets=settings.diagnostic_secrets)
-            ))
+
+            self.assertGreater(
+                captured_service.retry_seconds,
+                3,
+                msg=json.dumps(failure_evidence(rejected.exception, secrets=settings.diagnostic_secrets)),
+            )
+
             self.assertEqual(429, captured_service.last_failure.response.status)
             self.assertEqual(1, len(model.requests))
             capability.prepare_smiles.assert_not_awaited()
@@ -110,28 +200,46 @@ class ForegroundProcessTests(unittest.IsolatedAsyncioTestCase):
 
             async def observe_api(request, body):
                 response = await fixture.reply(request, body)
+
                 if fixture.events[-1] == "hello":
                     hello.set()
+
                 return response
 
             fixture.peer.response_factory = observe_api
+
             fixture.files.state.mkdir(mode=0o700)
-            prediction, runner = open_fixture_prediction(fixture.root)
-            execution, artifacts = runtime_facts(fixture.models, config)
+            (prediction, runner) = open_fixture_prediction(fixture.root)
+            (execution, artifacts) = runtime_facts(fixture.models, config)
+
             try:
-                with patch.object(provider_process, "capture_interpreter_settings", return_value=settings), patch.object(
-                    provider_process, "JobService", ObservedService,
+                with (
+                    patch.object(provider_process, "capture_interpreter_settings", return_value=settings),
+                    patch.object(
+                        provider_process,
+                        "JobService",
+                        ObservedService,
+                    ),
                 ):
-                    task = asyncio.create_task(provider_process.run_provider(
-                        config, prediction=prediction, execution_identity=execution, selected_artifacts=artifacts,
-                    ))
+                    task = asyncio.create_task(
+                        provider_process.run_provider(
+                            config,
+                            prediction=prediction,
+                            execution_identity=execution,
+                            selected_artifacts=artifacts,
+                        )
+                    )
+
                     try:
                         await asyncio.wait_for(hello.wait(), 3)
                         self.assertTrue(constructed.done())
                         remaining = captured_service.retry_seconds
+
                         self.assertGreater(remaining, 0.5)
+
                         with self.assertRaises(TimeoutError):
                             await asyncio.wait_for(fixture.discovered.wait(), min(remaining / 2, 0.5))
+
                         self.assertEqual(["hello"], fixture.events)
                         await asyncio.wait_for(fixture.discovered.wait(), remaining + 3)
                         self.assertEqual(0, captured_service.retry_seconds)
@@ -140,7 +248,9 @@ class ForegroundProcessTests(unittest.IsolatedAsyncioTestCase):
                             constructed.result().set()
                         else:
                             task.cancel()
+
                         await asyncio.wait_for(asyncio.shield(task), 10)
+
                 fixture.assert_lifetime_released()
             finally:
                 runner.close()
@@ -149,8 +259,10 @@ class ForegroundProcessTests(unittest.IsolatedAsyncioTestCase):
             model.response_headers = ((b"content-type", b"application/json"),)
             model.response_body = tool_reply("recovered", "prepare_smiles", {"smiles": "CCl", "requested_count": 2})
             second = InputInterpreter(settings.new_interpreter, secrets=settings.diagnostic_secrets)
+
             try:
                 observation = json.loads(await second.run(instructions, capability))
+
                 self.assertEqual("selected", observation["outcome"])
                 self.assertIs(captured_service, settings.services[0])
                 self.assertIsNot(first._conversation, second._conversation)
@@ -164,8 +276,10 @@ class ForegroundProcessTests(unittest.IsolatedAsyncioTestCase):
             models = json.loads(fixture.models.read_bytes())
             models["dictionary"]["archive"] = {"PRIVATE_ACQUISITION": "PRIVATE_CANARY"}
             models["checkpoint_archive"]["archive"] = {"PRIVATE_ACQUISITION": "PRIVATE_CANARY"}
+
             fixture.models.write_text(json.dumps(models))
-            execution, selected = runtime_facts(fixture.models, fixture.config)
+            (execution, selected) = runtime_facts(fixture.models, fixture.config)
+
             self.assertEqual(
                 execution,
                 {
@@ -173,12 +287,19 @@ class ForegroundProcessTests(unittest.IsolatedAsyncioTestCase):
                     "prediction_declaration_sha256": hashlib.sha256(fixture.models.read_bytes()).hexdigest(),
                 },
             )
+
             self.assertEqual({"dictionary", "elements"}, set(selected))
+
             for member in (
                 selected["dictionary"],
-                *(member for pair in selected["elements"].values() for member in pair.values()),
+                *(
+                    member
+                    for pair in selected["elements"].values()
+                    for member in pair.values()
+                ),
             ):
                 self.assertEqual({"archive_sha256", "member", "size", "sha256"}, set(member))
+
             self.assertNotIn("PRIVATE", json.dumps((execution, selected)))
             self.assertEqual([], fixture.peer.requests)
             self.assertFalse(fixture.files.state.exists())
@@ -188,20 +309,29 @@ class ForegroundProcessTests(unittest.IsolatedAsyncioTestCase):
             fixture.files.state.mkdir(mode=0o700)
             process = await fixture.start()
             discovered = asyncio.create_task(fixture.discovered.wait())
+
             try:
-                finished, _pending = await asyncio.wait(
-                    (discovered, fixture.output), timeout=5, return_when=asyncio.FIRST_COMPLETED
+                (finished, _pending) = await asyncio.wait(
+                    (discovered, fixture.output),
+                    timeout=5,
+                    return_when=asyncio.FIRST_COMPLETED
                 )
+
                 if discovered not in finished:
                     detail = (
-                        fixture.output.result() if fixture.output in finished else (b"", b"Foreground did not reach discovery")
+                        fixture.output.result()
+                        if fixture.output in finished
+                        else (b"", b"Foreground did not reach discovery")
                     )
+
                     self.fail((detail[0] + detail[1]).decode()[-8192:])
             finally:
                 discovered.cancel()
                 await asyncio.gather(discovered, return_exceptions=True)
+
             process.send_signal(signal.SIGTERM)
-            stdout, stderr = await asyncio.wait_for(asyncio.shield(fixture.output), 5)
+            (stdout, stderr) = await asyncio.wait_for(asyncio.shield(fixture.output), 5)
+
             self.assertEqual(0, process.returncode, msg=stderr.decode())
             self.assertEqual(["hello", "jobs"], fixture.events[:2])
             self.assertEqual("peaks_from_mol", fixture.hello_documents[0]["analysis_offerings"][0]["analysis_kind_ref"])
@@ -217,8 +347,13 @@ class ProcessDiagnosticTests(unittest.TestCase):
             WorkerProtocolError("Scientific reply belongs to another worker allocation"),
             InputRejected("Cannot read coordinates at line 4: x, y and z must be numbers"),
         ):
-            failure = PreparationRetirementFailed((("source", OSError(errno.EIO, "PRIVATE cleanup")),), operation_failure=cause)
+            failure = PreparationRetirementFailed(
+                (("source", OSError(errno.EIO, "PRIVATE cleanup")),),
+                operation_failure=cause
+            )
+
             report = json.dumps(failure_evidence(failure, secrets=()))
+
             self.assertIn(str(cause), report)
             self.assertNotIn("PRIVATE", report)
 
@@ -231,6 +366,7 @@ class ProcessDiagnosticTests(unittest.TestCase):
         preparation = PreparationRetirementFailed((("interpreter", cancelled),), operation_failure=conversation)
         preparation.interruption_cause = previous
         report = json.dumps(failure_evidence(preparation, secrets=()))
+
         self.assertIn("endpoint_index = 0 cleanup", report)
         self.assertIn('"errno": 104', report)
         self.assertIn("interruption cause", report)
@@ -238,12 +374,17 @@ class ProcessDiagnosticTests(unittest.TestCase):
 
     def test_nested_lifecycle_api_and_independent_cleanup_survive_with_correlation_and_effects(self):
         response = HttpResponse(
-            503, ((b"x-request-id", b"request:operator-proof"), (b"x-private", b"PRIVATE_HEADER")), b"PRIVATE_BODY"
+            503,
+            ((b"x-request-id", b"request:operator-proof"), (b"x-private", b"PRIVATE_HEADER")),
+            b"PRIVATE_BODY"
         )
+
         api = ApiFailure("read live Attempt inventory", "API returned HTTP 503", response=response)
         api.attempt_mutation_may_have_committed = True
         api.cause = OSError(errno.ECONNRESET, "PRIVATE transport cause")
+
         api.add_note("api_key=PRIVATE_NOTE")
+
         primary = ExecutionFailed(
             cause=api,
             outcome=None,
@@ -251,9 +392,11 @@ class ProcessDiagnosticTests(unittest.TestCase):
             cleanup_failures=(),
             attempt=acknowledge_start(record(), admission()),
         )
+
         cleanup = OSError(errno.EIO, "PRIVATE_CLEANUP", "/PRIVATE_PATH")
         controller = ControllerFailed(primary, (cleanup,))
         rendered = json.dumps(failure_evidence(ExceptionGroup("Attempt work", [controller]), secrets=()))
+
         for useful in (
             "ControllerFailed",
             "ExecutionFailed",
@@ -264,5 +407,6 @@ class ProcessDiagnosticTests(unittest.TestCase):
             '"errno": 5',
         ):
             self.assertIn(useful, rendered)
+
         self.assertNotIn("PRIVATE", rendered)
         self.assertIn('"errno": 104', rendered)
