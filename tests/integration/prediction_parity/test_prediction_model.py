@@ -54,6 +54,7 @@ from nmrnet_inference.model import (
     predict_element,
 )
 from tools import artifacts, baseline_prepare
+from prepared_reference import reference_preparation
 
 MAX_REFERENCE_FILE_BYTES = 64 * 1024 * 1024
 MAX_PROVENANCE_BYTES = 1024 * 1024
@@ -662,13 +663,10 @@ class PreparedReferenceTensorParityTests(unittest.TestCase):
     def test_four_receipted_records_match_upstream_geometry_without_label_inputs(self):
         provenance_path = Path("/prepared/provenance.json")
         provenance_bytes = read_fixture_receipt(provenance_path)
-        provenance = json.loads(provenance_bytes)
         reference_bytes = read_fixture_receipt(Path("/input/reference-cpu-float32.json"))
         self.assertEqual(hashlib.sha256(reference_bytes).hexdigest(), EXPECTED_REFERENCE_PACKET_SHA256)
         reference_packet = json.loads(reference_bytes)
-        expected_receipt = reference_packet["evidence_identities"]["prepared_receipt"]
-        self.assertEqual(len(provenance_bytes), expected_receipt["size"])
-        self.assertEqual(hashlib.sha256(provenance_bytes).hexdigest(), expected_receipt["sha256"])
+        provenance = reference_preparation(provenance_bytes, reference_packet)
         self.assertEqual(provenance["record_id"], reference_packet["release"]["record_id"])
         self.assertEqual({"count_per_element": 2, "max_atoms": 128, "max_tokens": 130}, provenance["selection"])
         self.assertEqual(provenance["selection"], reference_packet["selection"])

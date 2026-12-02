@@ -33,15 +33,13 @@ from nmrnet_inference import model as prediction_model
 from nmrnet_inference import predict
 from nmrnet_inference.release import SelectedReleaseModels
 from tools import artifacts, baseline_model, baseline_prepare
+from prepared_reference import reference_preparation
 
 
 def reference_requests(test, reference):
     """Keep source labels in the oracle; production requests contain none."""
     receipt_bytes = read_fixture_receipt(Path("/prepared/provenance.json"))
-    identity = reference["evidence_identities"]["prepared_receipt"]
-    test.assertEqual(len(receipt_bytes), identity["size"])
-    test.assertEqual(hashlib.sha256(receipt_bytes).hexdigest(), identity["sha256"])
-    receipt = json.loads(receipt_bytes)
+    receipt = reference_preparation(receipt_bytes, reference)
     requests = []
     with tempfile.TemporaryDirectory(prefix="nmrnet-release-fixtures-") as temporary:
         for element in ("H", "C"):
@@ -170,6 +168,7 @@ class ReleasedPredictionTests(unittest.TestCase):
             "nmrnet_inference/model.py",
             "nmrnet_inference/predict.py",
             "nmrnet_inference/release.py",
+            "tests/integration/prediction_parity/prepared_reference.py",
             "tests/integration/prediction_parity/test_prediction_model.py",
             "tests/integration/prediction_parity/test_prediction_release.py",
             "tools/baseline.sh",
@@ -294,6 +293,7 @@ class ReleasedPredictionTests(unittest.TestCase):
             "nmrnet_inference/model.py",
             "nmrnet_inference/predict.py",
             "nmrnet_inference/release.py",
+            "tests/integration/prediction_parity/prepared_reference.py",
             "tests/integration/prediction_parity/test_prediction_model.py",
             "tests/integration/prediction_parity/test_prediction_release.py",
             "tools/baseline.sh",
@@ -329,7 +329,7 @@ class ReleasedPredictionTests(unittest.TestCase):
             "resource_observation_scope": "Cumulative cgroup peak immediately after the composed fixture/reuse test; later tests may increase it.",
             "reference_packet": self.reference_identity,
             "effective_model_selection": effective_selection,
-            "prepared_receipt": self.reference["evidence_identities"]["prepared_receipt"],
+            "prepared_receipt": baseline_prepare.file_identity(Path("/prepared/provenance.json")),
             "configuration_files_after_execution": {
                 name: baseline_prepare.file_identity(Path("/input") / name)
                 for name in ("prediction-models.json", "inference.lock", "unicore-source.json")
