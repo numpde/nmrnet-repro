@@ -1359,5 +1359,86 @@
       ],
       "limitation": "The tracker reports these issues for Bookworm; checker exploitability and unlisted future advisories are not established by this record."
     }
-  ]
+  ],
+  "python314_closure_update": {
+    "recorded_at": "2026-12-02T18:00:21.948978+00:00",
+    "scope": "Five missing Git runtime dependencies for the exact Python 3.14 checker base. Existing nineteen Debian pins unchanged. Authenticated catalogue and dependency-closure proof only; not a new complete advisory assessment. Checker remains offline/tool-only.",
+    "base": "docker.io/library/python:3.14.10-slim-bookworm@sha256:59f6892d5620527923071f2ae8c374f90a9208728b70ff6e72e80d75ae2dc8ff",
+    "manifest_sha256": "ea5daa62696eac74927a29092cb589bcdf2a380ba9b02d0575b23c0c12ff85a0",
+    "evidence_directory": "tmp/20261202-164201-771447_proposal/outputs/checker-debian-closure",
+    "signed_releases": [
+      {
+        "release": "deb.debian.org_debian-security_dists_bookworm-security_InRelease",
+        "sha256": "d62058b9d23619fe7fa16d0129b854d04df114f5104a19258f90eb5699acbc92",
+        "size": 34770,
+        "valid_signature_fingerprints": [
+          "ED541312A33F1128F10B1C6C54404762BBB6E853",
+          "B0CAB9266E8C3929798B3EEEBDE6D2B9216EC7A8"
+        ]
+      },
+      {
+        "release": "deb.debian.org_debian_dists_bookworm-updates_InRelease",
+        "sha256": "eccee663c31cfa4b5581da90dddf9d9d710da73b842292edf4fef0ccb371a165",
+        "size": 55403,
+        "valid_signature_fingerprints": [
+          "4CB50190207B4758A3F73A796ED0E7B82643E131",
+          "B8E5F13176D2A7A75220028078DBA3BC47EF2265"
+        ]
+      },
+      {
+        "release": "deb.debian.org_debian_dists_bookworm_InRelease",
+        "sha256": "77737fa4b34f2693e982cc9ee35736816c35a7778fc2d326cc1bbf5b301fe1aa",
+        "size": 151075,
+        "valid_signature_fingerprints": [
+          "4CB50190207B4758A3F73A796ED0E7B82643E131",
+          "B8E5F13176D2A7A75220028078DBA3BC47EF2265",
+          "4D64FEC119C2029067D6E791F8D2585B8783D481"
+        ]
+      }
+    ],
+    "authenticated_stanzas_sha256": "f9752abc92b4f9e618baf8b03ad369c6bcbeba1c8c29ccfee4ca3ae32bf8b53e",
+    "base_packages_sha256": "2d38d5de53d5f4fdfe135bd075939985b51fbce2f270a76cff013723787072f6",
+    "added_packages": [
+      {
+        "name": "libgssapi-krb5-2",
+        "version": "1.20.1-2+deb12u5",
+        "file": "libgssapi-krb5-2_1.20.1-2+deb12u5_amd64.deb",
+        "url": "https://deb.debian.org/debian/pool/main/k/krb5/libgssapi-krb5-2_1.20.1-2+deb12u5_amd64.deb",
+        "size": 135168,
+        "sha256": "d8b87aea91b956b416c01a28c44ff6228315ae3b73de40acddac3dc5043607d2"
+      },
+      {
+        "name": "libk5crypto3",
+        "version": "1.20.1-2+deb12u5",
+        "file": "libk5crypto3_1.20.1-2+deb12u5_amd64.deb",
+        "url": "https://deb.debian.org/debian/pool/main/k/krb5/libk5crypto3_1.20.1-2+deb12u5_amd64.deb",
+        "size": 79712,
+        "sha256": "7b6e47d15c5c9cdcd456137533d8308aeba608a54cec73b28bd59bfc4b54cf06"
+      },
+      {
+        "name": "libkeyutils1",
+        "version": "1.6.3-2",
+        "file": "libkeyutils1_1.6.3-2_amd64.deb",
+        "url": "https://deb.debian.org/debian/pool/main/k/keyutils/libkeyutils1_1.6.3-2_amd64.deb",
+        "size": 8808,
+        "sha256": "cfac89e6a7a54ff3c6a4f843310e25efeddaa771baeae470bd98bd588c373563"
+      },
+      {
+        "name": "libkrb5-3",
+        "version": "1.20.1-2+deb12u5",
+        "file": "libkrb5-3_1.20.1-2+deb12u5_amd64.deb",
+        "url": "https://deb.debian.org/debian/pool/main/k/krb5/libkrb5-3_1.20.1-2+deb12u5_amd64.deb",
+        "size": 332280,
+        "sha256": "c90801be09701af221b54dd502a59cb378b7284ff31e480738baca317d2f7653"
+      },
+      {
+        "name": "libkrb5support0",
+        "version": "1.20.1-2+deb12u5",
+        "file": "libkrb5support0_1.20.1-2+deb12u5_amd64.deb",
+        "url": "https://deb.debian.org/debian/pool/main/k/krb5/libkrb5support0_1.20.1-2+deb12u5_amd64.deb",
+        "size": 33212,
+        "sha256": "8b9c05f2d8d461a10d657b118f572af5bf8fd6c8f93dcef81e852c5ab0f428ab"
+      }
+    ]
+  }
 }
