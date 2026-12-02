@@ -79,7 +79,10 @@ def unguarded_sources(root):
     return [
         str(path.relative_to(root))
         for path in sorted(sources)
-        if not has_early_guard(path.read_text(), package_marker=path.name == "__init__.py")
+        if not any(
+            has_early_guard(path.read_text(), package_marker=path.name == "__init__.py", guard_module=module)
+            for module in ("tools.container_guard", "provider_core.container_guard")
+        )
     ]
 
 
@@ -103,7 +106,8 @@ class RepositoryConventionTests(unittest.TestCase):
         targets = make_targets((ROOT / "Makefile").read_text())
         self.assertTrue(targets, msg="Makefile target inventory is empty")
         for name in targets:
-            if name not in ("test", "help"):
+            # These shared runtime verbs are the same operator surface in the other providers.
+            if name not in ("test", "help", "up", "down", "config", "status", "logs"):
                 self.assertRegex(name, r"^[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)+$")
         self.assertTrue({"test/unit", "test/repository"} <= targets.keys())
         self.assertTrue({"test/unit", "test/repository"} <= set(targets["test"]))
@@ -126,6 +130,13 @@ class ConventionDetectionTests(unittest.TestCase):
     def test_canonical_guard_allows_module_documentation_and_future_import(self):
         source = '"""Worker responsibility."""\nfrom __future__ import annotations\n' + self.GUARD + "import pickle\n"
         self.assertTrue(has_early_guard(source))
+
+    def test_sdk_guard_keeps_the_same_early_import_and_call_contract(self):
+        guard = self.GUARD.replace("tools.container_guard", "provider_core.container_guard")
+        for prefix in ("", '"""SDK worker."""\nfrom __future__ import annotations\n'):
+            self.assertTrue(has_early_guard(prefix + guard, guard_module="provider_core.container_guard"))
+        for source in ("import pickle\n" + guard, guard.replace("require_container()", "require_container = lambda: None\nrequire_container()")):
+            self.assertFalse(has_early_guard(source, guard_module="provider_core.container_guard"))
 
     def test_only_empty_or_documentation_package_markers_are_exempt(self):
         for source in ("", '"""Package marker."""\n'):

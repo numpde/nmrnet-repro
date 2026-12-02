@@ -520,12 +520,17 @@ case "$1" in
             test/unit/packages|test/unit/packages/wheelhouse|test/unit/packages/images)
                 require_source_directory tools
                 require_source_directory tests
-                package_test_image=$image
+                checker_image
+                package_test_image=$checker_image_id
                 if [[ "$1" == test/unit/packages/images ]]; then
-                    checker_image
-                    package_test_image=$checker_image_id
                     command+=(--mount "type=bind,src=$repository_root/Makefile,dst=/workspace/Makefile,readonly"
                         --mount "type=bind,src=$repository_root/repository_checks,dst=/workspace/repository_checks,readonly")
+                fi
+                if [[ "$1" == test/unit/packages/wheelhouse ]]; then
+                    require_source_directory requirements
+                    require_source_directory containers/packages
+                    command+=(--mount "type=bind,src=$repository_root/requirements,dst=/workspace/requirements,readonly"
+                        --mount "type=bind,src=$repository_root/containers/packages/Dockerfile.lock,dst=/workspace/containers/packages/Dockerfile.lock,readonly")
                 fi
                 command+=(--init
                     --mount "type=bind,src=$repository_root/tools,dst=/workspace/tools,readonly"

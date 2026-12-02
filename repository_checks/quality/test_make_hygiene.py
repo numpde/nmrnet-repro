@@ -135,7 +135,8 @@ class RepositoryHygieneTest(unittest.TestCase):
 
     def test_make_scoped_targets_are_hierarchical(self) -> None:
         targets = self.make_targets(read_text(repo_path("Makefile")))
-        for target in targets - {"help", "test"}:
+        # Match the shared provider lifecycle entrypoints; other scopes stay hierarchical.
+        for target in targets - {"help", "test", "up", "down", "config", "status", "logs"}:
             with self.subTest(target=target):
                 self.assertRegex(target, r"^[a-z0-9]+(?:-[a-z0-9]+)*(?:/[a-z0-9]+(?:-[a-z0-9]+)*)+$")
 

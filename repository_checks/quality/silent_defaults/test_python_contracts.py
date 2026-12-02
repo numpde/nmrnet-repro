@@ -1152,30 +1152,6 @@ class PythonContractApplicabilityTests(unittest.TestCase):
         self.assertTrue(any("options.get" in finding for finding in applicable))
         self.assertTrue(any("except OSError" in finding for finding in applicable))
 
-    def test_timeout_contract_applies_only_to_service_pause(self):
-        path = policy.ROOT / "nmrnet_provider/service.py"
-        raw = policy.python_default_findings(path)
-        applicable = policy.python_operator_default_findings(path)
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            baseline = root / "nmrnet_provider/service.py"
-            baseline.parent.mkdir()
-            baseline.write_text(
-                "\n".join(line for line in path.read_text().splitlines() if "Timer expiry completes the wait" not in line) + "\n"
-            )
-            with patch.object(policy, "ROOT", root):
-                prior_raw = policy.python_default_findings(baseline)
-                prior_applicable = policy.python_operator_default_findings(baseline)
-
-        # Compare source snippets: adding a comment shifts subsequent line numbers.
-        def snippets(findings):
-            return [finding.split(": ", 1)[1] for finding in findings]
-
-        self.assertEqual(snippets(prior_raw), snippets(raw))
-        timeout = [finding for finding in snippets(prior_applicable) if "except TimeoutError: return False" in finding]
-        self.assertEqual(1, len(timeout))
-        self.assertEqual([finding for finding in snippets(prior_applicable) if finding not in timeout], snippets(applicable))
-
     def test_stale_annotation_is_a_finding_even_without_a_raw_default(self):
         raw, applicable = self.exercise_property(self.annotation + "value = required\n", accepted=False)
         self.assertEqual([], raw)

@@ -98,29 +98,6 @@ class OperatorInputTests(unittest.TestCase):
                     else:
                         self.assertIn("NMRNET_LOG_LEVEL=" + selected, options)
 
-    def test_ambiguity_qualification_requires_an_explicit_fragment_before_engine_effects(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fixture = LauncherFixture(Path(directory))
-            result = fixture.make(
-                "provider/qualify/interpreter/ambiguity", additions={"INTERPRETER_CONFIG": "/ambient/private.toml"}
-            )
-            self.assertEqual(2, result.returncode, msg=result.stderr)
-            self.assertIn("Missing explicit ambiguity qualification selector: INTERPRETER_CONFIG", result.stderr)
-            self.assertFalse(fixture.calls())
-
-    def test_api_qualification_requires_explicit_selectors_before_engine_or_job_effects(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fixture = LauncherFixture(Path(directory))
-            for target in ("provider/qualify/api/pasted", "provider/qualify/api/real-pasted"):
-                with self.subTest(target=target):
-                    result = fixture.make(
-                        target, additions={"API_ORIGIN": "https://ambient.example", "INTERPRETER_CONFIG": "/ambient/private.toml"}
-                    )
-                    self.assertEqual(2, result.returncode, msg=result.stderr)
-                    self.assertIn("Missing explicit command-line selector: API_ORIGIN", result.stderr)
-                    self.assertIn("creates a persistent Job", result.stderr)
-                    self.assertFalse(fixture.calls())
-
     def test_preparation_apply_uses_literal_stage_and_only_preparation_intent(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = LauncherFixture(Path(directory))

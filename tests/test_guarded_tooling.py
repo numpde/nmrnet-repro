@@ -254,6 +254,7 @@ class ToolingLauncherTests(unittest.TestCase):
             ("mol-reader", "mol"),
             ("sdf-reader", "sdf"),
             ("native-geometry-worker", "geometry_worker"),
+            ("native-smiles-worker", "smiles_worker"),
         ):
             with self.subTest(suite=suite):
                 (command,) = self.commands("container", f"test/integration/{lane}")
@@ -261,9 +262,31 @@ class ToolingLauncherTests(unittest.TestCase):
                 self.assertEqual("none", command[command.index("--network") + 1])
                 self.assertIn("--read-only", command)
                 mounts = [command[index + 1] for index, value in enumerate(command) if value == "--mount"]
-                self.assertEqual(6, len(mounts))
                 self.assertTrue(all(mount.endswith(",readonly") for mount in mounts))
-                self.assertFalse(any("wheelhouse" in mount or "docker.sock" in mount for mount in mounts))
+                self.assertFalse(any("docker.sock" in mount for mount in mounts))
+                if suite in ("geometry_worker", "smiles_worker"):
+                    self.assertEqual(8, len(mounts))
+                    self.assertIn(f"type=bind,src={self.root}/requirements/provider-core-release.json,dst=/input/provider-core-release.json,readonly", mounts)
+                    self.assertIn(f"type=bind,src={self.root}/.work/wheelhouse,dst=/wheelhouse,readonly", mounts)
+                else:
+                    self.assertEqual(6, len(mounts))
+                    self.assertFalse(any("wheelhouse" in mount for mount in mounts))
+
+    def test_wheelhouse_preparation_tests_read_the_captured_recipe_and_requirements(self):
+        (self.root / "host").mkdir()
+        (self.root / "tests").mkdir()
+        (self.root / "containers/packages").mkdir(parents=True)
+        (self.root / "containers/packages/Dockerfile.lock").write_text("FROM scratch\n")
+        (command,) = self.commands("container", "test/unit/packages/wheelhouse")
+        mounts = [command[index + 1] for index, value in enumerate(command) if value == "--mount"]
+        self.assertEqual(5, len(mounts))
+        self.assertTrue(all(mount.endswith(",readonly") for mount in mounts))
+        self.assertIn(f"type=bind,src={self.root}/requirements,dst=/workspace/requirements,readonly", mounts)
+        self.assertIn(
+            f"type=bind,src={self.root}/containers/packages/Dockerfile.lock,dst=/workspace/containers/packages/Dockerfile.lock,readonly",
+            mounts,
+        )
+        self.assertEqual("none", command[command.index("--network") + 1])
 
     def test_ambient_stage_does_not_authorize_apply(self):
         environment = {**os.environ, "STAGE": "lock.TEST"}
