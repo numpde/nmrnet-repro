@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 
 from nmrnet_provider.input_preparation import require_preparation_settings
 from nmrnet_provider.smiles import GenerationSettings
+
 from provider_core.api_config import (
     ApiConfigurationRejected,
     ApiPublicationMaterial,
@@ -30,10 +31,12 @@ from provider_core.api_config import (
     https_settings,
     https_trust,
 )
+
 from provider_core.attempt_record import RecoveryScope
 from provider_core.chat import ChatEndpointSpec, require_chat_limits
 from provider_core.delivery_client import DeliveryEndpoint
 from provider_core.ownership import LiveAttemptLimits
+from provider_core.interpreter_settings import read_interpreter_endpoints
 from provider_core.job_service import JobServicePolicy
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 from provider_core.startup_file import StartupFileRejected
@@ -74,6 +77,7 @@ class InterpreterEndpointSettings:
     def __post_init__(self):
         require_chat_limits(request_bytes=self.request_bytes, response_bytes=self.response_bytes)
         require_positive_number(self.retirement_seconds)
+
         if self.proxy_socket is not None:
             require_unix_socket_path(self.proxy_socket)
 
@@ -145,17 +149,20 @@ class ProviderConfig:
 
 def load_provider_config(path):
     """Read admitted startup files once; never discover credentials or endpoints."""
+
     return _read_provider_config(path, read_startup_file, read_api_file=read_startup_file)
 
 
 def _read_provider_config(path, read_file, *, read_api_file):
     """Use the same admission path for runtime and exact-byte offline capture."""
-    raw, document = _configuration_document(path, read_file)
+    (raw, document) = _configuration_document(path, read_file)
     digest = hashlib.sha256(raw)
+
     # Only known owner messages may cross this disclosure boundary. Raw TOML,
     # filesystem and SSL errors remain private causes instead of public text.
     try:
-        api, provider_ref, publication = _api(document["api"], read_api_file)
+        (api, provider_ref, publication) = _api(document["api"], read_api_file)
+
         return ProviderConfig(
             api,
             publication,
@@ -171,7 +178,8 @@ def _read_provider_config(path, read_file, *, read_api_file):
         raise
     except OverflowError as cause:
         raise ConfigurationRejected(
-            "configured time limits must fit the runtime's finite seconds representation.", cause=cause
+            "configured time limits must fit the runtime's finite seconds representation.",
+            cause=cause
         ) from None
     except (TypeError, ValueError) as cause:
         raise ConfigurationRejected(str(cause), cause=cause) from None
@@ -180,33 +188,38 @@ def _read_provider_config(path, read_file, *, read_api_file):
 def _configuration_document(path, read_file):
     """Decode the one existing configuration envelope for every explicit purpose."""
     raw = read_file(path, maximum_bytes=65536)
+
     try:
         document = tomllib.loads(raw.decode("utf-8"))
     except (UnicodeError, ValueError) as cause:
         raise ConfigurationRejected("configuration must be UTF-8 TOML within 65536 bytes.", cause=cause) from None
+
     _fields(
         document,
         {"api", "interpreter", "uploads", "preparation", "lifecycle", "delivery", "service"},
         "configuration",
     )
-    return raw, document
+
+    return (raw, document)
 
 
 # silent-defaults: allow-contract -- Closed tables admit no optional keys unless this schema owner supplies them.
 def _fields(document, required, label, optional=frozenset()):
-    if type(document) is not dict or not required <= document.keys() or document.keys() - required - optional:
+    if (type(document) is not dict) or (not (required <= document.keys())) or (document.keys() - required - optional):
         raise ConfigurationRejected(f"{label} must contain exactly its documented fields.")
 
 
 def _path(value, label):
-    if not isinstance(value, (str, Path)) or not str(value) or "\x00" in str(value) or not Path(value).is_absolute():
+    if not isinstance(value, (str, Path)) or not str(value) or ("\x00" in str(value)) or not Path(value).is_absolute():
         raise ConfigurationRejected(f"{label} requires an explicit absolute container path.")
+
     return Path(value)
 
 
 # silent-defaults: allow-contract -- The shared API reader protocol omits secret for public CA inputs; callers mark credentials secret=True to require private caller-owned files.
 def read_startup_file(path, *, maximum_bytes, secret=False):
     """Keep NMRNet's startup context around the shared descriptor admission."""
+
     try:
         return core_read_startup_file(path, maximum_bytes=maximum_bytes, secret=secret)
     except StartupFileRejected as failure:
@@ -233,40 +246,32 @@ def _interpreter(table, read_file, digest):
     _fields(table, {"timeout_seconds", "directory"}, "interpreter")
     directory = _path(table["directory"], "Interpreter directory")
     require_positive_number(table["timeout_seconds"])
-    try:
-        paths = sorted(path for path in directory.glob("*.toml") if not path.name.startswith("."))
-    except OSError as cause:
-        raise ConfigurationRejected("cannot enumerate interpreter endpoint files.", cause=cause) from None
-    if not paths:
-        raise ConfigurationRejected("interpreter requires at least one endpoint file.")
-    endpoints = []
-    total_bytes = 0
-    for path in paths:
-        if path.is_symlink():
-            raise ConfigurationRejected("interpreter endpoint files must not be symlinks.")
-        raw = read_file(path, maximum_bytes=65536)
+
+    def read_definition(path, *, maximum_bytes):
+        raw = read_file(path, maximum_bytes=maximum_bytes)
         name = path.name.encode("utf-8")
         digest.update(len(name).to_bytes(4, "big"))
         digest.update(name)
         digest.update(len(raw).to_bytes(8, "big"))
         digest.update(raw)
-        total_bytes += len(raw)
-        if total_bytes > 65536:
-            raise ConfigurationRejected("interpreter endpoint files exceed the total startup limit.")
-        try:
-            document = tomllib.loads(raw.decode("utf-8"))
-        except (ValueError, UnicodeError) as cause:
-            raise ConfigurationRejected("interpreter endpoint requires UTF-8 TOML.", cause=cause) from None
-        _fields(document, {"url", "model", "key_file"}, "interpreter endpoint", {"ca_file", "reasoning_effort"})
-        for field in ("key_file", "ca_file"):
-            if field in document:
-                reference = document[field]
-                if type(reference) is not str or Path(reference).name != reference or reference in {"", ".", ".."}:
-                    raise ConfigurationRejected("interpreter key and CA references must name sibling files.")
-                document[field] = str(directory / reference)
+        return raw
+
+    try:
+        definitions = read_interpreter_endpoints(directory, read_definition=read_definition)
+    except ConfigurationRejected:
+        raise
+    except (OSError, TypeError, ValueError) as cause:
+        # Parser and filesystem evidence can contain private paths or input text.
+        raise ConfigurationRejected("interpreter endpoint definitions were refused.", cause=cause) from None
+
+    endpoints = []
+    for definition in definitions:
+        _fields(
+            definition, {"configuration_id", "url", "model", "key_file"},
+            "interpreter endpoint", {"ca_file", "reasoning_effort"},
+        )
         endpoint = {
-            **document,
-            "configuration_id": path.stem,
+            **definition,
             "request_bytes": 65536,
             "response_bytes": 262144,
             "retirement_seconds": 5,
@@ -290,15 +295,20 @@ def _endpoint(table, read_file):
         "interpreter endpoint",
         {"ca_file", "reasoning_effort"},
     )
+
     raw = read_file(table["key_file"], maximum_bytes=16384, secret=True)
+
     try:
         # Allow one editor-added line ending, not arbitrary whitespace trimming.
         key = raw.removesuffix(b"\r\n") if raw.endswith(b"\r\n") else raw.removesuffix(b"\n")
+
         key = key.decode("ascii")
     except UnicodeError as cause:
         raise ConfigurationRejected(
-            "interpreter key must be header-safe ASCII with at most one final LF or CRLF.", cause=cause
+            "interpreter key must be header-safe ASCII with at most one final LF or CRLF.",
+            cause=cause
         ) from None
+
     spec = ChatEndpointSpec(
         configuration_id=table["configuration_id"],
         model=table["model"],
@@ -306,25 +316,45 @@ def _endpoint(table, read_file):
         api_key=key,
         reasoning_effort=table.get("reasoning_effort"),
     )
+
     raw_ca = None
+
     if "ca_file" in table:
         raw_ca = read_file(table["ca_file"], maximum_bytes=1048576)
-    if raw_ca is not None and type(raw_ca) is not bytes:
+
+    if (raw_ca is not None) and (type(raw_ca) is not bytes):
         raise ConfigurationRejected("interpreter CA reader must return bytes.")
+
     try:
         trust = https_trust(raw_ca, label="interpreter")
     except ApiConfigurationRejected as failure:
         raise ConfigurationRejected(str(failure), cause=failure.cause) from None
-    return InterpreterEndpointSettings(spec, trust, table["request_bytes"], table["response_bytes"], table["retirement_seconds"])
+
+    return InterpreterEndpointSettings(
+        spec,
+        trust,
+        table["request_bytes"],
+        table["response_bytes"],
+        table["retirement_seconds"]
+    )
 
 
 def _uploads(table, read_file):
     _fields(
         table,
-        {"store_origin", "per_source_bytes", "total_bytes", "requests", "seconds", "exchange_seconds", "retirement_seconds"},
+        {
+            "store_origin",
+            "per_source_bytes",
+            "total_bytes",
+            "requests",
+            "seconds",
+            "exchange_seconds",
+            "retirement_seconds",
+        },
         "Uploads",
         {"ca_file"},
     )
+
     return UploadSettings(
         require_store_origin(table["store_origin"]),
         _https(table, "Uploads", read_file),
@@ -334,8 +364,11 @@ def _uploads(table, read_file):
 
 def _preparation(table):
     _fields(
-        table, {"seed", "max_iterations", "timeout_seconds", "generation_seconds", "max_worker_calls", "seconds"}, "preparation"
+        table,
+        {"seed", "max_iterations", "timeout_seconds", "generation_seconds", "max_worker_calls", "seconds"},
+        "preparation",
     )
+
     return PreparationSettings(
         GenerationSettings(table["seed"], table["max_iterations"], table["timeout_seconds"]),
         table["generation_seconds"],
@@ -345,7 +378,12 @@ def _preparation(table):
 
 
 def _lifecycle(table, api_origin, provider_ref):
-    _fields(table, {"consumer_id", "generation_id", "lifetime_root", "maximum_control_bytes", "maximum_pending_terminal_bytes"}, "lifecycle")
+    _fields(
+        table,
+        {"consumer_id", "generation_id", "lifetime_root", "maximum_control_bytes", "maximum_pending_terminal_bytes"},
+        "lifecycle",
+    )
+
     return LifecycleSettings(
         RecoveryScope(api_origin, provider_ref, table["consumer_id"], table["generation_id"]),
         _path(table["lifetime_root"], "Provider lifetime directory"),
@@ -357,31 +395,62 @@ def _lifecycle(table, api_origin, provider_ref):
 
 def _delivery(table, api_origin, provider_ref):
     _fields(table, {"socket_path", "socket_group_id"}, "delivery")
-    return DeliverySettings(DeliveryEndpoint(
-        api_origin, provider_ref, _path(table["socket_path"], "Delivery socket"), socket_group_id=table["socket_group_id"],
-    ))
+
+    return DeliverySettings(
+        DeliveryEndpoint(
+            api_origin,
+            provider_ref,
+            _path(table["socket_path"], "Delivery socket"),
+            socket_group_id=table["socket_group_id"],
+        )
+    )
 
 
 def _service(table):
     from nmrnet_provider.source_call import NativePolicy
     from provider_core.adapters.nmr.v1.hello import hello_body
 
-    _fields(table, {"display_name", "description", "policy", "allocation_seconds", "prediction_seconds", "source_seconds"}, "service")
+    _fields(
+        table,
+        {"display_name", "description", "policy", "allocation_seconds", "prediction_seconds", "source_seconds"},
+        "service",
+    )
+
     try:
         description = (Path(__file__).with_name("about") / "hello.md").read_text(encoding="utf-8")
     except (OSError, UnicodeError) as cause:
         raise ConfigurationRejected("cannot read the packaged offering description as UTF-8.", cause=cause) from None
+
     offering = AnalysisOffering(ANALYSIS_KIND_REF, description)
+
     hello_body(display_name=table["display_name"], description=table["description"], analysis_offerings=(offering,))
-    _fields(table["policy"], {"feed_seconds", "hello_seconds", "observation_seconds",
-                              "recovery_seconds", "retry_max_seconds", "settle_seconds"}, "service.policy")
+
+    _fields(
+        table["policy"],
+        {
+            "feed_seconds",
+            "hello_seconds",
+            "observation_seconds",
+            "recovery_seconds",
+            "retry_max_seconds",
+            "settle_seconds",
+        },
+        "service.policy",
+    )
+
     policy = dict(table["policy"])
     recovery_seconds = policy.pop("recovery_seconds")
+
     require_positive_number(recovery_seconds)
     retry_max_seconds = policy.pop("retry_max_seconds")
     policy["drain_retry_seconds"] = retry_max_seconds
+
     return ServiceSettings(
-        table["display_name"], table["description"], offering,
-        JobServicePolicy(**policy), recovery_seconds, retry_max_seconds,
+        table["display_name"],
+        table["description"],
+        offering,
+        JobServicePolicy(**policy),
+        recovery_seconds,
+        retry_max_seconds,
         NativePolicy(table["allocation_seconds"], table["prediction_seconds"], table["source_seconds"]),
     )

@@ -73,7 +73,7 @@ closed tables; unknown fields fail startup:</p>
 <tr>
 <td>each endpoint</td>
 <td><code>url</code>, <code>model</code>, <code>key_file</code> in each ordered <code>interpreter.d/*.toml</code> file</td>
-<td><code>ca_file</code>, <code>reasoning_effort</code></td>
+<td><code>ca_file</code>, <code>reasoning_effort</code>. The shared SDK reads 1–4 TOML files in filename order, including hidden names, from a directory with at most 32 entries. Each definition is limited to 64 KiB; key and CA references name sibling files.</td>
 </tr>
 <tr>
 <td><code>uploads</code></td>
