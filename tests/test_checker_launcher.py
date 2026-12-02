@@ -15,9 +15,12 @@ import subprocess
 import sys
 import time
 from contextlib import suppress
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+from make.bootstrap.acquisition.tools.work import allocate_run, clean_runs, complete_run, latest_output, write_record
+from make import checker_cache
 from tests.fixtures.image_outputs import image_output, publish_image
 from tests.test_checker import CheckerDependencyFixture
 
@@ -84,10 +87,15 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
         self.write()
         self.complete()
         shutil.copyfile(self.path, self.root / "requirements/checker-dependencies.json")
-        (self.root / ".work/checker").mkdir(parents=True)
-        self.directory.rename(self.root / ".work/checker/dependencies")
-        self.directory = self.root / ".work/checker/dependencies"
         publish_image(self.root, "checker", "sha256:" + "c" * 64, "unix:///var/run/docker.sock")
+        shutil.copyfile(ROOT / "make/checker_cache.py", self.root / "make/checker_cache.py")
+        request = {"profile": "checker-dependencies", "engine": "unix:///var/run/docker.sock", "revision": "a" * 40, "dependencies": []}
+        prepared = allocate_run(self.root, "prepare", request, "dependencies.json")
+        (prepared / "outputs").mkdir()
+        self.directory.rename(prepared / "outputs/dependencies")
+        complete_run(self.root, prepared, {}, "success")
+        self.dependency_output, _facts = latest_output(self.root, "prepare", request["engine"], request["profile"])
+        self.directory = self.dependency_output.parent / "outputs/dependencies"
         (self.root / "bin/git").symlink_to(ROOT / "tests/fixtures/git_metadata.sh")
         pool = self.root / "pool"
         pool.mkdir()
@@ -174,7 +182,13 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
                 result = self.launch("download", preview=True, additions=additions)
                 self.assertEqual(2, result.returncode)
                 self.assertIn("RESUME_STAGE must name one retained", result.stderr)
-        valid = {origin: "command line", value: ".dependencies.pending-good"}
+        request = {"profile": "checker-dependencies", "engine": "unix:///var/run/docker.sock", "revision": "a" * 40, "dependencies": []}
+        pending = allocate_run(self.root, "prepare", request, "dependencies.json")
+        (pending / "outputs/.dependencies.pending-good").mkdir(parents=True)
+        (pending / "inputs/acquisition-retired").write_text("retired\n")
+        complete_run(self.root, pending, {"exit_status": 17}, "failure")
+        resume_name = pending.name.removesuffix(".in-progress") + ".failed"
+        valid = {origin: "command line", value: resume_name}
         selected = self.launch("download", preview=True, additions=valid)
         self.assertEqual(0, selected.returncode, msg=selected.stderr)
         self.assertIn("--resume-stage /output/.dependencies.pending-good", selected.stdout)
@@ -519,6 +533,9 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
         self.assertTrue((context.parent / "dependencies").is_dir())
         self.assertEqual(expected, hashlib.sha256((context / "tools/checker.py").read_bytes()).hexdigest())
         self.assertEqual("sha256:" + "d" * 64, json.loads(output.read_text())["images"][0]["id"])
+        request = json.loads((output.parent / 'inputs/request.json').read_text())
+        self.assertEqual([], request['dependencies'])
+        self.assertEqual(self.dependency_output.parent.name, request['source_run'])
         calls = self.calls()
         self.assertEqual(["run", "run", "build", "image"], [call["arguments"][0] for call in calls])
         self.assertTrue(all(not call["ambient_engine"] for call in calls))
@@ -552,7 +569,7 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
         mounts = [worker[index + 1] for index, value in enumerate(worker) if value == "--mount"]
         writable = [mount for mount in mounts if not mount.endswith(",readonly")]
         self.assertEqual(
-            [f"type=bind,src={self.root}/.work/checker,dst=/output", f"type=bind,src={self.root}/pool,dst=/wheelhouse"], writable
+            [f"type=bind,src={self.root}/tmp/20000101-000000-000000_prepare.in-progress/outputs,dst=/output", f"type=bind,src={self.root}/pool,dst=/wheelhouse"], writable
         )
         self.assertNotIn("/var/run/docker.sock", " ".join(mounts))
         self.assertEqual(before, sorted(str(path.relative_to(self.root)) for path in self.root.rglob("*")))
@@ -597,8 +614,71 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
         arguments = arguments[arguments.index("run") :]
         self.assertEqual("<mapped-owner>", arguments[arguments.index("--user") + 1])
         arguments[arguments.index("--user") + 1] = "0:0"
+        original_mount = f'type=bind,src={self.directory},dst=/dependencies,readonly'
+        check_output, _facts = latest_output(self.root, 'check', 'unix:///var/run/docker.sock', 'checker-dependencies')
+        snapshot = check_output.parent / 'inputs/dependencies'
+        invocation_snapshot = check_output.parent.with_name(check_output.parent.name + '.in-progress') / 'inputs/dependencies'
+        captured_mount = f'type=bind,src={invocation_snapshot},dst=/dependencies,readonly'
+        self.assertIn(captured_mount, call['arguments'])
+        for original in self.directory.iterdir():
+            captured = snapshot / original.name
+            self.assertEqual(original.read_bytes(), captured.read_bytes())
+            self.assertNotEqual(original.stat().st_ino, captured.stat().st_ino)
+        arguments[arguments.index(original_mount)] = captured_mount
         self.assertEqual(call["arguments"], arguments)
         self.assertEqual(1, len(self.calls()))
+
+    def test_missing_selected_dependency_snapshot_does_not_fall_back(self):
+        request = {'profile': 'checker-dependencies', 'engine': 'unix:///var/run/docker.sock', 'revision': 'a' * 40, 'dependencies': []}
+        prepared = allocate_run(self.root, 'prepare', request, 'dependencies.json')
+        (prepared / 'outputs').mkdir()
+        shutil.copytree(self.directory, prepared / 'outputs/dependencies')
+        complete_run(self.root, prepared, {}, 'success')
+        selected, _facts = latest_output(self.root, 'prepare', request['engine'], request['profile'])
+        shutil.rmtree(selected.parent)
+        consumer = allocate_run(self.root, 'check', request, 'check.json')
+        with self.assertRaises(KeyError):
+            checker_cache.snapshot(self.root, selected, consumer)
+        self.assertFalse((consumer / 'inputs/dependencies').exists())
+        self.assertTrue(self.directory.is_dir())
+        self.assertEqual([], self.calls())
+
+    def test_resume_refuses_unconfirmed_retirement_without_allocating_a_retry(self):
+        request = {'profile': 'checker-dependencies', 'engine': 'unix:///var/run/docker.sock', 'revision': 'a' * 40, 'dependencies': []}
+        source = allocate_run(self.root, 'prepare', request, 'dependencies.json')
+        (source / 'outputs/.dependencies.pending-original').mkdir(parents=True)
+        before = sorted(path.name for path in (self.root / 'tmp').iterdir())
+        with self.assertRaises(FileNotFoundError):
+            checker_cache.begin(self.root, request['engine'], request['revision'], str(self.root / 'pool'), source.name)
+        self.assertEqual(before, sorted(path.name for path in (self.root / 'tmp').iterdir()))
+        self.assertEqual([], self.calls())
+
+    def test_resume_copies_retired_pending_payload_and_preserves_original(self):
+        request = {'profile': 'checker-dependencies', 'engine': 'unix:///var/run/docker.sock', 'revision': 'a' * 40, 'dependencies': []}
+        source = allocate_run(self.root, 'prepare', request, 'dependencies.json')
+        pending = source / 'outputs/.dependencies.pending-original'
+        pending.mkdir(parents=True)
+        (pending / 'partial').write_bytes(b'original partial bytes')
+        (source / 'inputs/acquisition-retired').write_text('retired\n')
+        complete_run(self.root, source, {'exit_status': 17}, 'failure')
+        original = source.with_name(source.name.removesuffix('.in-progress') + '.failed')
+        retry, leaf = checker_cache.begin(self.root, request['engine'], request['revision'], str(self.root / 'pool'), original.name)
+        self.assertEqual('.dependencies.pending-original', leaf)
+        previous = original / 'outputs' / leaf / 'partial'
+        copied = retry / 'outputs' / leaf / 'partial'
+        self.assertEqual(b'original partial bytes', copied.read_bytes())
+        self.assertEqual(b'original partial bytes', previous.read_bytes())
+        self.assertNotEqual(previous.stat().st_ino, copied.stat().st_ino)
+        retry_request = json.loads((retry / 'inputs/request.json').read_text())
+        self.assertEqual([], retry_request['dependencies'])
+        self.assertEqual(original.name, retry_request['source_run'])
+        facts = json.loads((original / 'dependencies.json').read_text())
+        facts['completed_at'] = (datetime.now(UTC) - timedelta(days=31)).isoformat()
+        write_record(original / 'dependencies.json', facts)
+        clean_runs(self.root)
+        self.assertFalse(original.exists())
+        self.assertEqual(b'original partial bytes', copied.read_bytes())
+        self.assertEqual([], self.calls())
 
     def test_check_preserves_native_status_and_streams(self):
         expected = hashlib.sha256((self.root / "requirements/checker-dependencies.json").read_bytes()).hexdigest() + "\n"

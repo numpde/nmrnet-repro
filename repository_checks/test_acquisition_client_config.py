@@ -843,15 +843,69 @@ class AcquisitionClientTests(unittest.TestCase):
         self.assertEqual(result.stderr.encode(), report.read_bytes())
 
     def _checker_inputs(self):
-        # Download hands its supported PID to the same real controller exercised
-        # above; these additional checker inputs need fixture copies.
+        # The checker joins the same real controller through the native owner;
+        # these additional inputs belong to its isolated checkout.
         for name in (
             "tools/checker.sh",
             "tools/checker.py",
             "tools/checker_acquisition.py",
             "requirements/checker-dependencies.json",
+            "make/checker_cache.py",
         ):
             (self.root / name).write_bytes((ROOT / name).read_bytes())
+
+    def _admit_checker_client(self, process, identifier):
+        group = os.getpgid(identifier)
+        ancestor = identifier
+        owner = None
+        while ancestor != process.pid:
+            parent = Path('/proc', str(ancestor))
+            command = (parent / 'cmdline').read_bytes().split(b'\0')
+            if command[:2] == [b'bash', os.fsencode(self.root / 'tools/acquisition_run.sh')]:
+                owner = ancestor
+                self.assertEqual(b'--retired-receipt', command[2])
+                self.assertEqual([b'--image', self.worker_image.encode(), b'--'], command[4:7])
+            status_fields = (parent / 'status').read_text().splitlines()
+            ancestor = int(next(line.split()[1] for line in status_fields if line.startswith('PPid:')))
+            self.assertGreater(ancestor, 1, msg='Native acquisition client escaped the checker owner ancestry')
+        self.assertIsNotNone(owner)
+        outer = os.getpgid(owner)
+        self.assertIsNotNone(self._anchor(outer, process.pid))
+        self.observed.setdefault(process.pid, set()).add(outer)
+        arguments = Path('/proc', str(group), 'cmdline').read_bytes().split(b'\0')
+        self.assertEqual(process.pid, os.getsid(group))
+        self.assertEqual([b'bash', b'-c'], arguments[:2])
+        self.assertIn(b'receipt=$1 parent=$2 budget=$3 timed_program=$4 deadline_signal=$5 grace=$6; shift 6', arguments[2])
+        self.assertEqual(str(owner).encode(), arguments[5])
+        group_start = Path('/proc', str(group), 'stat').read_text().rsplit(')', 1)[1].split()[19]
+        owner_start = Path('/proc', str(owner), 'stat').read_text().rsplit(')', 1)[1].split()[19]
+        caller_start = Path('/proc', str(process.pid), 'stat').read_text().rsplit(')', 1)[1].split()[19]
+        self.addCleanup(self._rescue_checker_anchor, process, group, owner, group_start, owner_start, caller_start, arguments)
+        return group
+
+    def _rescue_checker_anchor(self, process, group, owner, group_start, owner_start, caller_start, arguments):
+        try:
+            current_group = Path('/proc', str(group), 'stat').read_text().rsplit(')', 1)[1].split()[19]
+            if current_group != group_start or os.getsid(group) != process.pid:
+                return
+            for identifier, started in ((owner, owner_start), (process.pid, caller_start)):
+                identity = Path('/proc', str(identifier), 'stat')
+                if identity.exists() and identity.read_text().rsplit(')', 1)[1].split()[19] != started:
+                    return
+            if Path('/proc', str(group), 'cmdline').read_bytes().split(b'\0') != arguments:
+                return
+            os.killpg(group, signal.SIGKILL)
+            deadline = time.monotonic() + 3
+            while True:
+                try:
+                    os.killpg(group, 0)
+                except ProcessLookupError:
+                    break
+                self.assertLess(time.monotonic(), deadline, msg='Observed checker SDK group survived bounded rescue')
+                time.sleep(0.01)
+            self.retained.add(Path(arguments[4].decode()).parent)
+        except (FileNotFoundError, ProcessLookupError):
+            return
 
     def test_scope_checker_sighup_before_stderr_drain(self):
         self._scope_checker_signal(signal.SIGHUP, 129)
@@ -868,20 +922,19 @@ class AcquisitionClientTests(unittest.TestCase):
         process, descriptor, prefill = self._start_command(
             command, {"NMRNET_FAKE_ACQUISITION_SCOPE": "1", "NMRNET_FAKE_HOLD_ATTACH": "1"}, full_stderr=True
         )
-        client = self._observe_client(process, self.root / "attach-ready")
-        group = os.getpgid(client)
+        ready = self.root / 'attach-ready'
+        deadline = time.monotonic() + 15
+        while not ready.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertTrue(ready.exists(), msg='Checker acquisition client did not reach attach')
+        client = int(ready.read_text().splitlines()[-1])
+        group = self._admit_checker_client(process, client)
         arguments = Path("/proc", str(process.pid), "cmdline").read_bytes().split(b"\0")
         self.assertEqual(
             [
-                b"bash",
-                os.fsencode(self.root / "tools/acquisition_run.sh"),
-                b"--success-note",
-                b"\nNext, verify the checker dependencies offline:\n  make checks/dependencies/check",
-                b"--image",
-                self.worker_image.encode(),
-                b"--",
+                b"bash", os.fsencode(self.root / "tools/checker.sh"), b"download",
             ],
-            arguments[:7],
+            arguments[:3],
         )
         worker_cid = Path((self.root / "worker-cid-path").read_text())
         scratch = worker_cid.parent.parent
@@ -898,10 +951,13 @@ class AcquisitionClientTests(unittest.TestCase):
         self.assertEqual({}, json.loads((self.root / "acquisition-containers.json").read_text()))
         self.assertFalse(scratch.exists())
         self.assertTrue(all(not Path(call["client_config"]["path"]).parent.exists() for call in calls))
+        retained = list((self.root / 'tmp').glob('*_prepare.in-progress'))
+        self.assertEqual(1, len(retained))
+        self.assertFalse((retained[0] / 'dependencies.json').exists())
 
     def test_checker_download_preserves_ordinary_worker_signal_numbers(self):
         self._checker_inputs()
-        for status in (130, 143):
+        for status in (129, 130, 143):
             with self.subTest(status=status):
                 before_calls = len(self.fixture.calls())
                 result = self.fixture.run(
@@ -926,6 +982,87 @@ class AcquisitionClientTests(unittest.TestCase):
                 )
                 for call in calls:
                     self.assertFalse(Path(call["client_config"]["path"]).parent.exists())
+                failures = [path for path in (self.root / 'tmp').glob('*_prepare.failed')
+                            if json.loads((path / 'dependencies.json').read_text())['exit_status'] == status]
+                self.assertEqual(1, len(failures))
+                self.assertEqual('retired\n', (failures[0] / 'inputs/acquisition-retired').read_text())
+
+    def test_checker_download_records_settled_failure_and_retains_its_evidence(self):
+        self._checker_inputs()
+        result = self.fixture.run(
+            'checker.sh', 'download',
+            additions=self.environment | {'NMRNET_FAKE_ACQUISITION_SCOPE': '1', 'NMRNET_FAKE_WORKER_STATUS': '17'},
+        )
+        self.assertEqual(17, result.returncode, msg=result.stderr)
+        failed = list((self.root / 'tmp').glob('*_prepare.failed'))
+        self.assertEqual(1, len(failed))
+        self.assertEqual('retired\n', (failed[0] / 'inputs/acquisition-retired').read_text())
+        facts = json.loads((failed[0] / 'dependencies.json').read_text())
+        self.assertEqual('failure', facts['outcome'])
+        self.assertEqual(17, facts['exit_status'])
+        self.assertEqual({}, json.loads((self.root / 'acquisition-containers.json').read_text()))
+
+    def test_checker_cancellation_waits_for_held_sdk_cleanup(self):
+        """A retired-engine receipt cannot replace controller cleanup completion."""
+        self._checker_inputs()
+        self._intercept('rm')
+        process, _descriptor, _prefill = self._start_command(
+            ['bash', str(self.root / 'tools/checker.sh'), 'download'],
+            {'NMRNET_FAKE_ACQUISITION_SCOPE': '1', 'NMRNET_FAKE_WORKER_STATUS': '17',
+             'NMRNET_ACQUISITION_RM_FAULT': 'hold'},
+            full_stderr=False,
+        )
+        ready = self.root / 'client-cleanup-ready.json'
+        release = self.root / 'client-cleanup-release'
+        try:
+            deadline = time.monotonic() + 15
+            while not ready.exists() and time.monotonic() < deadline:
+                time.sleep(0.01)
+            self.assertTrue(ready.exists(), msg='Checker acquisition did not enter SDK client cleanup')
+            removing = json.loads(ready.read_text())
+            configuration = Path(self.fixture.calls()[-1]['client_config']['path']).parent
+            self.assertEqual(str(configuration), removing['directory'])
+            command = Path('/proc', str(removing['pid']), 'cmdline').read_bytes().split(b'\0')
+            self.assertEqual([os.fsencode(self.root / 'bin/rm'), b'-rf', b'--', os.fsencode(configuration)], command[-5:-1])
+            status_fields = Path('/proc', str(removing['pid']), 'status').read_text().splitlines()
+            parent = int(next(line.split()[1] for line in status_fields if line.startswith('PPid:')))
+            self.assertEqual(removing['owner'], parent)
+            owner = Path('/proc', str(removing['owner']), 'cmdline').read_bytes().split(b'\0')
+            self.assertEqual([b'bash', os.fsencode(self.root / 'tools/acquisition_run.sh')], owner[:2])
+            group = os.getpgid(removing['pid'])
+            self.assertEqual(group, os.getpgid(removing['owner']))
+            self.assertIsNotNone(self._anchor(group, process.pid))
+            self.observed.setdefault(process.pid, set()).add(group)
+            removal_start = Path('/proc', str(removing['pid']), 'stat').read_text().rsplit(')', 1)[1].split()[19]
+            owner_start = Path('/proc', str(removing['owner']), 'stat').read_text().rsplit(')', 1)[1].split()[19]
+            retained = list((self.root / 'tmp').glob('*_prepare.in-progress'))
+            self.assertEqual(1, len(retained))
+            run = retained[0]
+            process.send_signal(signal.SIGTERM)
+            held_until = time.monotonic() + 2.2
+            while time.monotonic() < held_until:
+                self.assertIsNone(os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG))
+                self.assertTrue(Path('/proc', str(removing['pid'])).exists())
+                self.assertEqual(removal_start, Path('/proc', str(removing['pid']), 'stat').read_text().rsplit(')', 1)[1].split()[19])
+                self.assertEqual(owner_start, Path('/proc', str(removing['owner']), 'stat').read_text().rsplit(')', 1)[1].split()[19])
+                self.assertEqual('retired\n', (run / 'inputs/acquisition-retired').read_text())
+                self.assertFalse((run / 'dependencies.json').exists())
+                time.sleep(0.02)
+            release.write_text('release\n')
+            stdout, stderr = process.communicate(timeout=10)
+            self.assertEqual(143, process.returncode, msg=stderr.decode())
+            self.assertEqual(b'', stdout)
+            self.assertEqual('retired\n', (run / 'inputs/acquisition-retired').read_text())
+            self.assertFalse((run / 'dependencies.json').exists())
+            self.assertFalse(list((self.root / 'tmp').glob('*_prepare.failed')))
+            self.assertEqual({}, json.loads((self.root / 'acquisition-containers.json').read_text()))
+            self.assertTrue(all(not Path(call['client_config']['path']).parent.exists() for call in self.fixture.calls()))
+        finally:
+            if not release.exists():
+                release.write_text('release\n')
+            if process.returncode is None:
+                process.communicate(timeout=10)
+            self._remember()
 
     def test_checker_download_print_preserves_worker_request_without_effects(self):
         self._checker_inputs()
@@ -994,7 +1131,7 @@ class AcquisitionClientTests(unittest.TestCase):
                 "--mount",
                 f"type=bind,src={self.root}/requirements/wheelhouse-tool-assets.in,dst=/input/stream-assets.in,readonly",
                 "--mount",
-                f"type=bind,src={self.root}/.work/checker,dst=/output",
+                f"type=bind,src={self.root}/tmp/20000101-000000-000000_prepare.in-progress/outputs,dst=/output",
                 "--mount",
                 f"type=bind,src={self.root}/.work/wheelhouse,dst=/wheelhouse",
             ],
@@ -1022,7 +1159,7 @@ class AcquisitionClientTests(unittest.TestCase):
             ],
             worker[separator + 1 :],
         )
-        self.assertIn(f"type=bind,src={self.root}/.work/checker,dst=/output", worker)
+        self.assertIn(f"type=bind,src={self.root}/tmp/20000101-000000-000000_prepare.in-progress/outputs,dst=/output", worker)
         for name, target in (
             ("checker.py", "/workspace/tools/checker.py"),
             ("checker_acquisition.py", "/workspace/tools/checker_acquisition.py"),
@@ -1102,6 +1239,17 @@ def fake_command(name):
     if name == "rm":
         if arguments[:2] == ["-rf", "--"] and destination.name.startswith("nmrnet-docker-client."):
             fault = os.environ["NMRNET_ACQUISITION_RM_FAULT"]
+            if fault == 'hold':
+                ready = root / 'client-cleanup-ready.json'
+                pending = ready.with_suffix('.pending')
+                pending.write_text(json.dumps({'pid': os.getpid(), 'owner': os.getppid(), 'directory': str(destination)}))
+                pending.replace(ready)
+                release = root / 'client-cleanup-release'
+                while not release.exists():
+                    time.sleep(0.01)
+                if release.is_symlink() or release.read_bytes() != b'release\n':
+                    return 97
+                os.execv('/bin/rm', ['rm', *arguments])
             if fault == "delete":
                 subprocess.run(["/bin/rm", *arguments], check=True)
             elif fault != "retain":

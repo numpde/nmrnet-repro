@@ -27,12 +27,6 @@ if [[ "$repository_root" == *','* || "$repository_root" == *$'\n'* || "$reposito
     printf '%s\n' 'Checker preparation cannot use a repository path containing commas or line breaks.' >&2
     exit 2
 fi
-for directory in "$repository_root/.work" "$repository_root/.work/checker"; do
-    if [[ -L "$directory" || ( -e "$directory" && ( ! -d "$directory" || "$(stat -c '%u' "$directory")" != "$caller_uid" ) ) ]]; then
-        printf '%s\n' 'Checker preparation requires owned directories without symlinks.' >&2
-        exit 2
-    fi
-done
 for directory in tools requirements containers containers/checker; do
     if [[ ! -d "$repository_root/$directory" || -L "$repository_root/$directory" ]]; then
         printf '%s\n' 'Checker source inputs require regular parent directories without symlinks.' >&2
@@ -44,20 +38,17 @@ if [[ ! -f "$declaration" || -L "$declaration" ]]; then
     printf '%s\n' 'Checker preparation requires the reviewed requirements/checker-dependencies.json declaration.' >&2
     exit 2
 fi
-readonly dependencies="$repository_root/.work/checker/dependencies"
+checker_cache() {
+    PYTHONPATH="$repository_root" python3 -B -m make.checker_cache --root "$repository_root" "$@"
+}
 resume_arguments=()
+resume_run=
 if [[ -v NMRNET_CHECKER_RESUME_STAGE_INPUT_ORIGIN && $NMRNET_CHECKER_RESUME_STAGE_INPUT_ORIGIN == 'command line' ]]; then
-    if [[ $1 != download || ! -v NMRNET_CHECKER_RESUME_STAGE_INPUT || ! $NMRNET_CHECKER_RESUME_STAGE_INPUT =~ ^\.dependencies\.pending-[[:alnum:]_]+$ ]]; then
-        printf '%s\n' 'RESUME_STAGE must name one retained .dependencies.pending-... directory for checker download.' >&2
+    if [[ $1 != download || ! -v NMRNET_CHECKER_RESUME_STAGE_INPUT || ! $NMRNET_CHECKER_RESUME_STAGE_INPUT =~ ^[0-9]{8}-[0-9]{6}-[0-9]{6}_prepare(\.in-progress|\.failed)?$ ]]; then
+        printf '%s\n' 'RESUME_STAGE must name one retained dated checker preparation run for checker download.' >&2
         exit 2
     fi
-    resume_stage=$NMRNET_CHECKER_RESUME_STAGE_INPUT
-    resume_path="$repository_root/.work/checker/$resume_stage"
-    if ! "$print_command" && [[ ! -d $resume_path || -L $resume_path || $(stat -c %u -- "$resume_path") != "$caller_uid" ]]; then
-        printf '%s\n' 'Cannot resume checker dependencies: select a retained caller-owned directory without a symlink.' >&2
-        exit 2
-    fi
-    resume_arguments=(--resume-stage "/output/$resume_stage")
+    resume_run=$NMRNET_CHECKER_RESUME_STAGE_INPUT
 fi
 source "$repository_root/tools/wheelhouse_path.sh"
 select_wheelhouse
@@ -74,9 +65,9 @@ else
     require_wheelhouse_pool
     if ! "$print_command"; then lock_wheelhouse shared; fi
 fi
-if [[ $1 == build ]] && ! "$print_command"; then
+if ! "$print_command"; then
     source "$repository_root/tools/image_lifecycle.sh"
-    image_lifecycle_lock shared
+    if [[ $1 == download ]]; then image_lifecycle_lock exclusive; else image_lifecycle_lock shared; fi
 fi
 run() {
     if "$print_command"; then printf '%q ' "$@"; printf '\n'; else "$@"; fi
@@ -93,32 +84,6 @@ tool_mounts=(--mount "type=bind,src=$repository_root/tools/checker.py,dst=/works
     --mount "type=bind,src=$declaration,dst=/input/dependencies.json,readonly"
     --mount "type=bind,src=$repository_root/requirements/wheelhouse-acquirer-assets.in,dst=/input/tool-assets.in,readonly"
     --mount "type=bind,src=$repository_root/requirements/wheelhouse-tool-assets.in,dst=/input/stream-assets.in,readonly")
-if [[ "$1" == download ]]; then
-    source "$repository_root/tools/acquisition_interface.sh"
-    select_acquisition_interface
-    if ! "$print_command"; then mkdir -p -m 700 -- "$repository_root/.work/checker"; fi
-    proxy_command=(bash "$repository_root/tools/acquisition_run.sh")
-    if "$print_command"; then proxy_command+=(--print); fi
-    online_worker=("${worker[@]}")
-    for index in "${!online_worker[@]}"; do
-        if [[ ${online_worker[index]} == --user ]]; then
-            unset 'online_worker[index]' 'online_worker[index+1]'
-            break
-        fi
-    done
-    download_command=("${proxy_command[@]}" --success-note $'\nNext, verify the checker dependencies offline:\n  make checks/dependencies/check' --image "$base" -- "${online_worker[@]}" "${tool_mounts[@]}"
-        --mount "type=bind,src=$repository_root/.work/checker,dst=/output"
-        --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse"
-        -- python3 -B -m tools.checker download --declaration /input/dependencies.json
-        --directory /output/dependencies --base "$base" --wheelhouse /wheelhouse --tool-assets /input/tool-assets.in --stream-assets /input/stream-assets.in "${resume_arguments[@]}")
-    # No checker client exists yet. Transfer the supported PID so a directed
-    # signal reaches the acquisition owner and its cleanup, without a wrapper.
-    exec "${download_command[@]}"
-fi
-if [[ ! -d "$dependencies" || -L "$dependencies" ]]; then
-    printf '%s\n' 'Checker preparation requires acquired dependencies; run the explicit interface-bound download target first.' >&2
-    exit 2
-fi
 source "$repository_root/tools/docker_client.sh"
 source "$repository_root/tools/inference_native.sh"
 docker_client_directory=
@@ -183,6 +148,59 @@ trap cleanup EXIT
 trap 'caller_cancellation=129; exit 129' HUP
 trap 'caller_cancellation=130; exit 130' INT
 trap 'caller_cancellation=143; exit 143' TERM
+if [[ "$1" == download ]]; then
+    source "$repository_root/tools/acquisition_interface.sh"
+    select_acquisition_interface
+    if "$print_command"; then
+        cache_run="$repository_root/tmp/20000101-000000-000000_prepare.in-progress"
+        if [[ -n $resume_run ]]; then
+            pending=$(checker_cache resume --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --name "$resume_run")
+            if [[ -n $pending ]]; then resume_arguments=(--resume-stage "/output/$pending"); fi
+        fi
+    else
+        source "$repository_root/tools/git_metadata.sh"
+        revision=$(repository_git -C "$repository_root" rev-parse --verify 'HEAD^{commit}')
+        cache_arguments=(begin --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --revision "$revision" --wheelhouse "$wheelhouse_directory")
+        if [[ -n $resume_run ]]; then cache_arguments+=(--resume "$resume_run"); fi
+        cache_paths=$(checker_cache "${cache_arguments[@]}")
+        mapfile -t cache_paths <<< "$cache_paths"
+        cache_run=${cache_paths[0]}
+        if [[ -n ${cache_paths[1]-} ]]; then resume_arguments=(--resume-stage "/output/${cache_paths[1]}"); fi
+    fi
+    proxy_command=(bash "$repository_root/tools/acquisition_run.sh")
+    if "$print_command"; then proxy_command+=(--print); fi
+    online_worker=("${worker[@]}")
+    for index in "${!online_worker[@]}"; do
+        if [[ ${online_worker[index]} == --user ]]; then
+            unset 'online_worker[index]' 'online_worker[index+1]'
+            break
+        fi
+    done
+    download_command=("${proxy_command[@]}" --retired-receipt "$cache_run/inputs/acquisition-retired" --image "$base" -- "${online_worker[@]}" "${tool_mounts[@]}"
+        --mount "type=bind,src=$cache_run/outputs,dst=/output"
+        --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse"
+        -- python3 -B -m tools.checker download --declaration /input/dependencies.json
+        --directory /output/dependencies --base "$base" --wheelhouse /wheelhouse --tool-assets /input/tool-assets.in --stream-assets /input/stream-assets.in "${resume_arguments[@]}")
+    if "$print_command"; then "${download_command[@]}"; exit; fi
+    if controller_native 'checker dependency acquisition' untimed stdio "${download_command[@]}"; then acquisition_status=0; else acquisition_status=$?; fi
+    if "$inference_retirement_confirmed" && [[ $inference_cancellation_status == 0 && $caller_cancellation == 0 \
+        && -f $cache_run/inputs/acquisition-retired && ! -L $cache_run/inputs/acquisition-retired ]] \
+        && cmp -s -- "$cache_run/inputs/acquisition-retired" <(printf 'retired\n'); then
+        if [[ $acquisition_status == 0 ]]; then
+            checker_cache publish --run "$cache_run"
+            next_actions=$'\nNext, verify the checker dependencies offline:\n  make checks/dependencies/check'
+        else
+            python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" fail "$cache_run" --exit-status "$acquisition_status"
+        fi
+    elif [[ $acquisition_status == 0 ]]; then
+        printf -v inference_diagnostic '%sChecker dependencies were not published: acquisition retirement is unconfirmed; retain %q.\n' \
+            "$inference_diagnostic" "$cache_run"
+        acquisition_status=2
+    fi
+    exit "$acquisition_status"
+fi
+selected_dependencies=$(checker_cache select --engine "$NMRNET_DOCKER_ENDPOINT_INPUT")
+dependencies="$(dirname -- "$selected_dependencies")/outputs/dependencies"
 if "$print_command"; then docker_client_prepare print || { printf '%s' "$docker_client_diagnostic" >&2; exit 2; }
 elif docker_client_prepare run; then :
 else
@@ -190,11 +208,14 @@ else
     inference_diagnostic+=$docker_client_diagnostic
     exit "$preparation_status"
 fi
-if [[ $1 == build ]] && ! "$print_command"; then
+if ! "$print_command"; then
     source "$repository_root/tools/git_metadata.sh"
     revision=$(repository_git -C "$repository_root" rev-parse --verify 'HEAD^{commit}')
-    image_run=$(python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" begin --operation build --profile checker \
-        --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --revision "$revision" --output images.json --wheelhouse "$wheelhouse_directory")
+    operation=build; profile=checker; output=images.json
+    if [[ $1 == check ]]; then operation=check; profile=checker-dependencies; output=check.json; fi
+    image_run=$(python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" begin --operation "$operation" --profile "$profile" \
+        --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --revision "$revision" --output "$output" --wheelhouse "$wheelhouse_directory")
+    dependencies=$(checker_cache snapshot --selected "$selected_dependencies" --run "$image_run")
     capture="$image_run/inputs/build"
     mkdir -m 700 -- "$capture"
 fi
@@ -215,6 +236,7 @@ verify=("${engine[@]}" run --rm --network none "${worker[@]}" "${tool_mounts[@]}
 if [[ "$1" == check ]]; then
     if "$print_command"; then run "${verify[@]}"; else
         inference_native 'checker dependency verification' "$dependency_check_seconds" stdio "${verify[@]}"
+        checker_cache checked --run "$image_run"
         next_actions=$'\nNext, build the repository checker image:\n  make build PROFILE=checker'
     fi
     exit
