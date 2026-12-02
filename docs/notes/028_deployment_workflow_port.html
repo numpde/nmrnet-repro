@@ -217,5 +217,21 @@ instead of choosing a terminal Job failure. Within that former size limit,
 SDK snapshot bounds still apply. Lossless publication of such histories remains
 deferred; there is no chunking adapter, second diagnostic serializer or claim
 that an unmarked root snapshot proves complete nested evidence.</p>
+<h2>Current local SDK deployment — 2 December 2026</h2>
+<p>This acceptance supersedes the historical unactivated lifetime and missing
+readiness statements above. The fw deployment now runs Python 3.14.10 and SDK
+0.12.3 in all five roles. The API accepted its Hello at 18:24:33.565253 UTC;
+configured health checks passed and restart counts were zero at acceptance.</p>
+<p>The installed CPU candidate passed five released-model parity checks and an
+exact checkpoint-state check without changing model bytes, reference values or
+tolerances. The final binding passed 256 SDK integration tests. It uses shared
+InterpreterSettings and the SDK pre-START delay callback. A dedicated consumer
+429/cooldown/recovery witness is still separate from those startup and integration
+claims. Bounded diagnostic-history limitations above remain open.</p>
+<p>Local evidence is retained in
+<code>tmp/20261202-182357-166194_deployment</code> and the qualification index at
+<code>tmp/20261202-164201-771447_proposal/outputs/candidate-checks.json</code>.
+The prior image IDs were unavailable to image inspection before replacement;
+rollback-image retention is not claimed. ProArt work is deferred.</p>
 </main></body>
 </html>
