@@ -23,6 +23,7 @@ from provider_core.job_service import HostFailurePolicy, JobOffering, JobService
 from provider_core.lifetime import ProviderLifetime
 from provider_core.provider_clients import ProviderClients
 from provider_core.response_json import ResponseRejected, read_document
+from provider_core.transport import require_unix_socket_path
 
 from nmrnet_provider.config import ConfigurationRejected, load_provider_config, read_startup_file
 from nmrnet_provider.process_reports import failure_evidence
@@ -60,6 +61,7 @@ def route_provider_config(config, *, api, interpreter, store):
         raise ConfigurationRejected("all foreground HTTP roles require an explicit Unix proxy socket.")
 
     try:
+        require_unix_socket_path(interpreter)
         return replace(
             config,
             api=replace(config.api, http=replace(config.api.http, proxy_socket=api)),

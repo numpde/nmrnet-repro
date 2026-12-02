@@ -13,41 +13,33 @@ from nmrnet_provider.interpreter import InputInterpreter
 from nmrnet_provider.smiles_client import SmilesClient
 from nmrnet_provider.source_call import execution_settings
 from provider_core.api import ProviderAPI
-from provider_core.chat import ChatEndpointFactory
-from provider_core.interpreter import ProseService
 from provider_core.interpreter_settings import InterpreterSettings
 from provider_core.uploads import JobUploads, UploadRecovery
 
 
 def capture_interpreter_settings(config):
-    """Capture routed endpoint owners once; create one managed conversation per Job."""
-    # repo-check: allow-tuple-generator -- SDK Interpreter requires a nonempty tuple of factories; captured services preserve retry state across Jobs; proof=tests/integration/provider_core/normative/test_nmrnet_runtime.py::ConfiguredRuntimeTests.test_each_job_reuses_captured_services_with_its_own_input_owners
-    services = tuple(
-        ProseService(
-            ChatEndpointFactory(
-                spec=endpoint.spec,
-                trust=endpoint.trust,
-                proxy_socket=endpoint.proxy_socket,
-                retirement_seconds=endpoint.retirement_seconds,
-                request_bytes=endpoint.request_bytes,
-                response_bytes=endpoint.response_bytes,
-            )
+    """Share captured SDK factories across Jobs, with a fresh conversation per Job."""
+    factories = config.interpreter.endpoints
+    policy = {
+        "interpretation_budget_seconds": config.interpreter.timeout_seconds,
+        "reject_combined_messages_and_tools_over_bytes": min(factory.context_bytes for factory in factories),
+        "end_model_visit_after_turns": 12,
+        "end_model_visit_after_rejections": 3,
+        "total_http_attempts_per_turn": 2,
+        "connection_timeout_seconds": 10,
+        "retain_history_up_to_bytes": 1024 * 1024,
+        "retain_history_up_to_records": 48,
+    }
+    # As in SDK from_config, admit each routed carrier without starting I/O.
+    for factory in factories:
+        factory(
+            exchange_seconds=policy["interpretation_budget_seconds"],
+            connect_seconds=policy["connection_timeout_seconds"],
         )
-        for endpoint in config.interpreter.endpoints
-    )
     return InterpreterSettings(
-        services,
-        policy={
-            "interpretation_budget_seconds": config.interpreter.timeout_seconds,
-            "reject_combined_messages_and_tools_over_bytes": min(service.context_bytes for service in services),
-            "end_model_visit_after_turns": 12,
-            "end_model_visit_after_rejections": 3,
-            "total_http_attempts_per_turn": 2,
-            "connection_timeout_seconds": 10,
-            "retain_history_up_to_bytes": 1024 * 1024,
-            "retain_history_up_to_records": 48,
-        },
-        secrets=tuple(endpoint.spec.api_key for endpoint in config.interpreter.endpoints),
+        factories,
+        policy=policy,
+        secrets=tuple(factory.spec.api_key for factory in factories),
     )
 
 
@@ -55,6 +47,7 @@ def open_prediction(config, *, declaration_sha256):
     """Create the resident model call retained by the enclosing provider scope."""
     policy = config.service.native
     settings = execution_settings(policy, policy.prediction_seconds)
+
     runner = {
         "lease_file": "/native/prediction/.owner-session.lock",
         "socket": "/native/prediction/runner.sock",
@@ -62,12 +55,14 @@ def open_prediction(config, *, declaration_sha256):
         "startup_seconds": policy.phase_seconds,
         "retirement_seconds": policy.allocation_seconds,
     }
+
     startup = {
         "declaration_path": "/input/prediction-models.json",
         "weight_root": "/weight",
         "checkpoint_root": "/checkpoints",
         "expected_declaration_sha256": declaration_sha256,
     }
+
     return settings.open_process_call(
         runner=runner,
         contribution_type=PredictionContribution,
@@ -83,6 +78,7 @@ def new_input_preparation(config, job_ref, *, stopping, interpreter_settings, on
     source_api_transport = config.api.http.new_transport()
     source_store_transport = config.uploads.http.new_transport()
     source_api = ProviderAPI(config.api.identity, source_api_transport, expected_topology=config.api.expected_topology)
+
     uploads = JobUploads(
         job_ref,
         api=source_api,
@@ -95,20 +91,25 @@ def new_input_preparation(config, job_ref, *, stopping, interpreter_settings, on
             maximum_seconds=config.service.retry_max_seconds,
             stopping=stopping,
             on_retry=lambda failure, seconds: on_notice(
-                failure, {"event": "source_retry", "job_ref": job_ref, "retry_seconds": seconds}
+                failure,
+                {"event": "source_retry", "job_ref": job_ref, "retry_seconds": seconds}
             ),
         ),
     )
+
     # The scientific owner gets a fresh managed conversation for this Attempt;
     # the provider-lifetime settings retain shared endpoint retry state.
     chooser = InputInterpreter(
         interpreter_settings.new_interpreter,
         secrets=interpreter_settings.diagnostic_secrets,
         on_endpoint_failure=lambda index, failure: on_notice(
-            failure, {"event": "interpreter_endpoint_failed", "job_ref": job_ref, "endpoint_index": index}
+            failure,
+            {"event": "interpreter_endpoint_failed", "job_ref": job_ref, "endpoint_index": index}
         ),
     )
+
     settings = config.preparation
+
     preparation = InputPreparation(
         uploads=uploads,
         on_source_observation=lambda failure: on_notice(failure, {"event": "source_observation", "job_ref": job_ref}),
@@ -122,4 +123,5 @@ def new_input_preparation(config, job_ref, *, stopping, interpreter_settings, on
         max_worker_calls=settings.max_worker_calls,
         seconds=settings.seconds,
     )
+
     return preparation

@@ -33,7 +33,7 @@ from provider_core.api_config import (
 )
 
 from provider_core.attempt_record import RecoveryScope
-from provider_core.chat import ChatEndpointSpec, require_chat_limits
+from provider_core.chat import ChatEndpointFactory, ChatEndpointSpec
 from provider_core.delivery_client import DeliveryEndpoint
 from provider_core.ownership import LiveAttemptLimits
 from provider_core.interpreter_settings import read_interpreter_endpoints
@@ -42,7 +42,6 @@ from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 from provider_core.startup_file import StartupFileRejected
 from provider_core.startup_file import read_startup_file as core_read_startup_file
 from provider_core.tools import require_positive_number
-from provider_core.transport import require_unix_socket_path
 from provider_core.uploads import UploadLimits, require_store_origin
 
 if TYPE_CHECKING:
@@ -66,25 +65,8 @@ class ConfigurationRejected(ValueError):
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class InterpreterEndpointSettings:
-    spec: ChatEndpointSpec
-    trust: object
-    request_bytes: int
-    response_bytes: int
-    retirement_seconds: float
-    proxy_socket: str | None = None
-
-    def __post_init__(self):
-        require_chat_limits(request_bytes=self.request_bytes, response_bytes=self.response_bytes)
-        require_positive_number(self.retirement_seconds)
-
-        if self.proxy_socket is not None:
-            require_unix_socket_path(self.proxy_socket)
-
-
-@dataclass(frozen=True, slots=True, repr=False)
 class InterpreterConfig:
-    endpoints: tuple[InterpreterEndpointSettings, ...]
+    endpoints: tuple[ChatEndpointFactory, ...]
     timeout_seconds: float
 
 
@@ -245,15 +227,18 @@ def _api(table, read_file):
 def _interpreter(table, read_file, digest):
     _fields(table, {"timeout_seconds", "directory"}, "interpreter")
     directory = _path(table["directory"], "Interpreter directory")
+
     require_positive_number(table["timeout_seconds"])
 
     def read_definition(path, *, maximum_bytes):
         raw = read_file(path, maximum_bytes=maximum_bytes)
         name = path.name.encode("utf-8")
+
         digest.update(len(name).to_bytes(4, "big"))
         digest.update(name)
         digest.update(len(raw).to_bytes(8, "big"))
         digest.update(raw)
+
         return raw
 
     try:
@@ -265,18 +250,24 @@ def _interpreter(table, read_file, digest):
         raise ConfigurationRejected("interpreter endpoint definitions were refused.", cause=cause) from None
 
     endpoints = []
+
     for definition in definitions:
         _fields(
-            definition, {"configuration_id", "url", "model", "key_file"},
-            "interpreter endpoint", {"ca_file", "reasoning_effort"},
+            definition,
+            {"configuration_id", "url", "model", "key_file"},
+            "interpreter endpoint",
+            {"ca_file", "reasoning_effort"},
         )
+
         endpoint = {
             **definition,
             "request_bytes": 65536,
             "response_bytes": 262144,
             "retirement_seconds": 5,
         }
+
         endpoints.append(_endpoint(endpoint, read_file))
+
     return InterpreterConfig(tuple(endpoints), table["timeout_seconds"])
 
 
@@ -330,12 +321,12 @@ def _endpoint(table, read_file):
     except ApiConfigurationRejected as failure:
         raise ConfigurationRejected(str(failure), cause=failure.cause) from None
 
-    return InterpreterEndpointSettings(
-        spec,
-        trust,
-        table["request_bytes"],
-        table["response_bytes"],
-        table["retirement_seconds"]
+    return ChatEndpointFactory(
+        spec=spec,
+        trust=trust,
+        request_bytes=table["request_bytes"],
+        response_bytes=table["response_bytes"],
+        retirement_seconds=table["retirement_seconds"],
     )
 
 
