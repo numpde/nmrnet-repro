@@ -59,7 +59,7 @@ class PackagesClientTests(unittest.TestCase):
             "#!/bin/bash\n"
             'if [[ "$1" == require-images ]]; then\n'
             '    if [[ $# != 3 || "$2" != '
-            "'docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c'"
+            "'docker.io/library/python:3.14.10-slim-bookworm@sha256:59f6892d5620527923071f2ae8c374f90a9208728b70ff6e72e80d75ae2dc8ff'"
             ' || "$3" != '
             "'ghcr.io/astral-sh/uv@sha256:440fd6477af86a2f1b38080c539f1672cd22acb1b1a47e321dba5158ab08864d' ]]; then\n"
             "        printf '%s\\n' 'Unsupported package fixture preload request: expected the pinned Python and uv pair.' >&2\n"
@@ -106,13 +106,13 @@ class PackagesClientTests(unittest.TestCase):
         return [path / "inputs/apply" for path in (self.root / "tmp").glob("*_lock-apply*")]
 
     def caller(self, *arguments, environment):
-        # silent-defaults: allow-contract -- Stage includes capture, build and controller handoff; other commands use the shorter fixture deadline.
+        # Both paths now include a joined engine owner: stage builds the resolver; apply maps the bind owner.
         result = subprocess.run(
             ["bash", str(self.root / "tools/packages.sh"), *arguments],
             env=environment,
             text=True,
             capture_output=True,
-            timeout=20 if arguments[:1] == ("stage",) else 8,
+            timeout=20,
             check=False,
         )
         self._remember(result.stderr)
@@ -123,7 +123,7 @@ class PackagesClientTests(unittest.TestCase):
 
     def _preflight_environment(self):
         """Restore only the real preflight and its exact finite image clients."""
-        self.preflight_image = "docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c"
+        self.preflight_image = "docker.io/library/python:3.14.10-slim-bookworm@sha256:59f6892d5620527923071f2ae8c374f90a9208728b70ff6e72e80d75ae2dc8ff"
         (self.root / "tools/docker.original.sh").replace(self.root / "tools/docker.sh")
         for name in ("rm", "mv"):
             target = self.root / "bin" / name
@@ -458,9 +458,9 @@ class PackagesClientTests(unittest.TestCase):
     def test_changed_preload_pin_is_rejected_before_package_effects(self):
         source = self.root / "tools/packages.sh"
         before = source.read_text()
-        pin = "docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c"
+        pin = "docker.io/library/python:3.14.10-slim-bookworm@sha256:59f6892d5620527923071f2ae8c374f90a9208728b70ff6e72e80d75ae2dc8ff"
         self.assertEqual(1, before.count(pin))
-        source.write_text(before.replace(pin, "docker.io/library/python:3.12.12-slim-bookworm@sha256:" + "f" * 64))
+        source.write_text(before.replace(pin, "docker.io/library/python:3.14.10-slim-bookworm@sha256:" + "f" * 64))
         allocation = self.root / "unexpected-allocation"
         stages = sorted(path.name for path in self.stage_payloads())
         result = self.caller(
@@ -1379,7 +1379,7 @@ def fake_command(name):
                 b"bash",
                 os.fsencode(root / "tools/docker.sh"),
                 b"require-images",
-                b"docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c",
+                b"docker.io/library/python:3.14.10-slim-bookworm@sha256:59f6892d5620527923071f2ae8c374f90a9208728b70ff6e72e80d75ae2dc8ff",
                 b"ghcr.io/astral-sh/uv@sha256:440fd6477af86a2f1b38080c539f1672cd22acb1b1a47e321dba5158ab08864d",
                 b"",
             ]
@@ -1418,7 +1418,7 @@ def fake_command(name):
         return 97
     if mode == "preflight":
         images = {
-            "docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c",
+            "docker.io/library/python:3.14.10-slim-bookworm@sha256:59f6892d5620527923071f2ae8c374f90a9208728b70ff6e72e80d75ae2dc8ff",
             "ghcr.io/astral-sh/uv@sha256:440fd6477af86a2f1b38080c539f1672cd22acb1b1a47e321dba5158ab08864d",
         }
         if len(arguments) != 3 or arguments[:2] != ["image", "inspect"] or arguments[2] not in images:
@@ -1429,7 +1429,7 @@ def fake_command(name):
         if hold != "1":
             return 97
     if mode == "composition":
-        python_image = "docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c"
+        python_image = "docker.io/library/python:3.14.10-slim-bookworm@sha256:59f6892d5620527923071f2ae8c374f90a9208728b70ff6e72e80d75ae2dc8ff"
         uv_image = "ghcr.io/astral-sh/uv@sha256:440fd6477af86a2f1b38080c539f1672cd22acb1b1a47e321dba5158ab08864d"
         if arguments in (["image", "inspect", python_image], ["image", "inspect", uv_image]):
             os.execv(sys.executable, [sys.executable, str(FIXTURES / "docker.py"), *sys.argv[1:]])

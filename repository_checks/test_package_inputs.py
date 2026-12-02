@@ -570,6 +570,7 @@ if action == "stage":
     def resolve(command, **keywords):
         intent_files = ["/input/inference.in", "/input/build.in"] if profile == "inference" else ["/input/preparation.in"]
         assert command == ["uv", "pip", "compile", *intent_files,
+            *(["--upgrade-package", "torch"] if profile == "inference" else []),
             "--python-version", "3.14.10", "--python-platform", "x86_64-manylinux_2_28", "--generate-hashes",
             "--no-build", "--no-emit-index-url", "--no-emit-find-links", "--no-header",
             "--output-file", str(pathlib.Path(output) / "resolved.raw")]
@@ -614,7 +615,7 @@ def stage_worker_arguments(arguments):
     grants = arguments[3:]
     profile = grants[-1]
     assert profile in ("inference", "preparation")
-    names = {"inference": ("inference.in", "build.in", "unicore-source.json"), "preparation": ("preparation.in",)}[profile]
+    names = {"inference": ("inference.in", "build.in", "unicore-source.json"), "preparation": ("preparation.in",)}[profile] + (profile + ".lock",)
     selected = mounts(grants)
     capture = Path(selected["/input/" + names[0]]["src"]).parent.parent
     stage = capture.parent

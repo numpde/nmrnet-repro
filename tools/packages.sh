@@ -246,11 +246,28 @@ if [[ "$1" == stage ]]; then
     if "$print_command"; then command+=(--print); fi
     command+=(--image "$lock_image" --)
 else
+    container_owner=MAPPED_UID:MAPPED_GID
+    if ! "$print_command"; then
+        mapping_receipt="$apply_run/inputs/mapped-owner"
+        if controller_native 'package apply owner mapping' untimed stdio \
+            bash "$repository_root/tools/docker.sh" --pool-owner "$caller_uid:$caller_gid" map-owner "$python_image" \
+            > "$mapping_receipt"; then mapping_status=0; else mapping_status=$?; fi
+        if [[ $inference_cancellation_status != 0 ]]; then exit "$inference_cancellation_status"; fi
+        if ! "$inference_retirement_confirmed" || [[ $mapping_status != 0 ]]; then
+            [[ $mapping_status != 0 ]] || mapping_status=1
+            exit "$mapping_status"
+        fi
+        IFS=: read -r mapped_uid mapped_gid < "$mapping_receipt"
+        [[ $mapped_uid =~ ^[0-9]+$ && $mapped_gid =~ ^[0-9]+$ ]] \
+            && cmp -s "$mapping_receipt" <(printf '%s:%s\n' "$mapped_uid" "$mapped_gid") \
+            || { printf '%s\n' 'Cannot apply package lock: mapped owner output is invalid.' >&2; exit 2; }
+        container_owner="$mapped_uid:$mapped_gid"
+    fi
     command=("${engine[@]}" run --rm --network none)
 fi
 # Reap orphaned tool children inside the worker, as in the contained test lanes.
 command+=(--init --pull never --read-only --env NMRNET_IN_CONTAINER=1)
-if [[ "$1" != stage ]]; then command+=(--user "$caller_uid:$caller_gid"); fi
+if [[ "$1" != stage ]]; then command+=(--user "$container_owner"); fi
 command+=(--cap-drop ALL --security-opt no-new-privileges:true
     --cpus 2 --memory 2g --memory-swap 2g --pids-limit 64
     --tmpfs /tmp:rw,nosuid,nodev,noexec,size=1g
