@@ -34,7 +34,7 @@ copy_git_blobs() {
                 || { git_input_failure "$operation" 'live input traverses a missing or linked directory.'; return 2; }
         done
         [[ -f "$repository/$name" && ! -L "$repository/$name" ]] \
-            || { git_input_failure "$operation" 'live input is missing, linked or special.'; return 2; }
+            || { git_input_failure "$operation" "live input $name is missing, linked or special."; return 2; }
         # Git records file modes, not directory permissions. The inference
         # Dockerfile copies source subdirectories into a nonroot image: they
         # need readable/traversable 0755 ancestors for Python discovery. Keep

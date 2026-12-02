@@ -27,6 +27,7 @@
 !tools/build_unicore.py
 !requirements/
 !requirements/provider-core-native-install.lock
+!requirements/nmr-input-install.lock
 !requirements/inference.lock
 !requirements/unicore-source.json
 !NMRNetplusplus/

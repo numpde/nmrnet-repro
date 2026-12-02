@@ -13,7 +13,7 @@ geometry_image_inputs=(containers/geometry/Dockerfile containers/geometry/Docker
     make/bootstrap/acquisition/acquisition_tool/installer/wheels/pip-26.2.2-py3-none-any.whl
     requirements/preparation.lock tools/artifacts.py tools/container_guard.py
     tools/rdkit_environment.py tools/wheelhouse.py
-    requirements/provider-core-native-install.lock requirements/wheelhouse-tool-assets.in tools/streamed_build.sh host/git_stream_sources.py
+    requirements/provider-core-native-install.lock requirements/nmr-input-install.lock requirements/wheelhouse-tool-assets.in tools/streamed_build.sh host/git_stream_sources.py
     nmrnet_provider nmrnet_inference tools/provider_environment.py
     tools/baseline_prepare.py tools/container_resources.py)
 
@@ -36,7 +36,7 @@ capture_geometry_inputs() {
 source "$repository_root/tools/core_image.sh"
 
 build_geometry_image() {
-    build_core_image geometry RDKit preparation:preparation.lock runtime:provider-core-native-install.lock
+    build_core_image geometry RDKit preparation:preparation.lock runtime:provider-core-native-install.lock input:nmr-input-install.lock
     if "$print_command"; then return; fi
     source "$repository_root/tools/operator_guidance.sh"
     next_actions=$(next_make_command 'Next, build the controller image from the same verified dependency pool:' \

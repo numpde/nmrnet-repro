@@ -19,7 +19,7 @@ from pathlib import Path
 from tools.wheelhouse import requirements, wheel_inputs_from_report
 
 
-def _install_core(python, lock, runtime_wheels, evidence_root):
+def _install_dependencies(python, lock, runtime_wheels):
     installed = json.loads(
         subprocess.check_output(
             [
@@ -35,7 +35,7 @@ def _install_core(python, lock, runtime_wheels, evidence_root):
     for name, version in requirements(lock):
         if name in installed and installed[name] != version:
             raise ValueError(
-                f"Cannot extend interpreter: installed {name}=={installed[name]} differs from core lock {version}; review the locks before changing installed versions."
+                f"Cannot extend interpreter: installed {name}=={installed[name]} differs from {lock.name} version {version}; review the locks before changing installed versions."
             )
     pip = [str(python), "-I", "-B", "-m", "pip", "--isolated"]
     with tempfile.TemporaryDirectory(prefix="provider-install-") as temporary:
@@ -61,9 +61,20 @@ def _install_core(python, lock, runtime_wheels, evidence_root):
             ],
             check=True,
         )
-        identities = {"runtime": wheel_inputs_from_report(lock, runtime_wheels, report)}
+        identities = wheel_inputs_from_report(lock, runtime_wheels, report)
         subprocess.run([*pip, "--no-cache-dir", "check"], check=True)
+    return identities
+
+
+def _install_runtime(python, source, lock, runtime_wheels, evidence_root):
+    """Keep SDK release provenance separate from the binding's input dependency."""
+    input_lock = source / "requirements/nmr-input-install.lock"
+    identities = {
+        "runtime": _install_dependencies(python, lock, runtime_wheels),
+        "input": _install_dependencies(python, input_lock, runtime_wheels),
+    }
     shutil.copyfile(lock, evidence_root / "provider-core-install.lock")
+    shutil.copyfile(input_lock, evidence_root / "nmr-input-install.lock")
     (evidence_root / "dependency-inputs.json").write_text(json.dumps(identities, sort_keys=True) + "\n")
 
 
@@ -89,14 +100,14 @@ def install_provider(root, source, install_lock, runtime_wheels):
     from acquisition_tool.installer.tools.installer import create_environment  # noqa: PLC0415
 
     python = create_environment(root / "environment")
-    _install_core(python, install_lock, runtime_wheels, root)
+    _install_runtime(python, source, install_lock, runtime_wheels, root)
     _install_binding(python, source)
     return python
 
 
 def install_provider_into(python, source, install_lock, runtime_wheels, evidence_root):
     """Keep scientific versions unchanged while adding the pinned core closure."""
-    _install_core(python, install_lock, runtime_wheels, evidence_root)
+    _install_runtime(python, source, install_lock, runtime_wheels, evidence_root)
     _install_binding(python, source)
     return python
 

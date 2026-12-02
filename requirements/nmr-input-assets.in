@@ -1,0 +1,2 @@
+# NMRNet input-reader dependency, separate from the SDK release closure.
+https://github.com/numpde/nmr-input/releases/download/v0.2.5/nmr_input-0.2.5-py3-none-any.whl#sha256=2bec4f4b5413298f444849ad2714e19200ac6bd6ddcd1cab37d858f55f82a2c7

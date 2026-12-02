@@ -29,6 +29,7 @@ class ImageSource:
             "containers/provider/Dockerfile",
             "containers/provider/Dockerfile.dockerignore",
             "requirements/provider-core-install.lock",
+            "requirements/nmr-input-install.lock",
             "make/bootstrap/acquisition/acquisition_tool/__init__.py",
             "make/bootstrap/acquisition/acquisition_tool/installer/requirements/installer-release.json",
             "make/bootstrap/acquisition/type_requirements.py",
@@ -121,6 +122,8 @@ elif args[1] == "stream":
             self.repository / "requirements/provider-core-install.lock",
             [("providerfixture", "1.0", [runtime_wheel])],
         )
+        input_wheel = wheel(wheelhouse, "inputfixture", "1.0")
+        locked(self.repository / "requirements/nmr-input-install.lock", [("inputfixture", "1.0", [input_wheel])])
         self.git("init", "--quiet")
         self.git("add", "--", *self.files)
         self.git("commit", "--quiet", "-m", "Authored image input fixture", "--", *self.files)

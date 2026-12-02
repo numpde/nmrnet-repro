@@ -75,12 +75,14 @@ class WheelhouseClientTests(unittest.TestCase):
                 f"type=bind,src={lock},dst=/input/preparation.lock,readonly",
                 f"type=bind,src={self.root}/requirements/provider-core-native-install.lock,dst=/input/provider-core-native-install.lock,readonly",
                 f"type=bind,src={self.root}/requirements/wheelhouse-tool-assets.in,dst=/input/wheelhouse-tool-assets.in,readonly",
+                f"type=bind,src={self.root}/requirements/nmr-input-install.lock,dst=/input/nmr-input-install.lock,readonly",
             ]
             if action == "download":
                 expected_inputs.extend(
                     [
                         f"type=bind,src={self.root}/requirements/provider-core-assets.in,dst=/input/provider-core-assets.in,readonly",
                         f"type=bind,src={self.root}/requirements/wheelhouse-acquirer-assets.in,dst=/input/wheelhouse-acquirer-assets.in,readonly",
+                        f"type=bind,src={self.root}/requirements/nmr-input-assets.in,dst=/input/nmr-input-assets.in,readonly",
                     ]
                 )
             self.assertEqual(expected_inputs, inputs)
@@ -253,7 +255,7 @@ class WheelhouseClientTests(unittest.TestCase):
             ],
             call["arguments"][:27],
         )
-        mounts = call["arguments"][27:49]
+        mounts = call["arguments"][27:51]
         self.assertEqual(
             [
                 "--mount",
@@ -276,6 +278,8 @@ class WheelhouseClientTests(unittest.TestCase):
                 f"type=bind,src={self.root}/requirements/provider-core-install.lock,dst=/input/provider-core-install.lock,readonly",
                 "--mount",
                 f"type=bind,src={self.root}/requirements/wheelhouse-tool-assets.in,dst=/input/wheelhouse-tool-assets.in,readonly",
+                "--mount",
+                f"type=bind,src={self.root}/requirements/nmr-input-install.lock,dst=/input/nmr-input-install.lock,readonly",
                 "--mount",
                 f"type=bind,src={self.root}/.work/wheelhouse,dst=/wheelhouse,readonly",
             ],
@@ -302,9 +306,11 @@ class WheelhouseClientTests(unittest.TestCase):
                 "/input/wheelhouse-tool-assets.in",
                 "--pool",
                 "/wheelhouse",
+                "--lock",
+                "/input/nmr-input-install.lock",
                 "--check",
             ],
-            call["arguments"][49:],
+            call["arguments"][51:],
         )
 
     def test_native_output_and_failure_status_are_preserved(self):

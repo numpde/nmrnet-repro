@@ -43,6 +43,10 @@ case "$profile" in
         ;;
     *) printf '%s\n' 'Cannot select wheelhouse profile: choose inference, preparation, provider-core, provider-support or shared-tool.' >&2; exit 2 ;;
 esac
+if [[ $profile == inference || $profile == preparation || $profile == provider-core ]]; then
+    inputs+=(nmr-input-install.lock)
+    worker_arguments+=(--lock /input/nmr-input-install.lock)
+fi
 source "$repository_root/tools/wheelhouse_path.sh"
 select_wheelhouse
 source "$repository_root/tools/operator_guidance.sh"
@@ -52,7 +56,8 @@ if [[ $profile == shared-tool ]]; then
 elif [[ $1 == check ]]; then
     worker_arguments+=(--check)
 elif [[ $profile != provider-support ]]; then
-    inputs+=(provider-core-assets.in wheelhouse-acquirer-assets.in)
+    inputs+=(provider-core-assets.in wheelhouse-acquirer-assets.in nmr-input-assets.in)
+    worker_arguments+=(--declaration /input/nmr-input-assets.in)
     worker_arguments+=(--assets /input/provider-core-assets.in --tool-assets /input/wheelhouse-acquirer-assets.in)
     if [[ $profile == inference ]]; then
         inputs+=(inference.in)

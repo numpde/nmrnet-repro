@@ -58,6 +58,8 @@ class CapturedInputTests(unittest.TestCase):
         locked(fixture.root / "requirements/inference.lock", [("fixture", "1", [wheel])])
         for name in ("provider-core-native-install.lock",):
             locked(fixture.root / "requirements" / name, [("fixture", "1", [wheel])])
+        input_wheel = fixture_wheel(pool, "nmr-input", "0.2.5")
+        locked(fixture.root / "requirements/nmr-input-install.lock", [("nmr-input", "0.2.5", [input_wheel])])
         archive = pool / ("Uni-Core-" + "a" * 40 + ".tar.gz")
         archive.write_bytes(b"synthetic source bytes")
         (fixture.root / "requirements/unicore-source.json").write_text(
@@ -277,7 +279,7 @@ class CapturedInputTests(unittest.TestCase):
                 self.assertEqual(0, result.returncode, msg=result.stderr)
                 self.assertEqual(
                     set(fixture.build_evidence()["wheelhouse_manifest"]),
-                    {selected.name, "Uni-Core-" + "a" * 40 + ".tar.gz"},
+                    {selected.name, "nmr_input-0.2.5-py3-none-any.whl", "Uni-Core-" + "a" * 40 + ".tar.gz"},
                 )
                 self.assertTrue(entry.exists() or entry.is_symlink())
                 self.assert_retained_capture(fixture)

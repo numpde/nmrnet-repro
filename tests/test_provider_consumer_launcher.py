@@ -71,6 +71,7 @@ class ConsumerLauncherTests(unittest.TestCase):
                     self.assertTrue(all(mount.endswith(",readonly") for mount in mounts))
                     self.assertTrue(any(mount.endswith(",dst=/input/provider-core-install.lock,readonly") for mount in mounts))
                     self.assertTrue(any(mount.endswith(",dst=/input/provider-core-release.json,readonly") for mount in mounts))
+                    self.assertTrue(any(mount.endswith(",dst=/consumer/requirements/nmr-input-install.lock,readonly") for mount in mounts))
                     self.assertFalse(
                         any("packages/provider-core" in mount or "dst=/workspace/provider_core" in mount for mount in mounts)
                     )

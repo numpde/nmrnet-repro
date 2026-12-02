@@ -2,6 +2,7 @@ FROM scratch AS science_inputs
 COPY wheelhouse/science/ /wheels/
 FROM scratch AS runtime_wheels
 COPY wheelhouse/runtime/ /wheels/
+COPY wheelhouse/input/ /wheels/
 FROM docker.io/library/python:3.14.10-slim-bookworm@sha256:59f6892d5620527923071f2ae8c374f90a9208728b70ff6e72e80d75ae2dc8ff
 
 # Build-time repository tools use the same admission marker as contained runtime lanes.
@@ -31,6 +32,7 @@ RUN --mount=type=bind,from=science_inputs,source=/wheels,target=/wheelhouse \
 
 COPY tools/provider_environment.py tools/baseline_prepare.py tools/container_resources.py ./tools/
 COPY requirements/provider-core-native-install.lock ./requirements/
+COPY requirements/nmr-input-install.lock ./requirements/
 COPY nmrnet_provider/ ./nmrnet_provider/
 COPY nmrnet_inference/ ./nmrnet_inference/
 RUN --mount=type=bind,from=runtime_wheels,source=/wheels,target=/runtime-wheels \

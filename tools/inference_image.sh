@@ -220,7 +220,7 @@ if [[ "$1" == build ]]; then
         stream_inventories=("$capture_directory/authored" . "$inputs_digest"
             "$capture_directory/source" NMRNetplusplus "$source_inventory_digest")
         source "$capture_directory/context/tools/streamed_build.sh"
-        prepare_streamed_inputs inference inference_native stream_inventories science:inference.lock runtime:provider-core-native-install.lock
+        prepare_streamed_inputs inference inference_native stream_inventories science:inference.lock runtime:provider-core-native-install.lock input:nmr-input-install.lock
         python3 -I -c '
 import json,sys
 manifest, declaration = sys.argv[1:]

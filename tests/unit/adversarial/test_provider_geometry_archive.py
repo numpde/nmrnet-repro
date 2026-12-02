@@ -6,8 +6,8 @@ import stat
 import struct
 import unittest
 import warnings
-from unittest.mock import patch
-from zipfile import ZIP_STORED, ZipFile, ZipInfo
+from unittest.mock import MagicMock, patch
+from zipfile import ZIP_STORED, ZipExtFile, ZipFile, ZipInfo
 
 from nmrnet_inference.predict import MAX_INPUT_BYTES
 from nmrnet_provider.input_geometry import InputRejected
@@ -78,7 +78,7 @@ class UploadArchiveRefusalTests(unittest.TestCase):
         source = bytearray(archive(()))
         struct.pack_into("<HH", source, 8, 4097, 4097)
         with (
-            patch("nmrnet_provider.upload_archive.ZipFile", side_effect=AssertionError("Index was allocated.")),
+            patch("nmr_input.access.ZipFile", side_effect=AssertionError("Index was allocated.")),
             self.assertRaisesRegex(InputRejected, "4096"),
         ):
             inspect_upload(bytes(source))
@@ -112,12 +112,13 @@ class UploadArchiveRefusalTests(unittest.TestCase):
         source = archive((("a", b"x"),))
         for error in (OSError(errno.EIO, "PRIVATE_NATIVE_CAUSE"), OSError("PRIVATE_DECODER_CAUSE")):
             with self.subTest(errno=error.errno), patch.object(ZipFile, "open") as opener:
+                opener.return_value = MagicMock(spec=ZipExtFile)
                 opener.return_value.read.side_effect = error
                 expected = OSError if error.errno is not None else InputRejected
                 with self.assertRaises(expected) as caught:
                     select_member(source, "a")
                 if expected is InputRejected:
-                    self.assertIs(caught.exception.__cause__, error)
+                    self.assertIs(caught.exception.__cause__.__cause__, error)
                     self.assertNotIn("PRIVATE_DECODER_CAUSE", str(caught.exception))
                 else:
                     self.assertIs(caught.exception, error)
@@ -130,7 +131,7 @@ class UploadArchiveRefusalTests(unittest.TestCase):
         eocd = bytearray(archive(()))
         struct.pack_into("<HH", eocd, 8, 65535, 65535)
         with (
-            patch("nmrnet_provider.upload_archive.ZipFile", side_effect=AssertionError("Index was allocated.")),
+            patch("nmr_input.access.ZipFile", side_effect=AssertionError("Index was allocated.")),
             self.assertRaisesRegex(InputRejected, "4096"),
         ):
             inspect_upload(bytes(record) + locator + bytes(eocd))

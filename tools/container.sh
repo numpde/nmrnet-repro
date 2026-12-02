@@ -667,6 +667,7 @@ case "$1" in
                     --tmpfs /runtime:rw,nosuid,nodev,exec,size=128m
                     --mount "type=bind,src=$repository_root/tools,dst=/workspace/tools,readonly"
                     --mount "type=bind,src=$repository_root/requirements/provider-core-install.lock,dst=/input/provider-core-install.lock,readonly"
+                    --mount "type=bind,src=$repository_root/requirements/nmr-input-install.lock,dst=/consumer/requirements/nmr-input-install.lock,readonly"
                     --mount "type=bind,src=$repository_root/requirements/provider-core-release.json,dst=/input/provider-core-release.json,readonly"
                     --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly"
                     "$checker_image_id" python3 -B -m tools.provider_test_environment integration)
@@ -772,6 +773,7 @@ case "$1" in
                     --mount "type=bind,src=$repository_root/nmrnet_inference,dst=/consumer/nmrnet_inference,readonly"
                     --mount "type=bind,src=$repository_root/tools,dst=/consumer/tools,readonly"
                     --mount "type=bind,src=$repository_root/requirements/provider-core-install.lock,dst=/input/provider-core-install.lock,readonly"
+                    --mount "type=bind,src=$repository_root/requirements/nmr-input-install.lock,dst=/consumer/requirements/nmr-input-install.lock,readonly"
                     --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly"
                     "$unit_image" python3 -B -m tools.provider_test_environment unit "${unit_tests[@]}")
                 if [[ "$1" == test ]]; then

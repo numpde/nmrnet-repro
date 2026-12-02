@@ -24,7 +24,12 @@ container_native() {
     case "$operation" in
         'controller base image admission') inference_result=$identity ;;
         'controller image input capture') "$@" ;;
-        'controller runtime wheel selection')
+        'controller runtime wheel selection'|'controller input wheel selection')
+            local selected_lock=provider-core-install.lock selected_wheel=providerfixture-1.0-py3-none-any.whl
+            if [[ $operation == 'controller input wheel selection' ]]; then
+                selected_lock=nmr-input-install.lock
+                selected_wheel=inputfixture-1.0-py3-none-any.whl
+            fi
             selector=("${@:7}")
             expected_selector=(fixture run --rm --pull never --network none --read-only
                 --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges:true
@@ -32,12 +37,12 @@ container_native() {
                 --mount "type=bind,src=$image_input_directory/context/tools/wheelhouse.py,dst=/workspace/tools/wheelhouse.py,readonly"
                 --mount "type=bind,src=$image_input_directory/context/tools/artifacts.py,dst=/workspace/tools/artifacts.py,readonly"
                 --mount "type=bind,src=$image_input_directory/context/tools/container_guard.py,dst=/workspace/tools/container_guard.py,readonly"
-                --mount "type=bind,src=$image_input_directory/context/requirements/provider-core-install.lock,dst=/input/requirements.lock,readonly"
+                --mount "type=bind,src=$image_input_directory/context/requirements/$selected_lock,dst=/input/requirements.lock,readonly"
                 --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly" "$image"
                 python3 -B -m tools.wheelhouse report --lock /input/requirements.lock --lock-sha256 "$lock_hash" --pool /wheelhouse)
             [[ ${#selector[@]} == ${#expected_selector[@]} ]] || return 99
             for index in "${!expected_selector[@]}"; do [[ ${selector[$index]} == "${expected_selector[$index]}" ]] || return 99; done
-            python3 -I -B - "$6" "$wheelhouse_directory/providerfixture-1.0-py3-none-any.whl" <<'PY' || return $?
+            python3 -I -B - "$6" "$wheelhouse_directory/$selected_wheel" <<'PY' || return $?
 import hashlib, json, pathlib, sys
 wheel = pathlib.Path(sys.argv[2])
 report = {"version": "1", "install": [{"download_info": {
@@ -61,10 +66,13 @@ import hashlib, json, pathlib, sys, tarfile
 archive, sources_path, manifest_path, pool = map(pathlib.Path, sys.argv[1:])
 sources = json.loads(sources_path.read_text())
 wheels = json.loads(manifest_path.read_text())
-assert len(wheels) == 1
+assert len(wheels) == 2
 assert wheels[0]["directory"] == "wheelhouse/runtime"
 assert wheels[0]["filename"] == "providerfixture-1.0-py3-none-any.whl"
 assert wheels[0]["sha256"] == hashlib.sha256((pool / wheels[0]["filename"]).read_bytes()).hexdigest()
+assert wheels[1]["directory"] == "wheelhouse/input"
+assert wheels[1]["filename"] == "inputfixture-1.0-py3-none-any.whl"
+assert wheels[1]["sha256"] == hashlib.sha256((pool / wheels[1]["filename"]).read_bytes()).hexdigest()
 expected = {item["destination"]: pathlib.Path(item["path"]).read_bytes() for item in sources}
 expected.update({item["directory"] + "/" + item["filename"]: (pool / item["filename"]).read_bytes() for item in wheels})
 with tarfile.open(archive) as stream:

@@ -39,6 +39,7 @@ class LauncherTests(unittest.TestCase):
                 (checkout / name).mkdir(parents=True, exist_ok=True)
             for name in (
                 "requirements/provider-core-install.lock",
+                "requirements/nmr-input-install.lock",
                 "requirements/provider-core-release.json",
                 "tools/container_guard.py",
                 "tools/artifacts.py",
@@ -111,7 +112,7 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("NMRNET_IN_CONTAINER=1", arguments)
         self.assertIn("--init", arguments)
         mounts = [arguments[i + 1] for i, item in enumerate(arguments) if item == "--mount"]
-        self.assertEqual(14, len(mounts))
+        self.assertEqual(15, len(mounts))
         self.assertEqual(
             {
                 "/workspace/tools",
@@ -127,6 +128,7 @@ class LauncherTests(unittest.TestCase):
                 "/consumer/nmrnet_inference",
                 "/consumer/nmrnet_provider",
                 "/input/provider-core-install.lock",
+                "/consumer/requirements/nmr-input-install.lock",
                 "/wheelhouse",
             },
             {mount.split("dst=", 1)[1].split(",", 1)[0] for mount in mounts},
@@ -143,6 +145,7 @@ class LauncherTests(unittest.TestCase):
         (checkout / "repository_checks").mkdir()
         (checkout / "requirements").mkdir()
         (checkout / "requirements/provider-core-install.lock").write_text("fixture lock\n")
+        (checkout / "requirements/nmr-input-install.lock").write_text("fixture input lock\n")
         (checkout / "Makefile").write_text("help:\n")
         (checkout / "tools/container.sh").write_bytes(Path("tools/container.sh").read_bytes())
         (checkout / "tools/wheelhouse_path.sh").write_bytes(Path("tools/wheelhouse_path.sh").read_bytes())
@@ -224,7 +227,7 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
         self.assertEqual("none", arguments[arguments.index("--network") + 1])
         self.assertIn("--read-only", arguments)
         mounts = [arguments[index + 1] for index, value in enumerate(arguments) if value == "--mount"]
-        self.assertEqual(13, len(mounts))
+        self.assertEqual(14, len(mounts))
         self.assertEqual(
             {
                 "/workspace/Makefile",
@@ -239,6 +242,7 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
                 "/consumer/nmrnet_inference",
                 "/consumer/tools",
                 "/input/provider-core-install.lock",
+                "/consumer/requirements/nmr-input-install.lock",
                 "/wheelhouse",
             },
             {mount.split("dst=", 1)[1].split(",", 1)[0] for mount in mounts},
@@ -259,7 +263,7 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
         self.assertIn("--init", arguments)
         self.assertIn("--read-only", arguments)
         mounts = [arguments[i + 1] for i, value in enumerate(arguments) if value == "--mount"]
-        self.assertEqual(11, len(mounts))
+        self.assertEqual(12, len(mounts))
         self.assertEqual(
             {
                 "/workspace/tools",
@@ -272,6 +276,7 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
                 "/consumer/nmrnet_inference",
                 "/consumer/tools",
                 "/input/provider-core-install.lock",
+                "/consumer/requirements/nmr-input-install.lock",
                 "/wheelhouse",
             },
             {mount.split("dst=", 1)[1].split(",", 1)[0] for mount in mounts},
@@ -293,7 +298,7 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
                 self.assertEqual("none", arguments[arguments.index("--network") + 1])
                 self.assertIn("--read-only", arguments)
                 mounts = [arguments[i + 1] for i, argument in enumerate(arguments) if argument == "--mount"]
-                self.assertEqual(11, len(mounts))
+                self.assertEqual(12, len(mounts))
                 self.assertEqual(
                     {
                         "/workspace/tools",
@@ -306,6 +311,7 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
                         "/consumer/nmrnet_inference",
                         "/consumer/tools",
                         "/input/provider-core-install.lock",
+                        "/consumer/requirements/nmr-input-install.lock",
                         "/wheelhouse",
                     },
                     {mount.split("dst=", 1)[1].split(",", 1)[0] for mount in mounts},

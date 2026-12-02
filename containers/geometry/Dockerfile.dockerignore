@@ -14,6 +14,7 @@
 !make/bootstrap/acquisition/acquisition_tool/installer/**
 !requirements/
 !requirements/provider-core-native-install.lock
+!requirements/nmr-input-install.lock
 !requirements/preparation.lock
 !tools/
 !tools/container_guard.py

@@ -143,6 +143,8 @@ class ToolingLauncherTests(unittest.TestCase):
             "inference.lock",
             "preparation.lock",
             "provider-core-install.lock",
+            "nmr-input-install.lock",
+            "nmr-input-assets.in",
             "provider-core-native-install.lock",
             "provider-core-assets.in",
             "wheelhouse-acquirer-assets.in",
@@ -381,6 +383,7 @@ class ToolingLauncherTests(unittest.TestCase):
                         "/input/preparation.lock",
                         "/input/provider-core-native-install.lock",
                         "/input/provider-core-install.lock",
+                        "/input/nmr-input-install.lock",
                     ],
                 )
                 self.assertEqual("/input/wheelhouse-tool-assets.in", command[command.index("--stream-assets") + 1])
@@ -411,12 +414,12 @@ class ToolingLauncherTests(unittest.TestCase):
             if profile == "provider-core":
                 self.assertEqual(
                     [command[index + 1] for index, value in enumerate(command) if value == "--lock"],
-                    ["/input/provider-core-install.lock"],
+                    ["/input/provider-core-install.lock", "/input/nmr-input-install.lock"],
                 )
             else:
                 self.assertEqual(
                     [command[index + 1] for index, value in enumerate(command) if value == "--lock"],
-                    ["/input/preparation.lock", "/input/provider-core-native-install.lock"],
+                    ["/input/preparation.lock", "/input/provider-core-native-install.lock", "/input/nmr-input-install.lock"],
                 )
 
 

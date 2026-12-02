@@ -66,6 +66,8 @@ class GeometryImageTests(unittest.TestCase):
         locked(lock, [("geometryfixture", "1.0", [self.selected])])
         for name in ("provider-core-native-install.lock",):
             locked(self.root / "requirements" / name, [("geometryfixture", "1.0", [self.selected])])
+        self.input_wheel = wheel(self.wheelhouse, "nmr-input", "0.2.5")
+        locked(self.root / "requirements/nmr-input-install.lock", [("nmr-input", "0.2.5", [self.input_wheel])])
         self.fixture.environment["NMRNET_FAKE_VERIFY_WHEELHOUSE"] = "1"
         (self.root / "tests/integration/rdkit_runtime").mkdir(parents=True)
         self.git("add", "--", *self.inputs)
@@ -95,11 +97,12 @@ class GeometryImageTests(unittest.TestCase):
         )
         self.assertFalse((self.root / ".work/preparation").exists())
         evidence = self.fixture.build_evidence()
-        self.assertEqual(
-            hashlib.sha256((self.root / "requirements/preparation.lock").read_bytes()).hexdigest(),
-            evidence["manifest"]["requirements/preparation.lock"]["sha256"],
-        )
-        self.assertEqual({self.selected.name}, set(evidence["wheelhouse_manifest"]))
+        for name in ("preparation.lock", "nmr-input-install.lock"):
+            self.assertEqual(
+                hashlib.sha256((self.root / "requirements" / name).read_bytes()).hexdigest(),
+                evidence["manifest"]["requirements/" + name]["sha256"],
+            )
+        self.assertEqual({self.selected.name, self.input_wheel.name}, set(evidence["wheelhouse_manifest"]))
         self.assertEqual(
             hashlib.sha256(self.selected.read_bytes()).hexdigest(),
             evidence["wheelhouse_manifest"][self.selected.name]["sha256"],

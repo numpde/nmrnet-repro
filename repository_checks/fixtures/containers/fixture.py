@@ -112,6 +112,8 @@ class LauncherFixture:
             "provider-core-install.lock",
             "provider-core-native-install.lock",
             "provider-core-assets.in",
+            "nmr-input-install.lock",
+            "nmr-input-assets.in",
             "wheelhouse-acquirer-assets.in",
             "wheelhouse-tool-assets.in",
         ):
@@ -146,6 +148,8 @@ class LauncherFixture:
         candidate = wheel(pool, "fixture", "1")
         for name in ("inference.lock", "provider-core-native-install.lock"):
             locked(root / "requirements" / name, [("fixture", "1", [candidate])])
+        input_wheel = wheel(pool, "nmr-input", "0.2.5")
+        locked(root / "requirements/nmr-input-install.lock", [("nmr-input", "0.2.5", [input_wheel])])
         archive = pool / ("Uni-Core-" + "a" * 40 + ".tar.gz")
         archive.write_bytes(b"synthetic source bytes")
         (root / "requirements/unicore-source.json").write_text(

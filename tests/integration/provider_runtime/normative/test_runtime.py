@@ -122,7 +122,13 @@ class ProviderRuntimeTests(unittest.TestCase):
 
     def test_consumed_dependency_inventory_is_retained_in_the_image(self):
         evidence = json.loads(Path("/opt/provider/dependency-inputs.json").read_bytes())
-        self.assertEqual({"runtime"}, set(evidence))
+        self.assertEqual({"runtime", "input"}, set(evidence))
+        input_lock = Path("/opt/provider/nmr-input-install.lock").read_bytes()
+        self.assertEqual(hashlib.sha256(input_lock).hexdigest(), evidence["input"]["lock_sha256"])
+        version = importlib.metadata.version("nmr-input")
+        self.assertIn(f"nmr-input=={version}", input_lock.decode())
+        (input_digest,) = re.findall(r"--hash=sha256:([0-9a-f]{64})", input_lock.decode())
+        self.assertEqual({f"nmr_input-{version}-py3-none-any.whl": input_digest}, evidence["input"]["files"])
         self.assertEqual(
             evidence["runtime"]["files"],
             {

@@ -40,6 +40,8 @@ class WheelhouseLauncherTests(unittest.TestCase):
             "unicore-source.json",
             "provider-core-native-install.lock",
             "provider-core-install.lock",
+            "nmr-input-install.lock",
+            "nmr-input-assets.in",
             "wheelhouse-tool-assets.in",
             "provider-core-assets.in",
             "wheelhouse-acquirer-assets.in",

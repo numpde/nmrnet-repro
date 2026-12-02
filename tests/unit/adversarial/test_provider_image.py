@@ -41,7 +41,7 @@ class ProviderDependencyAdmissionTests(unittest.TestCase):
             locked(source / "requirements/provider-core-install.lock", [("example", "2", [candidate])])
             with (
                 patch("tools.provider_environment.subprocess.run", wraps=subprocess.run) as effects,
-                self.assertRaisesRegex(ValueError, "installed example==1 differs from core lock 2"),
+                self.assertRaisesRegex(ValueError, "installed example==1 differs from provider-core-install.lock version 2"),
             ):
                 install_provider_into(python, source, source / "requirements/provider-core-install.lock", wheels, environment)
             # check_output delegates the read-only metadata probe to run. No

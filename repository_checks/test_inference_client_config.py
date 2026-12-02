@@ -22,7 +22,7 @@ from repository_checks.fixtures.containers.fixture import LauncherFixture
 
 class InferenceBuildInputAdmissionTests(unittest.TestCase):
     def test_unsafe_requirement_leaf_never_reaches_engine(self):
-        for name in ("inference.lock", "unicore-source.json"):
+        for name in ("inference.lock", "unicore-source.json", "nmr-input-install.lock"):
             for kind in ("symlink", "missing", "directory", "fifo"):
                 with self.subTest(name=name, kind=kind), tempfile.TemporaryDirectory() as directory:
                     fixture = LauncherFixture(Path(directory))
@@ -465,7 +465,7 @@ class InferenceClientConfigTests(unittest.TestCase):
                 self.assertTrue(Path(removed[1]).is_dir(), msg="Failed build inputs were not retained")
             engine_calls = [call["arguments"] for call in fixture.calls()]
             if phase in {"mismatch", "native"}:
-                expected_operations = ["image", "run", "run", "build"]
+                expected_operations = ["image", "run", "run", "run", "build"]
                 if phase == "mismatch":
                     expected_operations.append("image")
                 self.assertEqual(expected_operations, [call[0] for call in engine_calls])
@@ -480,18 +480,18 @@ class InferenceClientConfigTests(unittest.TestCase):
                     engine_calls[0],
                 )
                 lock_names = []
-                for call in engine_calls[1:3]:
+                for call in engine_calls[1:4]:
                     mount = next(
                         value
                         for option, value in pairwise(call)
                         if option == "--mount" and ",dst=/input/requirements.lock,readonly" in value
                     )
                     lock_names.append(Path(mount.split(",src=", 1)[1].split(",dst=", 1)[0]).name)
-                self.assertEqual(["inference.lock", "provider-core-native-install.lock"], lock_names)
-                dockerfile = engine_calls[3][engine_calls[3].index("--file") + 1]
+                self.assertEqual(["inference.lock", "provider-core-native-install.lock", "nmr-input-install.lock"], lock_names)
+                dockerfile = engine_calls[4][engine_calls[4].index("--file") + 1]
                 self.assertEqual("containers/inference/Dockerfile", dockerfile)
                 if phase == "mismatch":
-                    self.assertEqual(["image", "inspect", "--format", "{{.Id}}", "sha256:" + "d" * 64], engine_calls[4])
+                    self.assertEqual(["image", "inspect", "--format", "{{.Id}}", "sha256:" + "d" * 64], engine_calls[5])
             else:
                 self.assertEqual({"validation": 0, "native": 3}[phase], len(engine_calls))
             self.assertEqual(before, (record.read_bytes(), record.stat().st_ino))
@@ -643,9 +643,9 @@ class InferenceClientConfigTests(unittest.TestCase):
             self.assertEqual([anchor], anchors, msg="The reporter must be the sole remaining native anchor")
             calls = fixture.calls()
             engine_calls = [call["arguments"] for call in calls]
-            # silent-defaults: allow-contract -- Build and import scenarios expect seven and two recorded engine calls before the independently observed held success reporter; proof=repository_checks/test_inference_client_config.py::InferenceClientConfigTests.test_full_stdout_success_report_cancellation_retires_owner_before_cleanup
+            # silent-defaults: allow-contract -- Build and import scenarios expect eight and two recorded engine calls before the independently observed held success reporter; proof=repository_checks/test_inference_client_config.py::InferenceClientConfigTests.test_full_stdout_success_report_cancellation_retires_owner_before_cleanup
             expected_operations = (
-                ["image", "run", "run", "build", "image", "image", "image"] if action == "build" else ["image", "run"]
+                ["image", "run", "run", "run", "build", "image", "image", "image"] if action == "build" else ["image", "run"]
             )
             self.assertEqual(expected_operations, [call[0] for call in engine_calls])
             configuration = Path(calls[0]["client_config"]["path"])
@@ -665,17 +665,17 @@ class InferenceClientConfigTests(unittest.TestCase):
                     engine_calls[0],
                 )
                 lock_names = []
-                for call in engine_calls[1:3]:
+                for call in engine_calls[1:4]:
                     mount = next(
                         value
                         for option, value in pairwise(call)
                         if option == "--mount" and ",dst=/input/requirements.lock,readonly" in value
                     )
                     lock_names.append(Path(mount.split(",src=", 1)[1].split(",dst=", 1)[0]).name)
-                self.assertEqual(["inference.lock", "provider-core-native-install.lock"], lock_names)
-                self.assertEqual("containers/inference/Dockerfile", engine_calls[3][engine_calls[3].index("--file") + 1])
-                self.assertEqual(["image", "inspect", "--format", "{{.Id}}", identity], engine_calls[4])
-                for index, label in ((5, "inference-inputs"), (6, "inference-wheels")):
+                self.assertEqual(["inference.lock", "provider-core-native-install.lock", "nmr-input-install.lock"], lock_names)
+                self.assertEqual("containers/inference/Dockerfile", engine_calls[4][engine_calls[4].index("--file") + 1])
+                self.assertEqual(["image", "inspect", "--format", "{{.Id}}", identity], engine_calls[5])
+                for index, label in ((6, "inference-inputs"), (7, "inference-wheels")):
                     self.assertEqual(
                         [
                             "image",
@@ -755,9 +755,9 @@ class InferenceClientConfigTests(unittest.TestCase):
                     self.assertIn("native anchor retirement could not be confirmed", diagnostic)
                     self.assertIn("private Docker client state retained", diagnostic)
                     engine_calls = [call["arguments"] for call in fixture.calls()]
-                    # silent-defaults: allow-contract -- Build and import scenarios expect seven and two recorded engine calls; retained inputs and record effects separately check denied reporter retirement; proof=repository_checks/test_inference_client_config.py::InferenceClientConfigTests.test_unconfirmed_success_report_retirement_retains_owned_inputs_and_committed_record
+                    # silent-defaults: allow-contract -- Build and import scenarios expect eight and two recorded engine calls; retained inputs and record effects separately check denied reporter retirement; proof=repository_checks/test_inference_client_config.py::InferenceClientConfigTests.test_unconfirmed_success_report_retirement_retains_owned_inputs_and_committed_record
                     expected_operations = (
-                        ["image", "run", "run", "build", "image", "image", "image"] if action == "build" else ["image", "run"]
+                        ["image", "run", "run", "run", "build", "image", "image", "image"] if action == "build" else ["image", "run"]
                     )
                     self.assertEqual(expected_operations, [call[0] for call in engine_calls])
                     self.assert_owned_configuration(fixture, caller_paths, retired=False)
@@ -789,17 +789,17 @@ class InferenceClientConfigTests(unittest.TestCase):
                             engine_calls[0],
                         )
                         lock_names = []
-                        for call in engine_calls[1:3]:
+                        for call in engine_calls[1:4]:
                             mount = next(
                                 value
                                 for option, value in pairwise(call)
                                 if option == "--mount" and ",dst=/input/requirements.lock,readonly" in value
                             )
                             lock_names.append(Path(mount.split(",src=", 1)[1].split(",dst=", 1)[0]).name)
-                        self.assertEqual(["inference.lock", "provider-core-native-install.lock"], lock_names)
-                        dockerfile = engine_calls[3][engine_calls[3].index("--file") + 1]
+                        self.assertEqual(["inference.lock", "provider-core-native-install.lock", "nmr-input-install.lock"], lock_names)
+                        dockerfile = engine_calls[4][engine_calls[4].index("--file") + 1]
                         self.assertEqual("containers/inference/Dockerfile", dockerfile)
-                        self.assertEqual(["image", "inspect", "--format", "{{.Id}}", "sha256:" + "b" * 64], engine_calls[4])
+                        self.assertEqual(["image", "inspect", "--format", "{{.Id}}", "sha256:" + "b" * 64], engine_calls[5])
                         self.assertEqual(
                             [
                                 "image",
@@ -808,7 +808,7 @@ class InferenceClientConfigTests(unittest.TestCase):
                                 '{{index .Config.Labels "io.nmrnet-repro.inference-inputs"}}',
                                 "sha256:" + "b" * 64,
                             ],
-                            engine_calls[5],
+                            engine_calls[6],
                         )
                         self.assertEqual(
                             [
@@ -818,7 +818,7 @@ class InferenceClientConfigTests(unittest.TestCase):
                                 '{{index .Config.Labels "io.nmrnet-repro.inference-wheels"}}',
                                 "sha256:" + "b" * 64,
                             ],
-                            engine_calls[6],
+                            engine_calls[7],
                         )
                         record = fixture.image_output()
                         self.assertNotEqual(before[1], record.stat().st_ino)
