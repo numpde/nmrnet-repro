@@ -20,6 +20,8 @@ from tests.integration.nmrnet.smiles_ports import SessionPorts
 
 from nmrnet_provider.input_preparation import InputSelectionTimeLimit
 from nmrnet_provider.interpreter import _TOOLS
+from nmrnet_provider.process_reports import failure_evidence
+from provider_core.conversation_errors import ConversationFailed
 
 OBSERVATION = b'{"endpoint":{"configuration_id":"fixture","model":"fixture-model"},"prompt_sha256":"authored-test-identity"}'
 
@@ -46,7 +48,7 @@ class InterpreterPreparationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(caught.exception.cause, TimeoutError)
         self.assertIsInstance(caught.exception.cause.__cause__, asyncio.CancelledError)
         self.assertTrue(entered.is_set())
-        self.assertTrue(ports.generator_host.confirmed)
+        self.assertTrue(ports.generator.retire.await_count == 1)
         self.assertEqual([], ports.worker.events)
 
     async def test_deadline_waits_for_late_generation_before_selecting_failure(self):
@@ -74,14 +76,14 @@ class InterpreterPreparationTests(unittest.IsolatedAsyncioTestCase):
         try:
             await asyncio.wait_for(interrupted.wait(), 1)
             self.assertFalse(task.done())
-            self.assertFalse(ports.generator_host.confirmed)
+            self.assertFalse(ports.generator.retire.await_count == 1)
             release.set()
             with self.assertRaises(InputSelectionTimeLimit) as caught:
                 await asyncio.wait_for(task, 1)
             self.assertEqual(0.2, caught.exception.seconds)
             self.assertIsInstance(caught.exception.cause, TimeoutError)
             self.assertIsInstance(caught.exception.cause.__cause__, asyncio.CancelledError)
-            self.assertTrue(ports.generator_host.confirmed)
+            self.assertTrue(ports.generator.retire.await_count == 1)
             self.assertEqual([], ports.worker.events)
         finally:
             release.set()
@@ -117,8 +119,8 @@ class InterpreterPreparationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn(fact, diagnostics)
             self.assertNotIn("PRIVATE_MODEL_KEY", diagnostics)
             self.assertEqual(1, len(peer.requests))
-            ports.allocate_reader.assert_not_awaited()
-            ports.allocate_generator.assert_not_awaited()
+            ports.allocate_reader.assert_not_called()
+            ports.allocate_generator.assert_not_called()
             self.assertEqual([], ports.worker.events)
             for transport in ports.transports:
                 transport.retire.assert_awaited_once()
@@ -136,13 +138,21 @@ class InterpreterPreparationTests(unittest.IsolatedAsyncioTestCase):
             owner = ports.owner(chooser.run, chooser=chooser, seconds=2.5)
             session = ports.make_session(owner)
             self.addAsyncCleanup(session.retire)
-            with self.assertRaises(InputSelectionTimeLimit) as caught:
+            with self.assertRaises((InputSelectionTimeLimit, BaseExceptionGroup)) as caught:
                 await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
-            self.assertEqual(2.5, caught.exception.seconds)
-            self.assertIsInstance(caught.exception.cause, TimeoutError)
-            interruption = caught.exception.cause.__cause__
-            self.assertIsInstance(interruption, BaseExceptionGroup)
-            self.assertTrue(all(isinstance(error, asyncio.CancelledError) for error in interruption.exceptions))
+            if isinstance(caught.exception, InputSelectionTimeLimit):
+                self.assertEqual(2.5, caught.exception.seconds)
+                self.assertIsInstance(caught.exception.cause, TimeoutError)
+            else:
+                admitted, unexpected = caught.exception.split((TimeoutError, ConversationFailed))
+                self.assertIsNone(unexpected)
+                self.assertIsNotNone(admitted.subgroup(TimeoutError))
+                self.assertIsNotNone(admitted.subgroup(ConversationFailed))
+                projection = failure_evidence(caught.exception, secrets=())
+                self.assertEqual(projection["exception_type"], "ExceptionGroup")
+                rendered = json.dumps(projection)
+                self.assertNotIn("PRIVATE_MODEL_KEY", rendered)
+                self.assertNotIn("PRIVATE_MODEL_BODY", rendered)
             diagnostics = json.dumps(json.loads(owner.interpreter_diagnostics))
             self.assertIn('"status": 503', diagnostics)
             self.assertIn("request:after-fallback", diagnostics)

@@ -10,7 +10,6 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 from tests.fakes.uploads import UPLOAD_REF
 from tests.integration.nmrnet.interpreter_ports import UploadPorts
-from tests.integration.nmrnet.test_nmrnet_session import HostOwner
 
 from nmrnet_provider.input_geometry import InputRejected, PreparedUploadMember
 from nmrnet_provider.input_preparation import _Phase
@@ -83,7 +82,8 @@ class UploadPreparationTests(unittest.IsolatedAsyncioTestCase):
             "job:example", UPLOAD_REF, len(zipped), "sha256:" + hashlib.sha256(zipped).hexdigest(), zipped
         )
 
-        async def allocate():
+        def allocate(*, require_execution):
+            require_execution()
             async def read_member(source, *, member, **options):
                 self.assertIs(source, zipped)
                 selected = select_member(source, member)
@@ -94,25 +94,22 @@ class UploadPreparationTests(unittest.IsolatedAsyncioTestCase):
             reader = SimpleNamespace(
                 inspect_upload=AsyncMock(side_effect=inspect_upload),
                 read_member=read_member,
-                close=Mock(),
-                wait_closed=AsyncMock(),
+                retire=AsyncMock(),
             )
-            host = HostOwner()
-            host.retire = AsyncMock(wraps=host.retire)
-            readers.append((reader, host))
-            return reader, host
+            readers.append(reader)
+            return reader
 
         async def choose(_instructions, capability):
             await capability.inspect()
             inventory = await capability.inspect_upload(UPLOAD_REF)
             self.assertEqual(inventory["content_hash"], "sha256:" + hashlib.sha256(zipped).hexdigest())
             self.assertEqual(inventory["members"], [{"name": "structures/two.xyz", "byte_length": len(member_bytes)}])
-            readers[0][1].retire.assert_awaited_once()
+            readers[0].retire.assert_awaited_once()
             with self.assertRaisesRegex(InputRejected, "missing"):
                 await capability.prepare_upload(
                     UPLOAD_REF, member="missing.xyz", source_format="xyz", source_unit="angstrom", selection=(2, 1)
                 )
-            readers[1][1].retire.assert_awaited_once()
+            readers[1].retire.assert_awaited_once()
             await capability.prepare_upload(
                 UPLOAD_REF, member="structures/two.xyz", source_format="xyz", source_unit="angstrom", selection=(2, 1)
             )
@@ -126,6 +123,5 @@ class UploadPreparationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("structures/two.xyz", prepared.source.member_name)
         ports.uploads.acquire.assert_awaited_once_with(UPLOAD_REF)
         self.assertEqual(3, len(readers))
-        for reader, host in readers:
-            host.retire.assert_awaited_once()
-            reader.wait_closed.assert_awaited_once()
+        for reader in readers:
+            reader.retire.assert_awaited_once()

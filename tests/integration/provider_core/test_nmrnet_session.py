@@ -112,12 +112,15 @@ class HostOwner:
 
 
 class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
+    async def asyncSetUp(self):
         member = {"archive_sha256": "a" * 64, "member": "fixture", "size": 1, "sha256": "b" * 64}
         artifacts = {"dictionary": member, "elements": {"H": {"checkpoint": member, "scaler": member}}}
         runtime = {"python": "3.12.12", "installed_distributions": {"scikit-learn": "1.8.0"}}
         self.worker = ScientificWorker(artifacts, runtime)
         self.host = HostOwner()
+        self.allocate_prediction = AsyncMock(return_value=(self.worker, self.host, self.worker.runtime))
+        self.prediction = await RecordingPredictionCall(self.allocate_prediction).start()
+        self.addAsyncCleanup(self.prediction.close)
         self.session = self.make_session()
         self.pending = replace(record(), input=facts(RAW))
         self.acknowledged = acknowledge_start(self.pending, admission())
@@ -126,30 +129,27 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
     def make_session(self, preparation=None):
         if preparation is None:
             preparation = CoordinateJsonPreparation()
-        self.allocate_prediction = AsyncMock(return_value=(self.worker, self.host, self.worker.runtime))
+        self.new_input_preparation = Mock(return_value=preparation)
         return NMRNetSession(
-            prediction=RecordingPredictionCall(self.allocate_prediction),
+            prediction=self.prediction,
             execution_identity={"image_id": "fixture"},
             selected_artifacts=self.worker.artifacts,
-            input_preparation=preparation,
+            new_input_preparation=self.new_input_preparation,
         )
 
-    async def test_initial_prediction_is_acquired_after_input_and_before_result_planning(self):
+    async def test_session_reuses_started_prediction_without_loading_heads_during_preparation(self):
         preparation = AsyncMock()
         preparation.interpreter_diagnostics = None
         preparation.prepare.return_value = PreparedJobInput((prepare_json(RAW),), "direct_coordinate_json")
         self.session = self.make_session(preparation)
 
-        async def acquire():
-            preparation.prepare.assert_awaited_once_with(
-                self.instructions, require_execution=unexpected_condition.require_execution
-            )
-            self.assertEqual([], self.worker.events)
-            return self.worker, self.host, self.worker.runtime
-
-        self.allocate_prediction.side_effect = acquire
-        self.allocate_prediction.assert_not_called()
+        self.allocate_prediction.assert_awaited_once_with()
+        self.new_input_preparation.assert_not_called()
         await self.session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
+        self.new_input_preparation.assert_called_once_with(self.instructions.job_ref)
+        preparation.prepare.assert_awaited_once_with(
+            self.instructions, require_execution=unexpected_condition.require_execution
+        )
         self.allocate_prediction.assert_awaited_once_with()
         self.assertEqual([], self.worker.events)
         await self.session.retire()
@@ -179,9 +179,9 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         )
         await self.session.retire()
         preparation.retire.assert_awaited_once_with()
-        self.assertTrue(self.host.confirmed)
+        self.assertFalse(self.host.confirmed)
 
-    async def test_preparation_cleanup_failure_does_not_skip_scientific_retirement(self):
+    async def test_preparation_cleanup_failure_keeps_the_resident_model_owned_by_provider(self):
         failure = OSError("private source cleanup evidence")
         preparation = AsyncMock()
         preparation.interpreter_diagnostics = None
@@ -192,8 +192,8 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(SessionRetirementFailed) as caught:
             await self.session.retire()
         self.assertEqual(caught.exception.failures, (("input_retirement", failure),))
-        self.assertTrue(self.host.confirmed)
-        self.assertEqual(["close", "closed"], self.worker.events)
+        self.assertFalse(self.host.confirmed)
+        self.assertEqual([], self.worker.events)
 
     async def test_retirement_during_input_preparation_prevents_scientific_dispatch(self):
         await self.assert_late_input_blocked(rejected=False)
@@ -225,7 +225,7 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "retirement"):
             await task
         self.assertEqual([], self.worker.events)
-        self.allocate_prediction.assert_not_awaited()
+        self.allocate_prediction.assert_awaited_once_with()
 
     async def test_identity_capacity_stops_dispatch_even_when_the_whole_result_fits(self):
         """Inject a planned batch at the binding seam; this does not qualify batch execution."""
@@ -253,7 +253,7 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
             await self.session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
         self.assertEqual([], self.worker.events)
         await self.session.retire()
-        self.assertTrue(self.host.confirmed)
+        self.assertFalse(self.host.confirmed)
 
     async def test_result_capacity_returns_actionable_failure_before_prediction(self):
         raw = json.dumps({"coordinate_unit": "angstrom", "atoms": ["H"] * 128, "coordinates": [[0, 0, 0]] * 128}).encode()
@@ -269,7 +269,7 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("may exceed", outcome.message)
         self.assertEqual([], self.worker.events)
         await session.retire()
-        self.assertTrue(self.host.confirmed)
+        self.assertFalse(self.host.confirmed)
 
     async def test_other_result_rejection_remains_internal(self):
         with (
@@ -291,9 +291,9 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(caught.exception.document["interpreter_diagnostics"], history)
         self.assertEqual([], self.worker.events)
         await session.retire()
-        self.assertTrue(self.host.confirmed)
+        self.assertFalse(self.host.confirmed)
 
-    async def test_exact_handle_is_consumed_and_retirement_requires_host(self):
+    async def test_exact_handle_is_consumed_and_model_retirement_belongs_to_provider(self):
         handle = await self.session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
         self.assertIs(type(handle), PreparedAnalysis)
         self.assertEqual("nmrnet.prepared_input.v1", handle.identity.schema_id)
@@ -310,11 +310,13 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await self.session.execute(handle, report_condition=unexpected_condition)
         self.host.failure = RuntimeError("private host evidence")
-        with self.assertRaises(SessionRetirementFailed):
-            await self.session.retire()
-        self.assertFalse(self.host.confirmed)
-        self.host.failure = None
         await self.session.retire()
+        self.assertFalse(self.host.confirmed)
+        with self.assertRaises(BaseExceptionGroup) as caught:
+            await self.prediction.close()
+        self.assertIs(caught.exception.exceptions[0], self.host.failure)
+        self.host.failure = None
+        await self.prediction.close()
         self.assertTrue(self.host.confirmed)
         self.assertEqual(1, self.worker.events.count("execute"))
 
@@ -324,17 +326,17 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         acknowledged = acknowledge_start(replace(record(), input=facts(raw)), admission())
         manifest = {f"tools/module_{index}.py": {"sha256": "a" * 64, "size": index} for index in range(MAX_EVIDENCE_BYTES // 80)}
         self.session = NMRNetSession(
-            prediction=RecordingPredictionCall(AsyncMock(return_value=(self.worker, self.host, self.worker.runtime))),
+            prediction=self.prediction,
             execution_identity={"image_id": "fixture", "tool_sources": manifest},
             selected_artifacts=self.worker.artifacts,
-            input_preparation=CoordinateJsonPreparation(output=OutputSettings(verbosity=ResultVerbosity.LOW)),
+            new_input_preparation=lambda _job: CoordinateJsonPreparation(output=OutputSettings(verbosity=ResultVerbosity.LOW)),
         )
         with self.assertRaises(PreparationEvidenceFailed) as caught:
             await self.session.prepare(acknowledged, verified, report_condition=unexpected_condition)
         self.assertGreater(len(json.dumps(caught.exception.document)), MAX_EVIDENCE_BYTES)
         self.assertEqual([], self.worker.events)
         await self.session.retire()
-        self.assertTrue(self.host.confirmed)
+        self.assertFalse(self.host.confirmed)
 
     async def test_bad_input_rejects_before_worker_and_cannot_be_retried(self):
         raw = b'{"atoms":'
@@ -349,7 +351,7 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
             await self.session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
         await self.session.retire()
         self.assertFalse(self.host.confirmed)
-        self.allocate_prediction.assert_not_awaited()
+        self.allocate_prediction.assert_awaited_once_with()
 
     async def test_reader_diagnostic_is_retained_privately_with_expected_input_failure(self):
         preparation = AsyncMock()
@@ -408,7 +410,7 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIs(later_handoff.__cause__, later_report)
                 self.assertIs(preparation.interpreter_diagnostics, diagnostics)
                 self.assertEqual([], self.worker.events)
-                self.allocate_prediction.assert_not_awaited()
+                self.allocate_prediction.assert_awaited_once_with()
                 with self.assertRaises(ValueError):
                     await session.execute(object(), report_condition=unexpected_condition)
                 await session.retire()
@@ -437,7 +439,7 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIs(caught.exception, failure)
                 self.assertIs(preparation.interpreter_diagnostics, diagnostics)
                 self.assertEqual([], self.worker.events)
-                self.allocate_prediction.assert_not_awaited()
+                self.allocate_prediction.assert_awaited_once_with()
                 with self.assertRaises(ValueError):
                     await session.execute(object(), report_condition=unexpected_condition)
                 with self.assertRaises(ValueError):
@@ -471,6 +473,7 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
                 verify_job_input(response(b"different"), feed=facts(b"different")),
                 report_condition=unexpected_condition,
             )
+        self.new_input_preparation.assert_not_called()
         self.assertEqual([], self.worker.events)
         await self.session.retire()
 
@@ -527,28 +530,33 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await self.session.execute(handle, report_condition=unexpected_condition)
         await self.session.retire()
-        self.assertTrue(self.host.confirmed)
+        self.assertFalse(self.host.confirmed)
         with self.assertRaises(ValueError):
             await self.session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
 
-    async def test_retirement_during_worker_preparation_blocks_model_execution(self):
+    async def test_retirement_during_admitted_prediction_keeps_its_late_result_unpublished(self):
         entered, release = asyncio.Event(), asyncio.Event()
 
-        async def prepare(_requests):
+        async def prepare(requests):
+            self.worker.requests = requests
             entered.set()
             await release.wait()
             return self.worker.handle
 
         handle = await self.session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
-        with patch.object(self.worker, "prepare", side_effect=prepare):
+        outcomes = self.worker.outcome(RAW)
+        with patch.object(self.worker, "prepare", side_effect=prepare), patch.object(
+            self.worker, "execute", new=AsyncMock(return_value=outcomes)
+        ) as execute:
             task = asyncio.create_task(self.session.execute(handle, report_condition=unexpected_condition))
             await asyncio.wait_for(entered.wait(), timeout=1)
             await self.session.retire()
             release.set()
-            with self.assertRaises(AnalysisOutcomeUnresolved):
+            with self.assertRaises(ResultAssemblyFailed) as caught:
                 await task
-        self.assertEqual(["close", "closed"], self.worker.events)
-        self.assertTrue(self.host.confirmed)
+        execute.assert_awaited_once_with(self.worker.handle)
+        self.assertIs(caught.exception.worker_result, outcomes)
+        self.assertFalse(self.host.confirmed)
 
     async def test_sdk_execution_stop_preserves_its_original_identity_without_dispatch(self):
         handle = await self.session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
@@ -569,8 +577,8 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await self.session.execute(handle, report_condition=unexpected_condition)
         await self.session.retire()
-        self.assertEqual(["close", "closed"], self.worker.events)
-        self.assertTrue(self.host.confirmed)
+        self.assertEqual([], self.worker.events)
+        self.assertFalse(self.host.confirmed)
 
     async def test_signed_api_receives_exact_handed_off_scientific_result_with_live_ownership(self):
         diagnostic = "PRIVATE_PREPARATION_LIFECYCLE"
@@ -594,8 +602,8 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         async def respond(request, body):
             target = request.split(b"\r\n", 1)[0].split()[1]
             if target.endswith(b"/complete"):
-                self.assertTrue(self.host.confirmed)
-                self.assertEqual(["prepare", "execute", "close", "closed"], self.worker.events)
+                self.assertFalse(self.host.confirmed)
+                self.assertEqual(["prepare", "execute"], self.worker.events)
                 content = base64.b64decode(json.loads(body)["canonical_result_base64"], validate=True)
                 return complete_response(
                     result_schema_id="nmrnet.coordinate_shifts.result.v2",
@@ -672,7 +680,7 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(
                     json.loads(observed["outcome"].evidence.content)["preparation_diagnostics"][0]["diagnostic"], diagnostic
                 )
-                self.assertEqual(["prepare", "execute", "close", "closed"], self.worker.events)
+                self.assertEqual(["prepare", "execute"], self.worker.events)
                 self.assertEqual(8, len(peer.requests))
                 # This is a separate signed wire assertion after recording
                 # handoff, not a claim that the fixture ran a delivery daemon.

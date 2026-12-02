@@ -51,7 +51,7 @@ class SmilesSessionTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(ports.session.retire)
         handle = await ports.session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
         self.assertEqual([], ports.worker.events)
-        ports.generator_host.retire.assert_awaited_once()
+        ports.generator.retire.assert_awaited_once()
         identity = json.loads(handle.identity.content)
         # repo-check: allow-tuple-generator -- The scientific worker admits only tuple batches of immutable request bytes; proof=nmrnet_inference/predict.py::require_request_batch.
         requests = tuple(item.request_bytes for item in ports.batch.conformers)

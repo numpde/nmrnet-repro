@@ -34,6 +34,14 @@ class RecordingPredictionCall:
         self.worker = self.retirement = None
         self.closed = False
 
+    @classmethod
+    def from_started(cls, worker, retirement):
+        """Lend an already-started recording model to Job-only session tests."""
+        call = cls(None)
+        call.worker, call.retirement = worker, retirement
+        call.runtime_identity = SimpleNamespace(**worker.runtime)
+        return call
+
     async def start(self):
         self.worker, self.retirement, runtime = await self.acquire()
         self.runtime_identity = SimpleNamespace(**runtime)

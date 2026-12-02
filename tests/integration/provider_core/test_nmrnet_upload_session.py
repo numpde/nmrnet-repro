@@ -55,10 +55,8 @@ class Reader:
             raise AssertionError("This fixture chooses XYZ without PDB options")
         return prepare_xyz(source, **options)
 
-    def close(self):
+    async def retire(self):
         self.closed = True
-
-    async def wait_closed(self):
         self.observed = True
 
 
@@ -95,7 +93,6 @@ class ScientificWorker:
         self.handle = object()
 
     async def prepare(self, requests):
-        self.test.assertTrue(self.test.reader_host.confirmed)
         self.test.assertTrue(self.test.reader.closed and self.test.reader.observed)
         self.events.append("prepare")
         self.requests = requests
@@ -160,7 +157,7 @@ class UploadSessionTests(unittest.IsolatedAsyncioTestCase):
         }
         self.runtime = {"python": "3.12.12", "installed_distributions": {"scikit-learn": "1.8.0"}}
         self.worker, self.host = ScientificWorker(self), Retirement()
-        self.reader, self.reader_host, self.chooser = Reader(), Retirement(), Chooser()
+        self.reader, self.chooser = Reader(), Chooser()
         self.counts = Counter()
 
     def assert_sources(self, geometries):
@@ -175,10 +172,11 @@ class UploadSessionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual("angstrom", geometry["preparation"]["source_unit"])
             self.assertEqual(1, geometry["preparation"]["scale_to_angstrom"])
 
-    async def allocate_reader(self):
+    def allocate_reader(self, *, require_execution):
+        require_execution()
         self.counts["reader"] += 1
         self.assertEqual(1, self.counts["reader"])
-        return self.reader, self.reader_host
+        return self.reader
 
     async def reply(self, request, body):
         method, target, _ = request.split(b"\r\n", 1)[0].decode().split(" ")
@@ -210,7 +208,7 @@ class UploadSessionTests(unittest.IsolatedAsyncioTestCase):
             return progress_response(phase=json.loads(body)["phase"])
         self.assertEqual(path, "/provider/v1/execution-attempts/complete")
         self.counts["complete"] += 1
-        self.assertTrue(self.host.confirmed and self.reader_host.confirmed)
+        self.assertFalse(self.host.confirmed)
         self.assertTrue(self.reader.closed and self.reader.observed)
         self.assertTrue(all(transport.retirement_confirmed for transport in self.source_transports))
         self.assertEqual((), self.claims.live_owners())
@@ -262,11 +260,13 @@ class UploadSessionTests(unittest.IsolatedAsyncioTestCase):
                 generation_seconds=2,
                 seconds=10,
             )
+            prediction = RecordingPredictionCall(AsyncMock(return_value=(self.worker, self.host, self.runtime)))
+            await prediction.start()
             session = NMRNetSession(
-                prediction=RecordingPredictionCall(AsyncMock(return_value=(self.worker, self.host, self.runtime))),
+                prediction=prediction,
                 execution_identity={"image_id": "fixture"},
                 selected_artifacts=self.artifacts,
-                input_preparation=preparation,
+                new_input_preparation=Mock(return_value=preparation),
             )
             recovery_scope = replace(scope(), api_origin=peer.origin)
             self.claims = AttemptClaims.live()
@@ -322,6 +322,7 @@ class UploadSessionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(peer.request_bodies[-1], item.body)
             finally:
                 await session.retire()
+                await prediction.close()
                 for transport in (lifecycle, *self.source_transports):
                     await transport.retire()
             self.assertEqual(["prepare", "execute", "close", "closed"], self.worker.events)

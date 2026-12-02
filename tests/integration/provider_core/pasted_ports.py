@@ -7,7 +7,7 @@ from tests.fakes.attempt_store import admission, record
 from tests.fakes.job_input import facts, response
 from tests.integration.nmrnet.smiles_ports import SessionPorts
 
-from nmrnet_provider.geometry_protocol import prepared_reply, read_source, source_request
+from nmrnet_provider.geometry_protocol import prepared_reply, read_records
 from provider_core.attempt_record import acknowledge_start
 from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 
@@ -26,10 +26,9 @@ class PastedPorts(SessionPorts):
         self.acknowledged = acknowledge_start(self.pending, admission())
         self.session = self.make_session(self.preparation)
 
-    async def read(self, source, **options):
-        records = read_source(source_request(source, **options))
-        reply = json.loads(json.dumps({"kind": "geometries", "allocation": "fixture", "records": records}))
-        return prepared_reply(reply, source, **options)
+    async def read(self, source, *, source_format, source_unit, selection, alternate_location=None):
+        records = read_records(source, source_format, source_unit, selection, alternate_location)
+        return prepared_reply(json.loads(json.dumps(records)), source, source_format=source_format, source_unit=source_unit, selection=selection)
 
     async def choose(self, instructions, capability):
         if instructions is not self.instructions:

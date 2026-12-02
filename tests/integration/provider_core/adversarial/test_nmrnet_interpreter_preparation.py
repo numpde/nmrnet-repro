@@ -2,12 +2,10 @@
 
 import asyncio
 import gc
-import io
 import json
 import unittest
 import weakref
 from builtins import BaseExceptionGroup
-from contextlib import redirect_stderr
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -18,55 +16,21 @@ from tests.integration.nmrnet.smiles_ports import SessionPorts
 
 from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.input_preparation import InputWorkerCallLimit, PreparationRetirementFailed
-from nmrnet_provider.native_session import NativeWorkerExited
 from nmrnet_provider.prepared_input import (
     DEFAULT_SHIFT_SIGNIFICANT_DIGITS,
     MAX_SHIFT_SIGNIFICANT_DIGITS,
     MIN_SHIFT_SIGNIFICANT_DIGITS,
 )
-from nmrnet_provider.process import _failure_report
 from nmrnet_provider.process_reports import failure_evidence
 from nmrnet_provider.result import MAX_RESULT_BYTES, ResultRejected
 from nmrnet_provider.session import PreparationEvidenceFailed
-from nmrnet_provider.worker_client import WorkerReportedFailure
+from nmrnet_provider.worker_protocol import WorkerProtocolError
 from provider_core.attempt_record import MAX_EVIDENCE_BYTES
 from provider_core.transport import HttpResponseHead
 from provider_core.uploads import UploadFailed
 
 
 class InterpreterPreparationFailureTests(unittest.IsolatedAsyncioTestCase):
-    async def test_interrupted_inspection_retains_late_reader_crash(self):
-        ports = SessionPorts()
-        started, release = asyncio.Event(), asyncio.Event()
-        native = SimpleNamespace(retire=AsyncMock())
-        crash = NativeWorkerExited(native, RuntimeError("reader exited"))
-
-        async def allocate():
-            started.set()
-            await release.wait()
-            raise crash
-
-        async def choose(_instructions, capability):
-            async def inspect():
-                async with capability._worker(allocate):
-                    pass
-
-            task = asyncio.create_task(inspect())
-            await started.wait()
-            task.cancel()
-            release.set()
-            with self.assertRaises(NativeWorkerExited) as caught:
-                await task
-            self.assertIs(caught.exception, crash)
-            raise crash
-
-        owner = ports.owner(choose)
-        with self.assertRaises(NativeWorkerExited) as caught:
-            await owner.prepare(ports.instructions, require_execution=lambda: None)
-        self.assertIs(caught.exception, crash)
-        native.retire.assert_not_awaited()
-        await owner.retire()
-        native.retire.assert_awaited_once()
 
     async def test_unstarted_source_cancellation_does_not_reuse_prior_upload_failure(self):
         ports = SessionPorts()
@@ -161,32 +125,6 @@ class InterpreterPreparationFailureTests(unittest.IsolatedAsyncioTestCase):
         for transport in ports.transports:
             transport.retire.assert_awaited_once()
 
-    async def test_cancelled_waiter_retains_a_later_independent_allocation_failure(self):
-        ports = SessionPorts()
-        entered, release = asyncio.Event(), asyncio.Event()
-        failure = OSError(5, "PRIVATE_LATE_ALLOCATION")
-
-        async def allocate(**_options):
-            entered.set()
-            await release.wait()
-            raise failure
-
-        async def choose(_instructions, capability):
-            await capability.prepare_smiles(smiles="CCl", requested_count=2)
-
-        owner = ports.owner(choose, allocate_generator=allocate)
-        task = asyncio.create_task(owner.prepare(ports.instructions, require_execution=lambda: None))
-        await asyncio.wait_for(entered.wait(), 1)
-        task.cancel()
-        release.set()
-        with self.assertRaises(asyncio.CancelledError) as caught:
-            await task
-        self.assertIs(owner.allocation_failure, failure)
-        rendered = json.dumps(failure_evidence(caught.exception, secrets=()))
-        self.assertIn('"errno": 5', rendered)
-        self.assertNotIn("PRIVATE_LATE_ALLOCATION", rendered)
-        self.assertIsNone(owner._worker_task)
-        await owner.retire()
 
     async def test_finished_cancelled_allocation_does_not_hold_preparation_open(self):
         ports = SessionPorts()
@@ -205,7 +143,7 @@ class InterpreterPreparationFailureTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancelled_allocator_retains_its_independent_cause(self):
         ports = SessionPorts()
 
-        async def allocate(**_options):
+        def allocate(**_options):
             raise asyncio.CancelledError("allocation stopped") from OSError(5, "PRIVATE_ALLOCATION_CAUSE")
 
         async def choose(_instructions, capability):
@@ -257,7 +195,7 @@ class InterpreterPreparationFailureTests(unittest.IsolatedAsyncioTestCase):
                 with self.subTest(source_format=source_format), self.assertRaisesRegex(InputRejected, "unit"):
                     await capability.prepare_upload("upload:unreached", source_format=source_format, selection=None)
             ports.uploads.acquire.assert_not_awaited()
-            ports.allocate_reader.assert_not_awaited()
+            ports.allocate_reader.assert_not_called()
             await capability.prepare_smiles(smiles="CCl", requested_count=2)
 
         owner = ports.owner(choose)
@@ -281,7 +219,7 @@ class InterpreterPreparationFailureTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_owned_deadline_cannot_hide_a_late_operational_chooser_failure(self):
         ports = SessionPorts()
-        failure = WorkerReportedFailure("Actual worker failure; api_key=PRIVATE_CREDENTIAL")
+        failure = WorkerProtocolError("Actual worker failure; api_key=PRIVATE_CREDENTIAL")
 
         async def choose(_instructions, _capability):
             try:
@@ -307,7 +245,7 @@ class InterpreterPreparationFailureTests(unittest.IsolatedAsyncioTestCase):
 
     async def check_chooser_cancellation_cause(self, nested):
         ports = SessionPorts()
-        failure = WorkerReportedFailure("Independent worker failure; api_key=PRIVATE_CREDENTIAL")
+        failure = WorkerProtocolError("Independent worker failure; api_key=PRIVATE_CREDENTIAL")
         retained = failure
         if nested:
             retained = asyncio.CancelledError()
@@ -429,7 +367,7 @@ class InterpreterPreparationFailureTests(unittest.IsolatedAsyncioTestCase):
             await capability.prepare_smiles(smiles="CCl", requested_count=2)
 
         ports.generator.generate.side_effect = generate
-        ports.generator_host.failure = cleanup
+        ports.generator.retire.side_effect = cleanup
         owner = ports.owner(choose, seconds=0.05)
         session = ports.make_session(owner)
         try:
@@ -440,9 +378,9 @@ class InterpreterPreparationFailureTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('"errno": 5', evidence)
             self.assertNotIn("PRIVATE_GENERATOR_CLEANUP", evidence)
             self.assertEqual([], ports.worker.events)
-            self.assertFalse(ports.generator_host.confirmed)
+            self.assertGreaterEqual(ports.generator.retire.await_count, 1)
         finally:
-            ports.generator_host.failure = None
+            ports.generator.retire.side_effect = None
             await session.retire()
 
     async def test_source_cancellation_keeps_its_owned_operational_cause_out_of_job_limit_classification(self):
@@ -530,8 +468,8 @@ class InterpreterPreparationFailureTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("PRIVATE_MODEL_KEY", protected)
         self.assertNotIn("PRIVATE_CREDENTIAL", protected)
         self.assertEqual([], ports.worker.events)
-        ports.allocate_reader.assert_awaited_once()
-        ports.allocate_generator.assert_not_awaited()
+        ports.allocate_reader.assert_called_once()
+        ports.allocate_generator.assert_not_called()
         chooser.retire.side_effect = None
         await session.retire()
 
@@ -568,8 +506,8 @@ class InterpreterPreparationFailureTests(unittest.IsolatedAsyncioTestCase):
                         self.assertRaises(InputRejected),
                     ):
                         await operation(**arguments, output=output)
-            ports.allocate_reader.assert_not_awaited()
-            ports.allocate_generator.assert_not_awaited()
+            ports.allocate_reader.assert_not_called()
+            ports.allocate_generator.assert_not_called()
             ports.uploads.acquire.assert_not_awaited()
             with self.assertRaises(InputRejected):
                 await capability.prepare_smiles(smiles="CCl", requested_count=0, output={"shift_significant_digits": 3})
@@ -586,7 +524,7 @@ class InterpreterPreparationFailureTests(unittest.IsolatedAsyncioTestCase):
     async def test_parent_cancellation_retains_the_original_late_operational_child_failure_after_clean_join(self):
         ports = SessionPorts()
         entered, child_cancelled, release = (asyncio.Event() for _ in range(3))
-        failure = WorkerReportedFailure("valence rejected by the worker; api_key=PRIVATE_CREDENTIAL")
+        failure = WorkerProtocolError("valence rejected by the worker; api_key=PRIVATE_CREDENTIAL")
 
         async def choose(_instructions, _capability):
             entered.set()
@@ -613,14 +551,8 @@ class InterpreterPreparationFailureTests(unittest.IsolatedAsyncioTestCase):
             chooser.retire.assert_awaited_once()
             self.assertEqual([], ports.worker.events)
             await owner.retire()
-            output = io.StringIO()
-            with (
-                redirect_stderr(output),
-                patch("nmrnet_provider.process._write_stderr", side_effect=lambda raw: output.write(raw.decode("ascii"))),
-            ):
-                _failure_report((("input preparation interrupted", caught.exception),), secrets=(), held=False)
-            report = output.getvalue()
-            self.assertIn("WorkerReportedFailure", report)
+            report = json.dumps(failure_evidence(caught.exception, secrets=()))
+            self.assertIn("WorkerProtocolError", report)
             self.assertIn("valence rejected by the worker", report)
             self.assertNotIn("PRIVATE_CREDENTIAL", report)
         finally:
@@ -698,7 +630,7 @@ class InterpreterPreparationFailureTests(unittest.IsolatedAsyncioTestCase):
         cancelled = asyncio.CancelledError()
         cleanup = OSError("PRIVATE chooser cleanup")
         ports.generator.generate.side_effect = rejection
-        ports.generator_host.retire.side_effect = cancelled
+        ports.generator.retire.side_effect = cancelled
 
         async def choose(instructions, capability):
             return await self.choose(b"{}", instructions, capability)
@@ -714,7 +646,7 @@ class InterpreterPreparationFailureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(latest.interruption_cause.operation_failure, rejection)
         self.assertIs(latest.interruption_cause.failures[0][1], cancelled)
         chooser.retire.side_effect = None
-        ports.generator_host.retire.side_effect = None
+        ports.generator.retire.side_effect = None
         await owner.retire()
 
     async def test_retirement_after_selection_blocks_a_late_candidate_during_model_cleanup(self):

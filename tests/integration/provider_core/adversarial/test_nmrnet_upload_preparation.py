@@ -16,7 +16,7 @@ class UploadPreparationBudgetTests(unittest.IsolatedAsyncioTestCase):
 
         async def choose(_instructions, capability):
             await capability.inspect_upload(UPLOAD_REF)
-            ports.reader_host.retire.assert_awaited_once()
+            ports.reader.retire.assert_awaited_once()
             with self.assertRaises(InputWorkerCallLimit):
                 await capability.prepare_upload(UPLOAD_REF, source_format="xyz", source_unit="angstrom", selection=(1,))
 
@@ -25,4 +25,4 @@ class UploadPreparationBudgetTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "select"):
             await owner.prepare(ports.instructions, require_execution=lambda: None)
         ports.uploads.acquire.assert_awaited_once_with(UPLOAD_REF)
-        ports.allocate_reader.assert_awaited_once()
+        ports.allocate_reader.assert_called_once()

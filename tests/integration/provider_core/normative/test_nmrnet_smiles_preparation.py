@@ -2,6 +2,7 @@
 
 import asyncio
 import unittest
+from unittest.mock import Mock
 
 from tests.fakes.uploads import UPLOAD_REF
 from tests.integration.nmrnet.smiles_ports import InputPorts
@@ -17,17 +18,17 @@ class SmilesPreparationTests(unittest.IsolatedAsyncioTestCase):
         async def choose(instructions, capability):
             self.assertIs(instructions, self.ports.instructions)
             await capability.prepare_smiles(smiles="CCl", requested_count=2)
-            self.ports.generator_host.retire.assert_awaited_once_with()
-            self.ports.generator.wait_closed.assert_awaited_once_with()
+            self.ports.generator.retire.assert_awaited_once_with()
 
         owner = self.ports.owner(choose)
-        prepared = await owner.prepare(self.ports.instructions, require_execution=lambda: None)
+        permission = Mock()
+        prepared = await owner.prepare(self.ports.instructions, require_execution=permission)
         self.assertIs(type(prepared), GeneratedJobInput)
         self.assertIs(prepared.generated, self.ports.batch)
         self.assertEqual(b"CCl", prepared.source.source_bytes)
         self.ports.generator.generate.assert_awaited_once_with(b"CCl", 2)
-        self.ports.allocate_generator.assert_awaited_once_with(settings=self.ports.settings, operation_seconds=2)
-        self.ports.allocate_reader.assert_not_awaited()
+        self.ports.allocate_generator.assert_called_once_with(require_execution=permission, settings=self.ports.settings, operation_seconds=2)
+        self.ports.allocate_reader.assert_not_called()
         self.ports.uploads.acquire.assert_not_awaited()
         with self.assertRaisesRegex(ValueError, "not active"):
             await owner.inspect()
@@ -45,8 +46,8 @@ class SmilesPreparationTests(unittest.IsolatedAsyncioTestCase):
         owner = self.ports.owner(choose)
         prepared = await owner.prepare(self.ports.instructions, require_execution=lambda: None)
         self.assertIs(prepared.generated, self.ports.batch)
-        self.ports.allocate_generator.assert_awaited_once()
-        self.ports.allocate_reader.assert_not_awaited()
+        self.ports.allocate_generator.assert_called_once()
+        self.ports.allocate_reader.assert_not_called()
         await owner.retire()
 
     async def test_candidate_remains_unavailable_until_host_retirement_finishes(self):
@@ -56,7 +57,7 @@ class SmilesPreparationTests(unittest.IsolatedAsyncioTestCase):
             entered.set()
             await release.wait()
 
-        self.ports.generator_host.retire.side_effect = retire
+        self.ports.generator.retire.side_effect = retire
 
         async def choose(_instructions, capability):
             await capability.prepare_smiles(smiles="CCl", requested_count=2)

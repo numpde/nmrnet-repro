@@ -32,7 +32,7 @@ class PastedGeometryRejectionTests(unittest.IsolatedAsyncioTestCase):
                 self.addAsyncCleanup(owner.retire)
                 with self.assertRaises(InputRejected):
                     await owner.prepare(ports.instructions, require_execution=lambda: None)
-                ports.allocate_reader.assert_not_awaited()
+                ports.allocate_reader.assert_not_called()
 
     async def test_multiple_or_malformed_xyz_never_selects_the_first_frame(self):
         for source in (b"1\nfirst\nH 0 0 0\n1\nsecond\nC 1 0 0\n", b"1\nfirst\nH 0 0 0\n1\nbad\nPRIVATE invalid\n", b"\n"):
@@ -42,20 +42,20 @@ class PastedGeometryRejectionTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(InputRejected) as caught:
                     await ports.preparation.prepare(ports.instructions, require_execution=lambda: None)
                 self.assertNotIn("PRIVATE", str(caught.exception))
-                ports.reader_host.retire.assert_awaited_once()
+                ports.reader.retire.assert_awaited_once()
                 self.assertEqual("all", ports.reader.read.await_args.kwargs["selection"])
 
     async def test_reader_rejection_keeps_cleanup_failure_as_the_operational_outcome(self):
         ports = PastedPorts(b"PRIVATE invalid\n", source_format="table", source_unit="nm")
         cleanup = OSError("PRIVATE cleanup evidence")
-        ports.reader_host.retire.side_effect = cleanup
+        ports.reader.retire.side_effect = cleanup
         with self.assertRaises(PreparationRetirementFailed) as caught:
             await ports.preparation.prepare(ports.instructions, require_execution=lambda: None)
         self.assertIsInstance(caught.exception.operation_failure, InputRejected)
         self.assertIn(cleanup, [cause for _phase, cause in caught.exception.failures])
         self.assertNotIn("PRIVATE", str(caught.exception))
 
-        ports.reader_host.retire.side_effect = None
+        ports.reader.retire.side_effect = None
         await ports.preparation.retire()
 
     async def test_result_planner_rejects_mismatched_job_source_format_or_unit(self):
@@ -96,4 +96,4 @@ class PastedGeometryRejectionTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(owner.retire)
         with self.assertRaisesRegex(ValueError, "select"):
             await owner.prepare(ports.instructions, require_execution=lambda: None)
-        ports.allocate_reader.assert_awaited_once()
+        ports.allocate_reader.assert_called_once()

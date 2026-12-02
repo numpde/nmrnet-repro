@@ -40,11 +40,8 @@ class InputPorts:
         self.transports = (SimpleNamespace(retire=AsyncMock()), SimpleNamespace(retire=AsyncMock()))
         self.reader = SimpleNamespace(
             read=AsyncMock(return_value=prepare_xyz(self.source, source_unit="angstrom", selection=(1,))),
-            close=Mock(),
-            wait_closed=AsyncMock(),
+            retire=AsyncMock(),
         )
-        self.reader_host = HostOwner()
-        self.reader_host.retire = AsyncMock(wraps=self.reader_host.retire)
         # Synthetic CCl coordinates exercise the session/planner handoff. They
         # are authored data, not evidence of native generation or bond accuracy.
         metadata = {
@@ -79,11 +76,9 @@ class InputPorts:
             json.dumps(metadata).encode(),
             "PRIVATE_GENERATOR_DIAGNOSTIC",
         )
-        self.generator = SimpleNamespace(generate=AsyncMock(return_value=self.batch), close=Mock(), wait_closed=AsyncMock())
-        self.generator_host = HostOwner()
-        self.generator_host.retire = AsyncMock(wraps=self.generator_host.retire)
-        self.allocate_reader = AsyncMock(return_value=(self.reader, self.reader_host))
-        self.allocate_generator = AsyncMock(return_value=(self.generator, self.generator_host))
+        self.generator = SimpleNamespace(generate=AsyncMock(return_value=self.batch), retire=AsyncMock())
+        self.allocate_reader = Mock(return_value=self.reader)
+        self.allocate_generator = Mock(return_value=self.generator)
 
     def owner(self, script, **changes):
         configuration = {
@@ -120,6 +115,7 @@ class SessionPorts(InputPorts):
         runtime = {"python": "3.12.12", "installed_distributions": {"scikit-learn": "1.8.0"}}
         self.worker = ScientificWorker(artifacts, runtime)
         self.host = HostOwner()
+        self.prediction = RecordingPredictionCall.from_started(self.worker, self.host)
         self.preparation = self.owner(choose)
         self.pending = replace(record(), input=self.instructions.identity)
         self.acknowledged = acknowledge_start(self.pending, admission())
@@ -127,10 +123,10 @@ class SessionPorts(InputPorts):
 
     def make_session(self, preparation):
         return NMRNetSession(
-            prediction=RecordingPredictionCall(self.allocate_prediction),
+            prediction=self.prediction,
             execution_identity={"image_id": "fixture"},
             selected_artifacts=self.worker.artifacts,
-            input_preparation=preparation,
+            new_input_preparation=Mock(return_value=preparation),
         )
 
     async def allocate_prediction(self):

@@ -13,7 +13,6 @@ from unittest.mock import AsyncMock, Mock
 
 from tests.fakes.job_input import facts, response
 from tests.fakes.uploads import UPLOAD_REF
-from tests.integration.nmrnet.test_nmrnet_session import HostOwner
 
 from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.input_preparation import (
@@ -29,6 +28,19 @@ from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 
 
 class PreparationTests(unittest.IsolatedAsyncioTestCase):
+    async def wait_for_entry(self, task, entered):
+        observation = asyncio.create_task(entered.wait())
+        try:
+            async with asyncio.timeout(2):
+                done, _pending = await asyncio.wait((task, observation), return_when=asyncio.FIRST_COMPLETED)
+                if task in done:
+                    await task
+                    self.fail("Preparation ended before entering the selected allocation")
+                await observation
+        finally:
+            observation.cancel()
+            await asyncio.gather(observation, return_exceptions=True)
+
     def setUp(self):
         self.source = Path("/fixtures/mixed_records.xyz").read_bytes()
         self.verified = VerifiedUpload(
@@ -41,18 +53,17 @@ class PreparationTests(unittest.IsolatedAsyncioTestCase):
         self.readers = []
         self.instructions = verify_job_input(response(), feed=facts())
 
-    async def allocate(self):
+    def allocate(self, *, require_execution):
+        require_execution()
         async def read(source, **options):
             self.assertIs(source, self.source)
             options.pop("source_format")
             options.pop("alternate_location")
             return prepare_xyz(source, **options)
 
-        reader = SimpleNamespace(read=read, close=Mock(), wait_closed=AsyncMock())
-        host = HostOwner()
-        host.retire = AsyncMock(wraps=host.retire)
-        self.readers.append((reader, host))
-        return reader, host
+        reader = SimpleNamespace(read=read, retire=AsyncMock())
+        self.readers.append(reader)
+        return reader
 
     # silent-defaults: allow-contract -- Ordinary preparation allows two reader calls and one second; budget and deadline cases supply different limits.
     def owner(self, script, *, reads=2, seconds=1, allocator=None):
@@ -75,8 +86,7 @@ class PreparationTests(unittest.IsolatedAsyncioTestCase):
             await capability.inspect()
             with self.assertRaises(InputRejected):
                 await capability.prepare_upload(UPLOAD_REF, source_format="xyz", source_unit="angstrom", selection=(99,))
-            self.readers[0][1].retire.assert_awaited_once()
-            self.readers[0][0].wait_closed.assert_awaited_once()
+            self.readers[0].retire.assert_awaited_once()
             await capability.prepare_upload(UPLOAD_REF, source_format="xyz", source_unit="angstrom", selection=(2, 1))
 
         owner = self.owner(choose)
@@ -141,11 +151,11 @@ class PreparationTests(unittest.IsolatedAsyncioTestCase):
         )
         cleanup = OSError("private host evidence")
 
-        async def allocate():
-            reader, host = await self.allocate()
+        def allocate(*, require_execution):
+            reader = self.allocate(require_execution=require_execution)
             reader.read = AsyncMock(side_effect=rejection)
-            host.retire.side_effect = cleanup
-            return reader, host
+            reader.retire.side_effect = cleanup
+            return reader
 
         async def choose(_instructions, capability):
             await capability.prepare_upload(UPLOAD_REF, source_format="xyz", source_unit="angstrom", selection=(1,))
@@ -159,22 +169,22 @@ class PreparationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(caught.exception.failures[0][1], cleanup)
         self.assertNotIn(rejection.diagnostic, str(caught.exception))
         self.assertNotIn(str(cleanup), str(caught.exception))
-        self.readers[0][1].retire.side_effect = None
+        self.readers[0].retire.side_effect = None
         await owner.retire()
 
     async def test_uncertain_reader_retirement_blocks_replacement_and_preserves_owner(self):
         original_allocate = self.allocate
         failure = OSError("private exact-allocation cleanup evidence")
 
-        async def allocate():
-            reader, host = await original_allocate()
-            host.retire.side_effect = failure
-            return reader, host
+        def allocate(*, require_execution):
+            reader = original_allocate(require_execution=require_execution)
+            reader.retire.side_effect = failure
+            return reader
 
         async def choose(_instructions, capability):
-            with self.assertRaises(PreparationRetirementFailed) as caught:
+            with self.assertRaises(OSError) as caught:
                 await capability.prepare_upload(UPLOAD_REF, source_format="xyz", source_unit="angstrom", selection=(1,))
-            self.assertIs(caught.exception.failures[0][1], failure)
+            self.assertIs(caught.exception, failure)
             with self.assertRaisesRegex(RuntimeError, "retirement"):
                 await capability.prepare_upload(UPLOAD_REF, source_format="xyz", source_unit="angstrom", selection=(2,))
 
@@ -186,7 +196,7 @@ class PreparationTests(unittest.IsolatedAsyncioTestCase):
         for transport in self.transports:
             transport.retire.assert_awaited_once()
         self.assertEqual(1, len(self.readers))
-        self.readers[0][1].retire.side_effect = None
+        self.readers[0].retire.side_effect = None
         await owner.retire()
 
     async def test_preparation_timeout_keeps_source_cleanup_owned(self):
@@ -218,11 +228,11 @@ class PreparationTests(unittest.IsolatedAsyncioTestCase):
         rejection = InputRejected("Cannot read selected record: missing atoms.", diagnostic="private reader canary")
         cancelled = asyncio.CancelledError()
 
-        async def allocate():
-            reader, host = await self.allocate()
+        def allocate(*, require_execution):
+            reader = self.allocate(require_execution=require_execution)
             reader.read = AsyncMock(side_effect=rejection)
-            host.retire.side_effect = cancelled
-            return reader, host
+            reader.retire.side_effect = cancelled
+            return reader
 
         async def choose(_instructions, capability):
             await capability.prepare_upload(UPLOAD_REF, source_format="xyz", source_unit="angstrom", selection=(1,))
@@ -232,29 +242,34 @@ class PreparationTests(unittest.IsolatedAsyncioTestCase):
             await owner.prepare(self.instructions, require_execution=lambda: None)
         self.assertIs(caught.exception, cancelled)
         self.assertIs(caught.exception.__cause__.operation_failure, rejection)
-        self.readers[0][1].retire.side_effect = None
+        self.readers[0].retire.side_effect = None
         await owner.retire()
 
-    async def test_cancelled_allocation_is_retained_until_late_reader_is_retired(self):
+    async def test_client_is_owned_before_its_first_read_await_and_retired_on_cancellation(self):
         entered, release = asyncio.Event(), asyncio.Event()
 
-        async def allocate():
+        async def read(*_args, **_options):
             entered.set()
             await release.wait()
-            return await self.allocate()
+
+        def allocate(*, require_execution):
+            reader = self.allocate(require_execution=require_execution)
+            reader.read = AsyncMock(side_effect=read)
+            return reader
 
         async def choose(_instructions, capability):
             await capability.prepare_upload(UPLOAD_REF, source_format="xyz", source_unit="angstrom", selection=(1,))
 
         owner = self.owner(choose, allocator=allocate)
         task = asyncio.create_task(owner.prepare(self.instructions, require_execution=lambda: None))
-        await entered.wait()
+        await self.wait_for_entry(task, entered)
+        self.assertIs(owner._input_worker, self.readers[0])
         task.cancel()
         release.set()
         with self.assertRaises(asyncio.CancelledError):
             await task
-        self.readers[0][1].retire.assert_awaited_once()
-        self.readers[0][0].wait_closed.assert_awaited_once()
+        self.readers[0].retire.assert_awaited_once()
+        self.readers[0].read.assert_awaited_once()
         await owner.retire()
 
     async def test_retirement_settles_acquisition_before_closing_its_transports(self):
@@ -282,7 +297,7 @@ class PreparationTests(unittest.IsolatedAsyncioTestCase):
 
         owner = self.owner(choose)
         preparing = asyncio.create_task(owner.prepare(self.instructions, require_execution=lambda: None))
-        await entered.wait()
+        await self.wait_for_entry(preparing, entered)
         await owner.retire()
         release.set()
         with self.assertRaises(asyncio.CancelledError):

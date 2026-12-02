@@ -113,8 +113,8 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("request:input-selection", summary)
                 self.assertIn("request_cancelled", summary)
                 self.assertEqual(1, len(peer.requests))
-                ports.allocate_reader.assert_not_awaited()
-                ports.allocate_generator.assert_not_awaited()
+                ports.allocate_reader.assert_not_called()
+                ports.allocate_generator.assert_not_called()
             finally:
                 release_retirement.set()
                 if task is not None:
@@ -218,8 +218,8 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
                     messages = json.loads(raw)["messages"]
                     if messages[-2]["role"] == "tool":
                         self.assertIn("shift_significant_digits", messages[-2]["content"])
-                        ports.allocate_reader.assert_not_awaited()
-                        ports.allocate_generator.assert_not_awaited()
+                        ports.allocate_reader.assert_not_called()
+                        ports.allocate_generator.assert_not_called()
                         ports.uploads.acquire.assert_not_awaited()
                         return tool_reply(
                             "corrected",
@@ -285,8 +285,8 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("PRIVATE_RETAINED_REPORT", owner.interpreter_diagnostics.decode())
             self.assertTrue(all(isinstance(error, ModelReportedInterpretationProblem) for _, error in caught.exception.failures))
             self.assertEqual(2, len(peer.request_bodies))
-            ports.allocate_reader.assert_not_awaited()
-            ports.allocate_generator.assert_not_awaited()
+            ports.allocate_reader.assert_not_called()
+            ports.allocate_generator.assert_not_called()
             self.assertEqual([], ports.worker.events)
 
     async def test_real_rejection_is_corrected_in_the_same_conversation_before_one_generation(self):
@@ -338,7 +338,7 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(2, len(peer.request_bodies))
             self.assertNotIn("PRIVATE_SOURCE_EXCERPT", peer.request_bodies[1].decode())
             self.assertEqual([], ports.worker.events)
-            ports.allocate_generator.assert_not_awaited()
+            ports.allocate_generator.assert_not_called()
             ports.uploads.acquire.assert_not_awaited()
             self.assertTrue(first.retirement_confirmed and unused.retirement_confirmed)
 
@@ -382,7 +382,7 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(str(failure), json.dumps(private))
             self.assertIn("PRIVATE reader dump", json.dumps(private))
             self.assertNotIn("PRIVATE reader dump", str(caught.exception))
-            ports.reader_host.retire.assert_awaited_once()
+            ports.reader.retire.assert_awaited_once()
             self.assertEqual([], ports.worker.events)
 
     async def test_operational_generation_failure_cannot_become_model_correction_or_fallback(
@@ -413,5 +413,5 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
             self.assertIs(caught.exception, failure)
             self.assertEqual(1, len(peer.request_bodies))
-            ports.generator_host.retire.assert_awaited_once()
+            ports.generator.retire.assert_awaited_once()
             self.assertEqual([], ports.worker.events)

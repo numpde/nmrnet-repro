@@ -19,7 +19,6 @@ from tests.integration.nmrnet.interpreter_ports import (
 )
 from tests.integration.nmrnet.pasted_ports import PastedPorts
 from tests.integration.nmrnet.smiles_ports import SessionPorts
-from tests.integration.nmrnet.test_nmrnet_session import HostOwner
 
 from nmrnet_provider.input_geometry import PreparedUploadMember
 from nmrnet_provider.interpreter import PROMPT, ModelReportedInputProblem
@@ -57,22 +56,19 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
                 prepare_xyz(selected, source_unit=options["source_unit"], selection=options["selection"]), selected
             )
 
-        member_reader = SimpleNamespace(read_member=AsyncMock(side_effect=read_member), close=Mock(), wait_closed=AsyncMock())
-        member_host = HostOwner()
-        member_host.retire = AsyncMock(wraps=member_host.retire)
-        pairs = iter(((ports.reader, ports.reader_host), (member_reader, member_host)))
+        member_reader = SimpleNamespace(read_member=AsyncMock(side_effect=read_member), retire=AsyncMock())
+        readers = iter((ports.reader, member_reader))
         allocated = []
 
-        async def allocate():
+        def allocate(*, require_execution):
+            require_execution()
             if allocated:
-                previous_reader, previous_host = allocated[-1]
-                self.assertTrue(previous_host.confirmed)
-                previous_reader.wait_closed.assert_awaited_once()
-            pair = next(pairs)
-            allocated.append(pair)
-            return pair
+                allocated[-1].retire.assert_awaited_once()
+            reader = next(readers)
+            allocated.append(reader)
+            return reader
 
-        ports.allocate_reader = AsyncMock(side_effect=allocate)
+        ports.allocate_reader = Mock(side_effect=allocate)
         replies = iter(
             (
                 tool_reply("membership", "inspect_uploads", {}),
@@ -120,10 +116,8 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
             ports.uploads.acquire.assert_awaited_once_with(UPLOAD_REF)
             member_reader.read_member.assert_awaited_once()
             self.assertEqual(2, len(allocated))
-            for reader, host in allocated:
-                reader.close.assert_called()
-                reader.wait_closed.assert_awaited_once()
-                host.retire.assert_awaited_once()
+            for reader in allocated:
+                reader.retire.assert_awaited_once()
 
     async def test_selected_shift_precision_is_advertised_and_frozen_in_one_exchange(self):
         ports = SessionPorts()

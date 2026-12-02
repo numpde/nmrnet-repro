@@ -50,7 +50,7 @@ class SmilesSessionRejectionTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(all(row["shift_ppm"] == "x" * 32 for row in item["prediction"]["predictions"]))
         self.assertIsNotNone(caught.exception.__cause__)
         self.assertEqual([], ports.worker.events)
-        ports.generator_host.retire.assert_awaited_once()
+        ports.generator.retire.assert_awaited_once()
 
     async def test_preparation_diagnostic_overflow_keeps_full_evidence_before_worker_dispatch(self):
         ports = SessionPorts()
@@ -64,7 +64,7 @@ class SmilesSessionRejectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(caught.exception.__cause__)
         self.assertNotIn("coordinates", json.dumps(caught.exception.document))
         self.assertEqual([], ports.worker.events)
-        ports.generator_host.retire.assert_awaited_once()
+        ports.generator.retire.assert_awaited_once()
 
     async def test_combined_terminal_overflow_keeps_exact_worker_and_prepared_evidence(self):
         ports = SessionPorts()

@@ -46,9 +46,7 @@ class SmilesFailureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(caught.exception, failure)
         self.assertEqual([], ports.worker.events)
         self.assertFalse(ports.host.confirmed)
-        ports.generator.close.assert_called_once_with()
-        ports.generator_host.retire.assert_awaited_once()
-        ports.generator.wait_closed.assert_awaited_once()
+        ports.generator.retire.assert_awaited_once()
         with self.assertRaises(ValueError):
             await ports.session.execute(object(), report_condition=unexpected_condition)
         with self.assertRaises(ValueError):
@@ -102,7 +100,7 @@ class SmilesFailureTests(unittest.IsolatedAsyncioTestCase):
         failure = ConformerShortfall(replace(ports.batch, conformers=ports.batch.conformers[:1]))
         ports.generator.generate.side_effect = failure
         cleanup = OSError("PRIVATE_CLEANUP")
-        ports.generator_host.retire.side_effect = cleanup
+        ports.generator.retire.side_effect = cleanup
         try:
             with self.assertRaises(PreparationRetirementFailed) as caught:
                 await ports.session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
@@ -110,7 +108,7 @@ class SmilesFailureTests(unittest.IsolatedAsyncioTestCase):
             self.assertIs(caught.exception.failures[0][1], cleanup)
             self.assertEqual([], ports.worker.events)
         finally:
-            ports.generator_host.retire.side_effect = None
+            ports.generator.retire.side_effect = None
 
     async def test_generation_failure_after_retirement_still_propagates_original_failure(self):
         ports = SessionPorts()

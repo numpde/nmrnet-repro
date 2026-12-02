@@ -24,7 +24,7 @@ class SmilesPreparationRejectionTests(unittest.IsolatedAsyncioTestCase):
         owner = self.ports.owner(choose)
         with self.assertRaises(InputRejected):
             await owner.prepare(self.ports.instructions, require_execution=lambda: None)
-        self.ports.allocate_generator.assert_not_awaited()
+        self.ports.allocate_generator.assert_not_called()
         await owner.retire()
 
     async def test_rejected_upload_and_generation_share_the_work_limit(self):
@@ -40,7 +40,7 @@ class SmilesPreparationRejectionTests(unittest.IsolatedAsyncioTestCase):
         owner = self.ports.owner(choose, max_worker_calls=1)
         with self.assertRaisesRegex(ValueError, "select"):
             await owner.prepare(self.ports.instructions, require_execution=lambda: None)
-        self.ports.allocate_generator.assert_not_awaited()
+        self.ports.allocate_generator.assert_not_called()
         await owner.retire()
 
     async def test_shortfall_retains_typed_failure_and_confirms_retirement_without_submission(self):
@@ -55,15 +55,14 @@ class SmilesPreparationRejectionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ConformerShortfall) as caught:
             await owner.prepare(self.ports.instructions, require_execution=lambda: None)
         self.assertIs(caught.exception, failure)
-        self.ports.generator_host.retire.assert_awaited_once()
-        self.ports.generator.wait_closed.assert_awaited_once()
+        self.ports.generator.retire.assert_awaited_once()
         await owner.retire()
 
     async def test_generation_and_cleanup_failure_preserve_both_private_causes(self):
         failure = InputRejected("Cannot generate conformers: invalid selected molecular graph.", diagnostic="PRIVATE_PARSE")
         cleanup = OSError("PRIVATE_HOST_RETIREMENT")
         self.ports.generator.generate.side_effect = failure
-        self.ports.generator_host.retire.side_effect = cleanup
+        self.ports.generator.retire.side_effect = cleanup
 
         async def choose(_instructions, capability):
             await capability.prepare_smiles(smiles="CCl", requested_count=2)
@@ -74,16 +73,17 @@ class SmilesPreparationRejectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(caught.exception.operation_failure, failure)
         self.assertIs(caught.exception.failures[0][1], cleanup)
         self.assertNotIn("PRIVATE_", str(caught.exception))
-        self.ports.generator_host.retire.side_effect = None
+        self.ports.generator.retire.side_effect = None
         await owner.retire()
 
     async def test_unconfirmed_worker_retirement_precedes_malformed_choices_on_every_route(self):
         cleanup = OSError("PRIVATE_HOST_RETIREMENT")
-        self.ports.generator_host.retire.side_effect = cleanup
+        self.ports.generator.retire.side_effect = cleanup
 
         async def choose(_instructions, capability):
-            with self.assertRaises(PreparationRetirementFailed):
+            with self.assertRaises(OSError) as caught:
                 await capability.prepare_smiles(smiles="CCl", requested_count=2)
+            self.assertIs(caught.exception, cleanup)
             with self.assertRaisesRegex(RuntimeError, "retirement"):
                 await capability.prepare_smiles(smiles="", requested_count=2)
             with self.assertRaisesRegex(RuntimeError, "retirement"):
@@ -92,36 +92,12 @@ class SmilesPreparationRejectionTests(unittest.IsolatedAsyncioTestCase):
         owner = self.ports.owner(choose)
         with self.assertRaisesRegex(ValueError, "select"):
             await owner.prepare(self.ports.instructions, require_execution=lambda: None)
-        self.ports.allocate_generator.assert_awaited_once()
-        self.ports.allocate_reader.assert_not_awaited()
+        self.ports.allocate_generator.assert_called_once()
+        self.ports.allocate_reader.assert_not_called()
         self.ports.uploads.acquire.assert_not_awaited()
-        self.ports.generator_host.retire.side_effect = None
+        self.ports.generator.retire.side_effect = None
         await owner.retire()
 
-    async def test_cancelled_generator_allocation_stays_owned_until_late_retirement(self):
-        entered, release = asyncio.Event(), asyncio.Event()
-
-        async def allocate(**_settings):
-            entered.set()
-            await release.wait()
-            return self.ports.generator, self.ports.generator_host
-
-        self.ports.allocate_generator.side_effect = allocate
-
-        async def choose(_instructions, capability):
-            await capability.prepare_smiles(smiles="CCl", requested_count=2)
-
-        owner = self.ports.owner(choose)
-        task = asyncio.create_task(owner.prepare(self.ports.instructions, require_execution=lambda: None))
-        await asyncio.wait_for(entered.wait(), timeout=1)
-        task.cancel()
-        release.set()
-        with self.assertRaises(asyncio.CancelledError):
-            await task
-        self.ports.generator.generate.assert_not_awaited()
-        self.ports.generator_host.retire.assert_awaited_once()
-        self.ports.generator.wait_closed.assert_awaited_once()
-        await owner.retire()
 
     async def test_cancellation_after_generation_starts_retires_without_a_candidate(self):
         entered = asyncio.Event()
@@ -138,12 +114,11 @@ class SmilesPreparationRejectionTests(unittest.IsolatedAsyncioTestCase):
         owner = self.ports.owner(choose)
         task = asyncio.create_task(owner.prepare(self.ports.instructions, require_execution=lambda: None))
         await asyncio.wait_for(entered.wait(), timeout=1)
+        self.ports.allocate_generator.assert_called_once()
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
             await task
-        self.ports.generator.close.assert_called_once()
-        self.ports.generator_host.retire.assert_awaited_once()
-        self.ports.generator.wait_closed.assert_awaited_once()
+        self.ports.generator.retire.assert_awaited_once()
         with self.assertRaisesRegex(ValueError, "not active"):
             await owner.inspect()
         await owner.retire()
@@ -151,4 +126,4 @@ class SmilesPreparationRejectionTests(unittest.IsolatedAsyncioTestCase):
     async def test_incompatible_native_deadline_is_rejected_before_allocation(self):
         with self.assertRaisesRegex(ValueError, "deadline"):
             self.ports.owner(AsyncMock(), generation_seconds=1)
-        self.ports.allocate_generator.assert_not_awaited()
+        self.ports.allocate_generator.assert_not_called()
