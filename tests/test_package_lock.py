@@ -51,7 +51,7 @@ class PackageLockStageTests(unittest.TestCase):
         self.inputs.mkdir()
         self.output.mkdir()
         self.digest = "a" * 64
-        self.url = "https://fixture.test/cpu/torch-2.13.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl"
+        self.url = "https://fixture.test/cpu/torch-2.13.0%2Bcpu-cp314-cp314-manylinux_2_28_x86_64.whl"
         self.reference = self.url + "#sha256=" + self.digest
         self.intent = self.inputs / "inference.in"
         self.intent.write_text("--index-url https://pypi.org/simple\nexample==1.0\ntorch @ " + self.reference + "\n")
@@ -76,7 +76,7 @@ class PackageLockStageTests(unittest.TestCase):
                     "/input/inference.in",
                     "/input/build.in",
                     "--python-version",
-                    "3.12.12",
+                    "3.14.10",
                     "--python-platform",
                     "x86_64-manylinux_2_28",
                     "--generate-hashes",
@@ -138,7 +138,7 @@ class PackageLockStageTests(unittest.TestCase):
             self.resolved + self.torch.replace("torch @ ", "TORCH @ "),
             self.resolved.replace("#sha256=" + self.digest, "#sha256=" + "c" * 64),
             self.resolved.replace(hash_line, "    --hash=sha256:" + "c" * 64 + "\n"),
-            self.resolved.replace("cp312-cp312", "cp311-cp311"),
+            self.resolved.replace("cp314-cp314", "cp311-cp311"),
             self.resolved.replace("2.13.0%2Bcpu", "2.14.0%2Bcpu"),
             self.resolved.replace("fixture.test/cpu/", "fixture.test/cp%75/"),
             self.resolved.replace("%2Bcpu", "%2bcpu"),
@@ -159,7 +159,7 @@ class PackageLockStageTests(unittest.TestCase):
         for declaration in (
             valid.replace("torch @ " + self.reference + "\n", ""),
             valid + "torch @ " + self.reference + "\n",
-            valid.replace("cp312-cp312", "cp311-cp311"),
+            valid.replace("cp314-cp314", "cp311-cp311"),
         ):
             self.intent.write_text(declaration)
             with self.subTest(declaration=declaration):

@@ -86,11 +86,11 @@ def torch_wheel_declaration(intent):
         raise ValueError("Cannot stage lock: the declared Torch URL must not contain user information")
     declared = re.fullmatch(
         r"(?P<directory>https://[^\s#]+/)torch-(?P<version>[^/\s]+?)(?:%2B|\+)cpu-"
-        r"cp312-cp312-manylinux_2_28_x86_64\.whl#sha256=(?P<digest>[0-9a-f]{64})",
+        r"cp314-cp314-manylinux_2_28_x86_64\.whl#sha256=(?P<digest>[0-9a-f]{64})",
         declarations[0],
     )
     if declared is None:
-        raise ValueError("Cannot stage lock: the declared Torch URL must identify one hashed CPU CPython 3.12 Linux wheel")
+        raise ValueError("Cannot stage lock: the declared Torch URL must identify one hashed CPU CPython 3.14 Linux wheel")
     return declared
 
 
@@ -113,7 +113,7 @@ def normalize_torch_requirement(lock, declared):
         + re.escape(declared["directory"])
         + r"torch-"
         + re.escape(declared["version"])
-        + r"(?:%2B|\+)cpu-cp312-cp312-manylinux_2_28_x86_64\.whl#sha256="
+        + r"(?:%2B|\+)cpu-cp314-cp314-manylinux_2_28_x86_64\.whl#sha256="
         + declared["digest"]
         + r" \\\n"
     )
@@ -146,7 +146,7 @@ def stage(profile_name):
             "compile",
             *("/input/" + name for name in profile.inputs if name.endswith(".in")),
             "--python-version",
-            "3.12.12",
+            "3.14.10",
             "--python-platform",
             "x86_64-manylinux_2_28",
             "--generate-hashes",
