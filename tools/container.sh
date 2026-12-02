@@ -828,23 +828,32 @@ case "$1" in
                 begin_lane_run test
                 check_input_directory="$artifact_run/inputs/repository"
                 if ! "$print_command"; then
-                    if (umask 077; mkdir -- "$check_input_directory") 2>/dev/null; then :; else
-                        preparation_status=$?
-                        printf -v pending_diagnostic '%sCannot prepare repository check inputs at %q (status %s).\n' \
-                            "$pending_diagnostic" "$check_input_directory" "$preparation_status"
-                        exit "$preparation_status"
-                    fi
                     # Git and source inventory preparation are native work too. Keep
                     # their bare-errexit phase and private cause inside the same
                     # owner before granting a worker these existing outputs.
                     if container_native 'repository check input preparation' untimed discard bash -eu -c '
                         repository=$1 destination=$2
+                        umask 077
+                        mkdir -- "$destination"
                         find "$repository" -mindepth 1 -maxdepth 1 -printf "%y\t%f\0" > "$destination/root-entries"
                         bash "$repository/tools/check_git_inputs.sh" "$repository" "$destination/git" > "$destination/module-name"
                         printf "%s\n" "gitdir: ../.git/modules/nmrnet" > "$destination/module-pointer"
                     ' bash "$repository_root" "$check_input_directory"; then preparation_status=0; else preparation_status=$?; fi
                     pending_diagnostic+=$inference_diagnostic
                     if ! "$inference_retirement_confirmed" || [[ $inference_cancellation_status != 0 || $preparation_status != 0 ]]; then
+                        if [[ $inference_cancellation_status != 0 ]]; then preparation_status=$inference_cancellation_status; fi
+                        [[ $preparation_status != 0 ]] || preparation_status=1
+                        # Only local capture ran; owner mapping and worker dispatch
+                        # are still ahead. Confirmed local retirement settles this failure.
+                        if "$inference_retirement_confirmed"; then
+                            if python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" \
+                                fail "$artifact_run" --exit-status "$preparation_status"; then
+                                artifact_run=${artifact_run%.in-progress}.failed
+                            else
+                                printf -v pending_diagnostic '%sFailed-input record processing for requested record %s returned status %s; original capture status %s retained.\n' \
+                                    "$pending_diagnostic" "$artifact_run" "$?" "$preparation_status"
+                            fi
+                        fi
                         exit "$preparation_status"
                     fi
                 fi
