@@ -11,6 +11,7 @@ package_capture_inputs() {
         preparation) dependency_inputs=(preparation.in) ;;
         *) git_input_failure 'package dependency intent' 'unknown package profile.'; return 2 ;;
     esac
+    if [[ $action == stage ]]; then dependency_inputs+=("$profile.lock"); fi
     local -a execution=(tools/container_guard.py tools/package_lock.py)
     if [[ $action == stage ]]; then
         execution=(containers/packages/Dockerfile.lock containers/packages/Dockerfile.lock.dockerignore "${execution[@]}")

@@ -27,6 +27,7 @@ case "$package_profile" in
     preparation) dependency_inputs=(preparation.in); apply_target=packages/preparation/lock/apply ;;
     *) printf '%s\n' 'Cannot select package profile: choose inference or preparation.' >&2; exit 2 ;;
 esac
+if [[ $1 == stage ]]; then dependency_inputs+=("$package_profile.lock"); fi
 run() {
     if "$print_command"; then printf '%q ' "$@"; printf '\n'; else "$@"; fi
 }

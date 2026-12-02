@@ -1575,7 +1575,7 @@ def fake_controller(arguments):
         "--env",
         "UV_PYTHON_DOWNLOADS=never",
     ]
-    for name in ("inference.in", "build.in", "unicore-source.json"):
+    for name in ("inference.in", "build.in", "unicore-source.json", "inference.lock"):
         expected += ["--mount", f"type=bind,src={capture / 'requirements' / name},dst=/input/{name},readonly"]
     expected += [
         "--mount",

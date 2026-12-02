@@ -43,7 +43,7 @@ class PackageInputCaptureTests(unittest.TestCase):
             f'#!/bin/bash\nexec {shlex.quote(sys.executable)} {shlex.quote(str(Path(__file__).resolve()))} controller "$@"\n'
         )
         self.intent = {
-            "inference.in": b"torch @ https://fixture.test/torch-2.13.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl#sha256="
+            "inference.in": b"torch @ https://fixture.test/torch-2.13.0%2Bcpu-cp314-cp314-manylinux_2_28_x86_64.whl#sha256="
             + b"a" * 64
             + b"\n# edited intent\n",
             "build.in": b"# edited build intent\n",
@@ -228,7 +228,7 @@ exec(compile(sys.stdin.read(), 'retained-package-copy', 'exec'))
         self.assertEqual(0, result.returncode, msg=result.stderr)
         stage = self.captured_stage()
         capture = stage / ".inputs/requirements"
-        self.assertEqual(["preparation.in"], sorted(item.name for item in capture.iterdir()))
+        self.assertEqual(["preparation.in", "preparation.lock"], sorted(item.name for item in capture.iterdir()))
         self.assertEqual(intent, (capture / "preparation.in").read_bytes())
         self.assertEqual(0o640, stat.S_IMODE((capture / "preparation.in").stat().st_mode))
         report = json.loads((stage / "preparation-advisories.json").read_bytes())
@@ -570,7 +570,7 @@ if action == "stage":
     def resolve(command, **keywords):
         intent_files = ["/input/inference.in", "/input/build.in"] if profile == "inference" else ["/input/preparation.in"]
         assert command == ["uv", "pip", "compile", *intent_files,
-            "--python-version", "3.12.12", "--python-platform", "x86_64-manylinux_2_28", "--generate-hashes",
+            "--python-version", "3.14.10", "--python-platform", "x86_64-manylinux_2_28", "--generate-hashes",
             "--no-build", "--no-emit-index-url", "--no-emit-find-links", "--no-header",
             "--output-file", str(pathlib.Path(output) / "resolved.raw")]
         assert keywords == {"check": True, "stdout": module.subprocess.DEVNULL}

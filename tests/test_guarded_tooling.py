@@ -124,7 +124,6 @@ class ToolingLauncherTests(unittest.TestCase):
             "docker",
             "docker_client",
             "user_namespace_map",
-            "inference_native",
             "packages",
             "package_inputs",
             "git_inputs",

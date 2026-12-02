@@ -60,6 +60,7 @@ class PackageLockStageTests(unittest.TestCase):
         self.example = "example==1.0 \\\n    --hash=sha256:" + "b" * 64 + "\n    # via fixture\n"
         self.torch = "torch @ " + self.reference + " \\\n    --hash=sha256:" + self.digest + "\n    # via -r input/inference.in\n"
         self.resolved = self.example + self.torch
+        (self.inputs / "inference.lock").write_text(self.resolved)
         self.mounts = {"/input": self.inputs, "/output": self.output, "/input/inference.in": self.intent}
         self.expected_packages = [
             {"name": "example", "version": "1.0", "url": "https://fixture.test/advisory/example", "vulnerabilities": []},
@@ -75,6 +76,8 @@ class PackageLockStageTests(unittest.TestCase):
                     "compile",
                     "/input/inference.in",
                     "/input/build.in",
+                    "--upgrade-package",
+                    "torch",
                     "--python-version",
                     "3.14.10",
                     "--python-platform",
@@ -90,6 +93,7 @@ class PackageLockStageTests(unittest.TestCase):
                 command,
             )
             self.assertEqual({"check": True, "stdout": package_lock.subprocess.DEVNULL}, keywords)
+            self.assertEqual(self.resolved, (self.output / "resolved.raw").read_text())
             (self.output / "resolved.raw").write_text(resolved)
 
         def advisory(requirement):
@@ -221,7 +225,10 @@ class PreparationLockTests(unittest.TestCase):
             (mounts["/input"] / "preparation.in").write_bytes(intent)
             lock = dependency + " \\\n    --hash=sha256:" + "a" * 64 + "\n"
 
+            (mounts["/input"] / "preparation.lock").write_text(lock)
+
             def resolve(command, **keywords):
+                self.assertEqual(lock, (mounts["/output"] / "resolved.raw").read_text())
                 self.assertEqual(["uv", "pip", "compile", "/input/preparation.in"], command[:4])
                 self.assertNotIn("/input/inference.in", command)
                 self.assertIn("--no-build", command)

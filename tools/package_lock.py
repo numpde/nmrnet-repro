@@ -139,12 +139,16 @@ def stage(profile_name):
     if profile_name == "inference":
         declared_torch = torch_wheel_declaration(Path("/input/inference.in"))
     raw = output / "resolved.raw"
+    # uv reuses compatible versions from its output; changing the interpreter
+    # must not silently request upgrades of unrelated dependencies.
+    shutil.copyfile(Path("/input") / profile.lock, raw)
     subprocess.run(
         [
             "uv",
             "pip",
             "compile",
             *("/input/" + name for name in profile.inputs if name.endswith(".in")),
+            *(["--upgrade-package", "torch"] if profile_name == "inference" else []),
             "--python-version",
             "3.14.10",
             "--python-platform",
