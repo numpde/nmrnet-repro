@@ -328,7 +328,7 @@ def require_request_batch(raw_requests):
     """
     if type(raw_requests) is not tuple:
         raise TypeError("Scientific preparation requires an ordered tuple of exact request bytes.")
-    if not 1 <= len(raw_requests) <= MAX_GEOMETRIES:
+    if not (1 <= len(raw_requests) <= MAX_GEOMETRIES):
         raise ValueError(f"Scientific preparation requires 1 through {MAX_GEOMETRIES} geometries.")
     if any(type(raw) is not bytes for raw in raw_requests):
         raise TypeError("Scientific preparation requires an ordered tuple of exact request bytes.")

@@ -149,7 +149,7 @@ class InterpreterPreparationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNotNone(admitted.subgroup(TimeoutError))
                 self.assertIsNotNone(admitted.subgroup(ConversationFailed))
                 projection = failure_evidence(caught.exception, secrets=())
-                self.assertEqual(projection["exception_type"], "ExceptionGroup")
+                self.assertEqual("ExceptionGroup", projection["exception_type"])
                 rendered = json.dumps(projection)
                 self.assertNotIn("PRIVATE_MODEL_KEY", rendered)
                 self.assertNotIn("PRIVATE_MODEL_BODY", rendered)

@@ -162,9 +162,20 @@ def _findings_in_body(
     return tuple(findings)
 
 
-def _findings(path: Path, source: str) -> tuple[_Finding, ...]:
+def _findings(path: Path, source: str) -> list[_Finding]:
     tree = ast.parse(source, filename=str(path))
-    return _findings_in_body(path=path, statements=tree.body)
+    findings = _findings_in_body(path=path, statements=tree.body)
+    lines = source.splitlines()
+    return [
+        finding for finding in findings
+        if not (
+            path == Path("make/runtime.py")
+            and finding.target == "ROOT"
+            and finding.expression == "Path(__file__).resolve().parents[1]"
+            and finding.line > 1
+            and lines[finding.line - 2].startswith("# repo-check: script-owned-checkout -- ")
+        )
+    ]
 
 
 def _scan(paths: tuple[Path, ...]) -> tuple[_Finding, ...]:
@@ -184,6 +195,21 @@ def _scan(paths: tuple[Path, ...]) -> tuple[_Finding, ...]:
 
 
 class RepositoryRootPostureTests(unittest.TestCase):
+    def test_shared_runtime_owns_its_checkout_without_ambient_git_discovery(self) -> None:
+        source = (
+            "# repo-check: script-owned-checkout -- The launcher operates its own checkout.\n"
+            "ROOT = Path(__file__).resolve().parents[1]\n"
+        )
+        self.assertEqual([], _findings(Path("make/runtime.py"), source))
+        for path, changed in (
+            (Path("tools/other.py"), source),
+            (Path("make/runtime.py"), source.split("\n", 1)[1]),
+            (Path("make/runtime.py"), source.replace("parents[1]", "parents[2]")),
+            (Path("make/runtime.py"), source.replace("ROOT =", "REPO_ROOT =")),
+        ):
+            with self.subTest(path=path, changed=changed):
+                self.assertEqual(1, len(_findings(path, changed)))
+
     def test_detector_flags_source_layout_repository_root_inference(self) -> None:
         source = textwrap.dedent(
             """
@@ -233,7 +259,7 @@ class RepositoryRootPostureTests(unittest.TestCase):
             """
         )
 
-        self.assertEqual((), _findings(Path("example.py"), source))
+        self.assertEqual([], _findings(Path("example.py"), source))
 
     def test_check_uses_no_source_layout_repository_root_inference(self) -> None:
         self.assertEqual((), _scan((_CHECK_PATH,)))

@@ -906,6 +906,11 @@ case "$1" in
                         repository_checks.quality.test_source_inventory
                         repository_checks.quality.test_make_hygiene
                         repository_checks.quality.test_python_cache_clutter
+                        repository_checks.quality.test_repository_root_posture
+                        repository_checks.quality.test_assert_equal_argument_order_posture
+                        repository_checks.quality.test_python_bytecode_posture
+                        repository_checks.quality.test_runtime_policy_posture
+                        repository_checks.quality.test_tuple_generator_posture
                         tests.test_provider_consumer_launcher)
                 fi
                 command+=(--env HOME=/tmp/checker-home "$checker_image_id" bash -eu -c

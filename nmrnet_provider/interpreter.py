@@ -399,7 +399,7 @@ class InputInterpreter:
             raise ToolRejected("Choose one of the advertised input tools.")
         properties = tool["parameters"]["properties"]
         required = tool["parameters"]["required"]
-        if not set(required) <= set(arguments) <= set(properties):
+        if not (set(required) <= set(arguments) <= set(properties)):
             raise ToolRejected(f"The {name} tool requires these fields: {', '.join(required)}; use only advertised fields.")
         for field_name, value in arguments.items():
             schema = properties[field_name]

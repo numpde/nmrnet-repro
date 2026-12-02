@@ -38,6 +38,15 @@ def is_literal_make_origin_gate(source: str, line: str) -> bool:
         return False
     if is_private_archive_origin_gate(source, line):
         return True
+    if re.fullmatch(
+        r"override export REPRO_EXPLICIT_INPUTS := "
+        r"\$\(foreach name,[A-Z][A-Z0-9_]*(?: [A-Z][A-Z0-9_]*)*,"
+        r"\$\(if \$\(filter command line,\$\(origin \$\(name\)\)\),\$\(name\)\)\)",
+        line,
+    ):
+        # The shared chooser receives only explicitly supplied names, never a
+        # replacement value or an implicitly accepted environment selection.
+        return True
     return (
         re.fullmatch(
             r"[ ]*(?:override[ \t]+)?export[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]*:=[ \t]*"

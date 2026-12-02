@@ -159,7 +159,7 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
         await self.wait_for(self.root / "model-entered")
         invocation.cancel()
         completed, _ = await asyncio.wait({invocation}, timeout=3)
-        self.assertIn(invocation, completed, "Cancellation must use stop grace, not wait for the five-second execution allowance")
+        self.assertIn(invocation, completed, msg="Cancellation must use stop grace, not wait for the five-second execution allowance")
         with self.assertRaises(BaseExceptionGroup) as caught:
             await invocation
         rendered = json.dumps(failure_evidence(caught.exception, secrets=()))
@@ -447,7 +447,7 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
         rendered = json.dumps(report)
         self.assertIn("Fixture later head failed", rendered)
         self.assertIn("Fixture independent cleanup failed", rendered)
-        self.assertEqual(report["exception_type"], "ExceptionGroup")
+        self.assertEqual("ExceptionGroup", report["exception_type"])
         self.assertEqual([edge["relationship"] for edge in report["relationships"]], ["group member", "group member"])
         self.assertIn(hashlib.sha256(batch.requests[0]).hexdigest(), rendered)
         summary = json.loads(decoded_error_evidence(science.exception).notes[0])

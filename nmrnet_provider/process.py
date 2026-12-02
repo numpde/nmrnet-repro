@@ -28,6 +28,8 @@ from nmrnet_provider.runtime import capture_prose_services, new_input_preparatio
 from nmrnet_provider.session import NMRNetSession
 from tools.artifacts import safe_member_name
 
+# This module's logger holds no runtime policy or startup input.
+# repo-check: allow-module-constant
 _LOG = logging.getLogger(__name__)
 
 
@@ -153,6 +155,7 @@ async def run_provider(config, *, prediction, execution_identity, selected_artif
         delivery_exchange_seconds=config.api.http.exchange_seconds,
         delivery_retirement_seconds=config.api.http.retirement_seconds,
     )
+    # repo-check: allow-tuple-generator -- Retain all endpoint keys for repeated private diagnostic redaction; proof=tests/integration/provider_core/adversarial/test_nmrnet_process.py::test_bad_selected_model_identity_refuses_before_native_or_api_work
     secrets = tuple(endpoint.spec.api_key for endpoint in config.interpreter.endpoints)
     prose_services = capture_prose_services(config)
 
@@ -225,6 +228,7 @@ def main(arguments=None):
             load_provider_config(options.config), api=options.api_proxy_socket,
             interpreter=options.interpreter_proxy_socket, store=options.store_proxy_socket,
         )
+        # repo-check: allow-tuple-generator -- Keep the admitted keys available if any later startup phase fails; proof=tests/integration/provider_core/adversarial/test_nmrnet_process.py::test_bad_selected_model_identity_refuses_before_native_or_api_work
         secrets = tuple(endpoint.spec.api_key for endpoint in config.interpreter.endpoints)
         execution, artifacts = runtime_facts(options.models, config)
         ProviderLifetime(config.lifecycle.lifetime_root)

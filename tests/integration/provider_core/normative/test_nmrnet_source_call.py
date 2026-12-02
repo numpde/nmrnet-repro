@@ -54,11 +54,11 @@ class SourceCallTests(unittest.IsolatedAsyncioTestCase):
             packet = json.loads(geometry.request_bytes)
             self.assertEqual(packet["atoms"], [row.split()[0].decode() for row in source.splitlines()])
             self.assertEqual(packet["coordinates"][1], coordinates)
-            self.assertEqual(geometry.source_positions, (1, 2))
+            self.assertEqual((1, 2), geometry.source_positions)
             self.assertGreaterEqual(permission.call_count, 1)
             await client.retire()
             self.assertTrue(client.call.host.retired)
-            self.assertEqual(list(runner.scratch.iterdir()), [])
+            self.assertEqual([], list(runner.scratch.iterdir()))
         self.assertNotIn("rdkit", sys.modules)
         self.assertNotIn("torch", sys.modules)
 
@@ -69,7 +69,7 @@ class SourceCallTests(unittest.IsolatedAsyncioTestCase):
             await client.read(b"invalid private geometry", source_format="table", source_unit="angstrom", selection=None)
         await client.retire()
         self.assertTrue(client.call.host.retired)
-        self.assertEqual(list(runner.scratch.iterdir()), [])
+        self.assertEqual([], list(runner.scratch.iterdir()))
 
     async def test_native_operational_failure_is_not_model_feedback_or_scientific_submission(self):
         runner = self.runner(fail_read=True)
@@ -84,10 +84,10 @@ class SourceCallTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(OSError) as caught:
             await owner.prepare(ports.instructions, require_execution=lambda: None)
         remote = decoded_error_evidence(caught.exception)
-        self.assertEqual(remote.original_type, "builtins.OSError")
-        self.assertEqual(remote.message, "[Errno 5] private native read failure")
+        self.assertEqual("builtins.OSError", remote.original_type)
+        self.assertEqual("[Errno 5] private native read failure", remote.message)
         self.assertIsNone(owner._candidate)
         self.assertNotIsInstance(caught.exception, InputRejected)
         ports.allocate_generator.assert_not_called()
         self.assertTrue(client.call.host.retired)
-        self.assertEqual(list(runner.scratch.iterdir()), [])
+        self.assertEqual([], list(runner.scratch.iterdir()))

@@ -49,7 +49,7 @@ def source_tree(pool: Path, declaration_path: Path):
             while chunk := stream.read(1024 * 1024):
                 size += len(chunk)
 
-                if size > source["size"]:
+                if not (size <= source["size"]):
                     raise ValueError("Cannot build Uni-Core: source archive size or hash differs from its declaration")
 
                 checksum.update(chunk)

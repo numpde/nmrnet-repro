@@ -11,7 +11,7 @@ select_wheelhouse
 : "${NMRNET_DOCKER_ENDPOINT_INPUT:?Select DOCKER_CONTEXT on the Make command line.}"
 arguments=(--pool "$wheelhouse_directory" --output "$NMRNET_UNICORE_OUTPUT_INPUT"
     --endpoint "$NMRNET_DOCKER_ENDPOINT_INPUT" --tool-pin "$NMRNET_WHEELHOUSE_PIN_INPUT")
-if [[ -n ${NMRNET_WHEELHOUSE_TOOL_INPUT:-} ]]; then
+if [[ -v NMRNET_WHEELHOUSE_TOOL_INPUT && -n $NMRNET_WHEELHOUSE_TOOL_INPUT ]]; then
     arguments+=(--tool "$NMRNET_WHEELHOUSE_TOOL_INPUT")
 fi
 if [[ $1 == offline ]]; then arguments+=(--offline); fi

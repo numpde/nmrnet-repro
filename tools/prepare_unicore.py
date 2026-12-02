@@ -30,6 +30,7 @@ def command(*arguments):
     subprocess.run(
         [
             sys.executable,  # Use the running pinned interpreter.
+            "-B",  # Keep bytecode out of captured acquisition inputs.
             "/inputs/wheelhouse.pyz",  # Execute only the captured and hash-verified bundle.
             *map(str, arguments),  # Preserve the phase's explicitly assembled Wheelhouse arguments.
         ],
@@ -107,7 +108,7 @@ def capture_source(pool, declaration, destination):
         while chunk := stream.read(1024 * 1024):
             size += len(chunk)
 
-            if size > source["size"]:
+            if not (size <= source["size"]):
                 raise ValueError("Cannot prepare Uni-Core: source exceeds its pinned size.")
 
             checksum.update(chunk)

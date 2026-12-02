@@ -36,11 +36,11 @@ class ConfiguredRuntimeTests(unittest.IsolatedAsyncioTestCase):
             try:
                 self.assertIsNot(first, second)
                 self.assertIsNot(first._chooser, second._chooser)
-                self.assertEqual(interpreters.call_count, 2)
+                self.assertEqual(2, interpreters.call_count)
                 for call in interpreters.call_args_list:
                     self.assertIs(call.args[0], services)
                     self.assertEqual(call.kwargs["timeout_seconds"], config.interpreter.timeout_seconds)
-                    self.assertEqual(call.kwargs["secrets"], ("PRIVATE_MODEL_KEY",))
+                    self.assertEqual(("PRIVATE_MODEL_KEY",), call.kwargs["secrets"])
                 self.assertEqual([call.args[0] for call in uploads.call_args_list], ["job:first", "job:second"])
                 for call in uploads.call_args_list:
                     self.assertIs(call.kwargs["limits"], config.uploads.limits)
@@ -77,8 +77,8 @@ class ConfiguredRuntimeTests(unittest.IsolatedAsyncioTestCase):
                     "expected_declaration_sha256": "a" * 64,
                 },
             )
-            self.assertEqual(fields["runner"]["socket"], "/native/prediction/runner.sock")
-            self.assertEqual(fields["runner"]["lease_file"], "/native/prediction/.owner-session.lock")
-            self.assertEqual(fields["runner"]["role"], "prediction")
+            self.assertEqual("/native/prediction/runner.sock", fields["runner"]["socket"])
+            self.assertEqual("/native/prediction/.owner-session.lock", fields["runner"]["lease_file"])
+            self.assertEqual("prediction", fields["runner"]["role"])
             self.assertEqual(fields["runner"]["startup_seconds"], config.service.native.phase_seconds)
             self.assertEqual(fields["runner"]["retirement_seconds"], config.service.native.allocation_seconds)

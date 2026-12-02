@@ -119,7 +119,7 @@ def admitted_declaration(path):
             raise ValueError("Cannot admit checker dependencies: artifact host, package version or architecture differs")
         names.add(name)
         files.add(filename)
-    if not {"git", "make", "ruff"} <= names:
+    if not ({"git", "make", "ruff"} <= names):
         raise ValueError("Cannot admit checker dependencies: Git, Make and Ruff must all be declared")
     return document, declaration_sha256
 

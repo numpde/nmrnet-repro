@@ -217,16 +217,16 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                             await service.serve()
                     self.assertTrue(service.shutdown_ready)
                     self.assertFalse(service.claims.live_owners())
-                    self.assertEqual(wire.started, ["job:first", "job:second"])
+                    self.assertEqual(["job:first", "job:second"], wire.started)
                     self.assertEqual(preparations, wire.started)
                     for job in wire.jobs:
                         self.assertLess(wire.events.index(("start", job)), wire.events.index(("input", job)))
                         self.assertLess(wire.events.index(("input", job)), wire.events.index(("prepare", job)))
-                    self.assertEqual(len(sessions), 2)
+                    self.assertEqual(2, len(sessions))
                     self.assertFalse(prediction.closed)
-                    self.assertEqual(len(acknowledgements), 3)
+                    self.assertEqual(3, len(acknowledgements))
                     self.assertEqual(acknowledgements[0], acknowledgements[1])
-                    self.assertEqual(len(accepted), 3)
+                    self.assertEqual(3, len(accepted))
                     self.assertEqual(accepted[0].body, accepted[1].body)
                     self.assertEqual(accepted[0].body_sha256, acknowledgements[1]["body_sha256"])
                     for outcome in (accepted[0], accepted[2]):
@@ -247,7 +247,7 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                     reopened.close()
             recorded = [json.loads(line) for line in events.read_text().splitlines()]
             starts = [item for item in recorded if item["event"] == "start"]
-            self.assertEqual(len(starts), 1)
+            self.assertEqual(1, len(starts))
             self.assertEqual({item["pid"] for item in recorded}, {starts[0]["pid"]})
             self.assertEqual(
                 [item["requests"] for item in recorded if item["event"] == "prepare"], [[raw.hex()] for raw in wire.jobs.values()]
@@ -256,4 +256,4 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
             await prediction.close()
             self.assertTrue(prediction.host.retired)
             self.assertFalse(Path(f"/proc/{starts[0]['pid']}").exists())
-            self.assertEqual(list(runner.scratch.iterdir()), [])
+            self.assertEqual([], list(runner.scratch.iterdir()))

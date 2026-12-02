@@ -46,6 +46,25 @@ class MakeOriginGateTests(unittest.TestCase):
                     self.assertTrue(is_literal_make_origin_gate(source, line))
                     self.assertEqual(([], []), self.findings_from_both_collectors(source, line))
 
+    def test_shared_chooser_presence_gate_forwards_only_explicit_names(self):
+        line = (
+            "override export REPRO_EXPLICIT_INPUTS := "
+            "$(foreach name,DOCKER_CONTEXT DEPLOYMENT PROFILE,$(if $(filter command line,$(origin $(name))),$(name)))"
+        )
+        self.assertTrue(is_literal_make_origin_gate("Makefile", line))
+        self.assertEqual(([], []), self.findings_from_both_collectors("Makefile", line))
+        for alternate in (
+            line.replace("command line", "environment"),
+            line.replace("$(name)))", "$(value $(name))))"),
+            line.replace("$(name)))", "$(name),fallback))"),
+            line.replace("DOCKER_CONTEXT DEPLOYMENT PROFILE", "$(shell true)"),
+            line.replace("REPRO_EXPLICIT_INPUTS", "OTHER_INPUTS"),
+            line + "suffix",
+        ):
+            with self.subTest(alternate=alternate):
+                self.assertFalse(is_literal_make_origin_gate("Makefile", alternate))
+                self.assertTrue(all(self.findings_from_both_collectors("Makefile", alternate)))
+
     def test_only_the_owned_private_archive_gate_is_classified(self):
         line = (
             "provider-tools/import-checked-in-source: private override NMRNET_SOURCE_ARCHIVE_VALUE := "

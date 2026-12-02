@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 
+# repo-check: script-owned-checkout -- Operate the checkout containing this launcher, independent of the caller's directory or Git environment.
 ROOT = Path(__file__).resolve().parents[1]
 
 
