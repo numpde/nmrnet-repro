@@ -541,7 +541,7 @@ case "$1" in
                     --mount "type=bind,src=$repository_root/make,dst=/workspace/make,readonly"
                     "$package_test_image" python3 -B -m unittest -v)
                 if [[ "$1" == test/unit/packages/images ]]; then
-                    command+=(tests.test_image_retirement
+                    command+=(tests.test_image_retirement tests.test_docker_client
                         tests.unit.normative.test_provider_prepare tests.unit.adversarial.test_provider_prepare
                         tests.test_launcher
                         tests.test_acquisition_run

@@ -24,6 +24,8 @@ import unittest
 from contextlib import suppress
 from pathlib import Path
 
+from tests.fixtures.image_outputs import publish_image
+
 
 class DockerClientTests(unittest.TestCase):
     def setUp(self):
@@ -40,13 +42,12 @@ class DockerClientTests(unittest.TestCase):
         (self.root / "bin").mkdir()
         (self.root / "Makefile").write_text("help:\n")
         (self.root / "requirements/provider-core-install.lock").touch()
-        (self.root / ".work/checker").mkdir(parents=True)
-        (self.root / ".work/checker/image-id").write_text("sha256:" + "a" * 64 + "\n")
         for name in (
             "container.sh",
             "docker.sh",
             "docker_client.sh",
             "image_lifecycle.sh",
+            "git_metadata.sh",
             "operator_guidance.sh",
             "wheelhouse_path.sh",
         ):
@@ -70,6 +71,14 @@ class DockerClientTests(unittest.TestCase):
             "NMRNET_DOCKER_CONTEXT_INPUT_ORIGIN": "command line",
             "NMRNET_DOCKER_ENDPOINT_INPUT": "unix:///var/run/docker.sock",
         }
+        subprocess.run(["git", "init", "--quiet", str(self.root)], check=True)
+        subprocess.run(["git", "-C", str(self.root), "config", "user.name", "Fixture"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "config", "user.email", "fixture@example.invalid"], check=True)
+        (self.root / "fixture-source").write_text("committed source\n")
+        subprocess.run(["git", "-C", str(self.root), "add", "fixture-source"], check=True)
+        subprocess.run(["git", "-C", str(self.root), "commit", "--quiet", "-m", "fixture"], check=True)
+        (self.root / ".git/modules/nmrnet/objects").mkdir(parents=True)
+        publish_image(self.root, "checker", "sha256:" + "a" * 64, self.environment["NMRNET_DOCKER_ENDPOINT_INPUT"])
 
     def caller(self, *arguments, environment=None):
         """Run the supported caller; the test owns its expected exit status."""
@@ -397,11 +406,26 @@ mktemp() {
         self.assertFalse(Path("/proc", str(observed["pid"])).exists())
         self.assertFalse(Path(observed["config"]).parent.exists())
 
+    def supply_probe_mapping(self):
+        """The engine mapping port returns this isolated caller's observed UID/GID."""
+        (self.root / "tools/docker.sh").write_text(
+            'set -eu\n'
+            '[[ $# == 4 && $1 == --pool-owner && $3 == map-owner ]] || exit 97\n'
+            'printf "%s\\n" "$2"\n'
+        )
+
     def test_probe_metadata_failure_reports_the_operation_and_cleans_owned_state(self):
+        self.supply_probe_mapping()
         result = self.caller("probe")
         self.assertEqual(1, result.returncode, msg=result.stderr)
         self.assertIn("Cannot verify probe output ownership", result.stderr)
-        self.assertEqual([], list((self.root / ".work").glob("probe.*")))
+        runs = list((self.root / "tmp").glob("*_probe.in-progress"))
+        self.assertEqual(1, len(runs))
+        run = runs[0]
+        self.assertEqual("probe", json.loads((run / "inputs/request.json").read_text())["operation"])
+        self.assertTrue((run / "outputs").is_dir())
+        self.assertFalse((run / "outputs/ownership").exists())
+        self.assertFalse((run / "result.json").exists())
         observed = json.loads(self.observation.read_text())
         self.assertFalse(Path(observed["config"]).parent.exists())
 
@@ -689,15 +713,11 @@ mktemp() {
             process.communicate(timeout=3)
 
     def checker_inputs(self, program):
-        """Supply finite inspection/preparation inputs without an engine or Git."""
+        """Supply a real selected checker image and controlled Git capture."""
         (self.root / "repository_checks").mkdir()
         self.environment["FAKE_RECORD_INSPECTION"] = "1"
-        (self.root / ".work/checker").mkdir(parents=True, exist_ok=True)
         (self.root / "Makefile").write_text("help:\n")
-        image = "sha256:" + "a" * 64
-        (self.root / ".work/checker/image-id").write_text(image + "\n")
         (self.root / "tools/check_git_inputs.sh").write_text("set -eu\n" + program)
-        return image
 
     def native_anchor(self, group, parent):
         """Admit only an observed held anchor in this unreaped caller's session."""
@@ -829,35 +849,39 @@ mktemp() {
             drained += chunk
         self.assertEqual(prefill, drained, msg="actual cancellation published new public bytes")
 
-    def test_inspection_cancel_retains_private_cause_and_stops_before_worker(self):
+    def test_inspection_cancel_retains_private_cause_before_worker(self):
         self.checker_inputs("exit 96\n")
-        environment = self.environment | {"FAKE_INSPECTION_BEHAVIOR": "hold"}
+        private = self.root / "private-receipts"
+        private.mkdir(mode=0o700)
+        environment = self.environment | {
+            "FAKE_INSPECTION_BEHAVIOR": "hold",
+            "TMPDIR": str(private),
+        }
         process, descriptor, prefill, admitted = self.unread_caller("test/repository", environment, "stderr")
         observed = json.loads(self.observe_file(self.observation))
+        receipts = list(private.iterdir())
+        self.assertEqual(1, len(receipts))
+        receipt = receipts[0]
+        self.assertEqual(0o700, stat.S_IMODE(receipt.stat().st_mode))
+        self.assertEqual(0o600, stat.S_IMODE((receipt / "diagnostic").stat().st_mode))
+        self.assertEqual(b"private inspection cause\n", (receipt / "diagnostic").read_bytes())
         group = observed["process_group"]
         anchor = self.native_anchor(group, process.pid)
         self.assertIsNotNone(anchor)
         admitted.add(group)
         self.finish_unread(process, descriptor, prefill, admitted)
         self._assert_process_retired(group)
-        self.addCleanup(subprocess.run, ["/bin/rm", "-rf", "--", str(Path(os.fsdecode(anchor[4])).parent)], check=True)
         self.assertEqual("inspect", observed["action"])
         self._assert_process_retired(observed["pid"])
         self.assertFalse(Path(observed["config"]).parent.exists())
-        receipts = list((self.root / ".work/checker").glob(".inspect.*"))
-        self.assertEqual(1, len(receipts))
-        receipt = receipts[0]
-        self.assertEqual(0o700, stat.S_IMODE(receipt.stat().st_mode))
-        diagnostic = receipt / "diagnostic"
-        self.assertEqual(0o600, stat.S_IMODE(diagnostic.stat().st_mode))
-        self.assertEqual(b"private inspection cause\n", diagnostic.read_bytes())
-        self.assertFalse(list((self.root / ".work").glob("repository-check-inputs.*")))
-        subprocess.run(["/bin/rm", "-rf", "--", str(receipt)], check=True)
+        self.assertEqual([receipt], list(private.iterdir()))
+        self.assertEqual(b"private inspection cause\n", (receipt / "diagnostic").read_bytes())
+        self.assertEqual([], list((self.root / "tmp").glob("*_test.in-progress")))
 
     def test_held_git_preparation_preserves_cause_and_cancels_before_worker(self):
         phase = self.root / "preparation-phase"
         self.checker_inputs(
-            '[[ $# == 2 && "$1" == "$NMRNET_PREPARATION_ROOT" && "$2" == "$1"/.work/repository-check-inputs.*/git ]] || exit 97\n'
+            '[[ $# == 2 && "$1" == "$NMRNET_PREPARATION_ROOT" && "$2" == "$1"/tmp/*_test.in-progress/inputs/repository/git ]] || exit 97\n'
             'printf "private Git preparation cause\\n" >&2\n'
             'printf "%s\\n%s\\n" "$BASHPID" "$2" > "$NMRNET_PREPARATION_PHASE.pending"\n'
             '/bin/mv -- "$NMRNET_PREPARATION_PHASE.pending" "$NMRNET_PREPARATION_PHASE"\n'
@@ -902,15 +926,18 @@ mktemp() {
                     self.assertEqual(0o700, stat.S_IMODE(log.parent.stat().st_mode))
                     self.assertEqual(0o600, stat.S_IMODE(log.stat().st_mode))
                 self._assert_process_retired(int(identifier))
-                self.assertFalse(Path(destination).parent.exists())
+                self.assertFalse(Path(destination).exists())
+                run = Path(destination).parents[2]
+                self.assertTrue((run / "inputs/request.json").is_file())
+                self.assertFalse((run / "result.json").exists())
                 observed = json.loads(self.observation.read_text())
                 self.assertEqual("inspect", observed["action"])
                 self._assert_process_retired(observed["pid"])
                 self._assert_process_retired(observed["process_group"])
                 self.assertFalse(Path(observed["config"]).parent.exists())
-                self.assertFalse(list((self.root / ".work/checker").glob(".inspect.*")))
 
-    def test_probe_success_publisher_cancels_before_stdout_drain_and_cleans_state(self):
+    def test_probe_publishes_dated_output_before_cancellable_stdout_report(self):
+        self.supply_probe_mapping()
         environment = self.environment | {"FAKE_PROBE_OWNERSHIP": "1"}
         process, descriptor, prefill, admitted = self.unread_caller("probe", environment, "stdout")
         observed = json.loads(self.observe_file(self.observation))
@@ -920,7 +947,10 @@ mktemp() {
         self._assert_process_retired(observed["pid"])
         self._assert_process_retired(observed["process_group"])
         self.assertTrue(Path(observed["config"]).parent.is_dir())
-        probe = Path(observed["probe_output"])
+        staged_probe = Path(observed["probe_output"])
+        self.assertRegex(staged_probe.parent.name, r"^[0-9]{8}-[0-9]{6}-[0-9]{6}_probe\.in-progress$")
+        run = staged_probe.parent.with_name(staged_probe.parent.name.removesuffix(".in-progress"))
+        probe = run / "outputs"
         self.assertEqual(
             owner,
             subprocess.run(
@@ -931,9 +961,16 @@ mktemp() {
         self._assert_process_retired(publisher)
         self._assert_process_retired(group)
         self.assertFalse(Path(observed["config"]).parent.exists())
-        self.assertFalse(probe.exists())
+        self.assertTrue(probe.is_dir())
+        run = probe.parent
+        self.assertRegex(run.name, r"^[0-9]{8}-[0-9]{6}-[0-9]{6}_probe$")
+        self.assertEqual("probe", json.loads((run / "inputs/request.json").read_text())["operation"])
+        self.assertTrue((probe / "ownership").is_file())
+        result = json.loads((run / "result.json").read_text())
+        self.assertEqual("outputs/ownership", result["ownership_file"])
+        self.assertEqual("success", result["outcome"])
 
-    def test_failed_allocations_cannot_admit_stdout_as_cleanup_authority(self):
+    def test_failed_inspection_receipt_allocation_cannot_admit_stdout_as_cleanup_authority(self):
         self.checker_inputs("exit 96\n")
         sentinel = self.root / "unowned"
         sentinel.mkdir()
@@ -941,88 +978,59 @@ mktemp() {
         marker.write_bytes(b"not owned by launcher\n")
         before = (sentinel.stat().st_ino, marker.stat().st_ino, marker.read_bytes())
         config_card = self.root / "allocated-client"
-        fault_card = self.root / "failed-allocation"
         fault = """() {
-    [[ $# == 2 && "$1" == -d ]] || return 97
-    if [[ "$2" == "$NMRNET_FAILED_TEMPLATE" ]]; then
-        printf '%s\\n' "$2" > "$NMRNET_FAILED_CARD"
-        printf '%s\\n' "$NMRNET_UNOWNED_SENTINEL"
-        printf 'private allocation cause\\n' >&2
+    if [[ $# == 1 && "$1" == -d ]]; then
+        printf '%s\n' "$NMRNET_UNOWNED_SENTINEL"
+        printf 'private allocation cause\n' >&2
         return 28
     fi
     local selected status
     if selected=$(command mktemp "$@"); then :; else status=$?; return "$status"; fi
     if [[ "$2" == /tmp/nmrnet-docker-client.XXXXXXXX ]]; then
-        printf '%s\\n' "$selected" > "$NMRNET_ALLOCATED_CLIENT"
+        printf '%s\n' "$selected" > "$NMRNET_ALLOCATED_CLIENT"
     fi
-    printf '%s\\n' "$selected"
+    printf '%s\n' "$selected"
 }"""
-        for lane, template in (
-            ("test/repository", self.root / ".work/checker/.inspect.XXXXXXXX"),
-            ("test/repository", self.root / ".work/repository-check-inputs.XXXXXXXX"),
-            ("probe", self.root / ".work/probe.XXXXXXXX"),
-        ):
-            with self.subTest(template=template):
-                fault_card.unlink(missing_ok=True)
-                self.observation.unlink(missing_ok=True)
-                result = self.caller(
-                    lane,
-                    environment=self.environment
-                    | {
-                        "BASH_FUNC_mktemp%%": fault,
-                        "NMRNET_FAILED_TEMPLATE": str(template),
-                        "NMRNET_FAILED_CARD": str(fault_card),
-                        "NMRNET_UNOWNED_SENTINEL": str(sentinel),
-                        "NMRNET_ALLOCATED_CLIENT": str(config_card),
-                    },
-                )
-                self.assertEqual(28, result.returncode, msg=result.stderr)
-                self.assertEqual(str(template) + "\n", fault_card.read_text())
-                self.assertEqual(before, (sentinel.stat().st_ino, marker.stat().st_ino, marker.read_bytes()))
-                self.assertIn("no private cause receipt was established", result.stderr)
-                self.assertNotIn("private allocation cause", result.stderr)
-                self.assertEqual("", result.stdout)
-                self.assertFalse(Path(config_card.read_text().strip()).exists())
-                if template.name == "repository-check-inputs.XXXXXXXX":
-                    self.assertEqual("inspect", json.loads(self.observation.read_text())["action"])
-                else:
-                    self.assertFalse(self.observation.exists())
+        result = self.caller(
+            "test/repository",
+            environment=self.environment
+            | {
+                "BASH_FUNC_mktemp%%": fault,
+                "NMRNET_UNOWNED_SENTINEL": str(sentinel),
+                "NMRNET_ALLOCATED_CLIENT": str(config_card),
+            },
+        )
+        self.assertEqual(28, result.returncode, msg=result.stderr)
+        self.assertEqual(before, (sentinel.stat().st_ino, marker.stat().st_ino, marker.read_bytes()))
+        self.assertIn("no private cause receipt was established", result.stderr)
+        self.assertNotIn("private allocation cause", result.stderr)
+        self.assertEqual("", result.stdout)
+        self.assertFalse(Path(config_card.read_text().strip()).exists())
+        self.assertFalse(self.observation.exists())
 
-    def test_record_metadata_failure_cleans_config_before_cancellable_public_report(self):
+
+    def test_unreadable_selected_image_output_cleans_client_before_return(self):
         self.checker_inputs("exit 96\n")
+        output = next((self.root / "tmp").glob("*_build/images.json"))
+        output.write_text("{ malformed image output")
         config_card = self.root / "allocated-client"
-        fault_card = self.root / "metadata-fault"
         environment = self.environment | {
-            "NMRNET_RECORD_ROOT": str(self.root),
             "NMRNET_ALLOCATED_CLIENT": str(config_card),
-            "NMRNET_METADATA_FAULT": str(fault_card),
             "BASH_FUNC_mktemp%%": """() {
     local selected status
     if selected=$(command mktemp "$@"); then :; else status=$?; return "$status"; fi
     if [[ $# == 2 && "$1" == -d && "$2" == /tmp/nmrnet-docker-client.XXXXXXXX ]]; then
-        printf '%s\\n' "$selected" > "$NMRNET_ALLOCATED_CLIENT"
+        printf '%s\n' "$selected" > "$NMRNET_ALLOCATED_CLIENT"
     fi
-    printf '%s\\n' "$selected"
-}""",
-            "BASH_FUNC_stat%%": """() {
-    if [[ $# == 3 && "$1" == -c && "$2" == %s && "$3" == "$NMRNET_RECORD_ROOT/.work/checker/image-id" ]]; then
-        printf 'actual record metadata failure\\n' > "$NMRNET_METADATA_FAULT"
-        printf '%65536s' x >&2
-        return 41
-    fi
-    command stat "$@"
+    printf '%s\n' "$selected"
 }""",
         }
-        process, descriptor, prefill, admitted = self.unread_caller("test/repository", environment, "stderr")
-        pending = f"Cannot run repository checks: image-id metadata at {self.root}/.work/checker/image-id could not be read (status 41).\n"
-        expected = [b"bash", b"-eu", b"-c", b'printf "%s" "$1" >&2', b"bash", pending.encode(), b""]
-        publisher, group = self.observe_publisher(process, expected, admitted)
-        self.assertEqual("actual record metadata failure\n", fault_card.read_text())
+        result = self.caller("test/repository", environment=environment)
+        self.assertEqual(2, result.returncode, msg=result.stderr)
+        self.assertIn("Cannot read retained image output", result.stderr)
         self.assertFalse(Path(config_card.read_text().strip()).exists())
         self.assertFalse(self.observation.exists())
-        self.finish_unread(process, descriptor, prefill, admitted)
-        self._assert_process_retired(publisher)
-        self._assert_process_retired(group)
+
 
 
 def _fake_command():
@@ -1030,22 +1038,6 @@ def _fake_command():
     arguments = sys.argv[1:]
     name = Path(sys.argv[0]).name
     if name == "rm":
-        root = Path(os.environ["FAKE_DOCKER_OBSERVATION"]).parent
-        if len(arguments) >= 3 and arguments[:2] == ["-f", "--"]:
-            paths = [Path(value) for value in arguments[2:]]
-            directory = paths[0].parent
-            if (
-                directory.parent == root / ".work"
-                and directory.name.startswith("repository-check-inputs.")
-                and paths
-                == [
-                    directory / "root-entries",
-                    directory / "mapped-owner",
-                    directory / "module-name",
-                    directory / "module-pointer",
-                ]
-            ):
-                return subprocess.run(["/bin/rm", *arguments], check=False).returncode
         if len(arguments) >= 3 and arguments[:2] == ["-f", "--"]:
             paths = [Path(value) for value in arguments[2:]]
             directory = paths[0].parent
@@ -1065,12 +1057,13 @@ def _fake_command():
             and destination.name.startswith("nmrnet-inference-native.")
         )
         probe_output = arguments[0] == "-f" and destination.name == "ownership"
-        checker_receipt = (
-            arguments[0] == "-rf" and destination.parent == root / ".work/checker" and destination.name.startswith(".inspect.")
+        inspection_receipt = (
+            arguments[0] == "-rf"
+            and destination.parent == Path(os.environ.get("TMPDIR", "/tmp"))
+            and re.fullmatch(r"tmp\.[A-Za-z0-9]+", destination.name)
+            and sorted(path.name for path in destination.iterdir()) == ["diagnostic", "observed-id"]
         )
-        scaffold = destination.parent.parent == root / ".work" and destination.parent.name.startswith("repository-check-inputs.")
-        checker_scaffold = scaffold and arguments[0] == "-rf" and destination.name == "git"
-        if not (configuration or native_control or probe_output or checker_receipt or checker_scaffold):
+        if not (configuration or native_control or probe_output or inspection_receipt):
             return 97
         if configuration:
             cleanup_failure = os.environ.get("FAKE_CLIENT_CLEANUP_FAILURE")
@@ -1234,7 +1227,9 @@ def _fake_command():
         if len(outputs) != 1 or not outputs[0].startswith("type=bind,src="):
             return 97
         output = Path(outputs[0].removeprefix("type=bind,src=").removesuffix(",dst=/output"))
-        if output.parent != observation.parent / ".work" or not output.name.startswith("probe."):
+        if output.parent.parent != observation.parent / "tmp" or not re.fullmatch(
+            r"[0-9]{8}-[0-9]{6}-[0-9]{6}_probe\.in-progress", output.parent.name
+        ) or output.name != "outputs":
             return 97
         (output / "ownership").write_text("probe ownership fixture\n")
         observed["probe_output"] = str(output)
