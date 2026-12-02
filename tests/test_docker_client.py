@@ -24,6 +24,7 @@ import unittest
 from contextlib import suppress
 from pathlib import Path
 
+from tests.fixtures.acquisition import write_worker_adapter
 from tests.fixtures.image_outputs import publish_image
 
 
@@ -50,6 +51,8 @@ class DockerClientTests(unittest.TestCase):
 
         for name in (
             "container.sh",
+            "acquisition_run.sh",
+            "acquisition_interface.sh",
             "docker.sh",
             "docker_client.sh",
             "image_lifecycle.sh",
@@ -59,7 +62,9 @@ class DockerClientTests(unittest.TestCase):
         ):
             (self.root / "tools" / name).write_bytes((Path("tools") / name).read_bytes())
 
-        for name in ("docker", "rm", "mv"):
+        write_worker_adapter(self.root)
+
+        for name in ("docker", "rm"):
             (self.root / "bin" / name).symlink_to(Path(__file__).resolve())
 
         self.observation = self.root / "observation.json"
@@ -68,10 +73,10 @@ class DockerClientTests(unittest.TestCase):
             "PATH": str(self.root / "bin") + ":" + os.environ["PATH"],
             "PYTHONPATH": str(Path.cwd()),
             "FAKE_DOCKER_OBSERVATION": str(self.observation),
+            "NMRNET_TEST_CHECKOUT": str(self.root),
             "FAKE_INSPECTION_BEHAVIOR": "success",
             "FAKE_IMAGE_PRELOAD_BEHAVIOR": "available",
             "FAKE_PROBE_OWNERSHIP": "0",
-            "FAKE_READY_PUBLICATION_FAULT": "none",
             "FAKE_RUN_STATUS": "0",
             "NMRNET_WHEELHOUSE_INPUT": str(self.root / "wheelhouse"),
             "NMRNET_WHEELHOUSE_INPUT_ORIGIN": "command line",
@@ -144,7 +149,8 @@ class DockerClientTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, msg=result.stderr)
         arguments = shlex.split(result.stdout)
 
-        self.assertEqual("/tmp/nmrnet-docker-client.PRINT/config", arguments[arguments.index("--config") + 1])
+        self.assertIn("--offline", arguments)
+        self.assertNotIn("--config", arguments)
         self.assertTrue(sentinel.is_dir())
         self.assertFalse(Path("/tmp/nmrnet-docker-client.PRINT").exists())
         self.assertFalse(self.observation.exists())
@@ -325,70 +331,6 @@ mktemp() {
                 self.assertEqual(b"owned elsewhere", retained.read_bytes())
                 self.assertFalse(self.observation.exists())
 
-    def test_actual_client_sees_empty_private_config_and_fixed_environment(self):
-        inherited = self.root / "inherited-docker-config"
-
-        inherited.mkdir()
-        config = inherited / "config.json"
-
-        config.write_text(
-            json.dumps(
-                {
-                    "auths": {"fixture": {"auth": "canary"}},
-                    "proxies": {"default": {"httpProxy": "private-proxy-canary"}},
-                }
-            )
-        )
-
-        poisoned = dict.fromkeys(
-            (
-                "DOCKER_HOST",
-                "DOCKER_CONTEXT",
-                "DOCKER_TLS",
-                "DOCKER_TLS_VERIFY",
-                "DOCKER_CERT_PATH",
-                "DOCKER_AUTH_CONFIG",
-                "DOCKER_CUSTOM_HEADERS",
-                "DOCKER_API_VERSION",
-                "DOCKER_DEFAULT_PLATFORM",
-                "BUILDX_BUILDER",
-                "BUILDX_CONFIG",
-                "DOCKER_BUILDKIT",
-                "HTTP_PROXY",
-                "HTTPS_PROXY",
-                "ALL_PROXY",
-                "NO_PROXY",
-                "http_proxy",
-                "https_proxy",
-                "all_proxy",
-                "no_proxy",
-                "COMPOSE_REMOVE_ORPHANS",
-                "COMPOSE_CONVERT_WINDOWS_PATHS",
-                "COMPOSE_ENV_FILES",
-                "COMPOSE_FUTURE_SETTING",
-            ),
-            "private-environment-canary",
-        )
-
-        original = config.read_bytes()
-        poisoned["DOCKER_CONTEXT"] = "default"
-
-        result = self.caller(
-            "test/unit/smiles-worker",
-            environment=self.environment | poisoned | {"DOCKER_CONFIG": str(inherited)}
-        )
-
-        self.assertEqual(0, result.returncode, msg=result.stderr)
-        observed = json.loads(self.observation.read_text())
-
-        self.assertEqual(0o700, observed["config_mode"])
-        self.assertEqual([], observed["config_entries"])
-        self.assertEqual({"DOCKER_BUILDKIT": "1"}, observed["client_environment"])
-        self.assertFalse(observed["sigint_ignored"])
-        self.assertNotEqual(str(inherited), observed["config"])
-        self.assertFalse(Path(observed["config"]).parent.exists())
-        self.assertEqual(original, config.read_bytes())
-        self.assertNotIn("private-environment-canary", result.stdout + result.stderr)
 
     def test_missing_run_status_fails_after_observed_dispatch_without_inventing_success(self):
         environment = self.environment.copy()
@@ -402,89 +344,9 @@ mktemp() {
         observed = json.loads(self.observation.read_text())
 
         self.assertEqual([], observed["config_entries"])
-        self.assertFalse(Path(observed["config"]).parent.exists())
+        self.assertTrue(Path(observed["config"]).parent.exists())
+        self.assertIn("retirement is unconfirmed", result.stderr)
 
-    def test_native_failure_survives_configuration_cleanup_failure(self):
-        result = self.caller(
-            "test/unit/smiles-worker",
-            environment=self.environment
-            | {
-                "FAKE_RUN_STATUS": "19",
-                "FAKE_CLIENT_CLEANUP_FAILURE": "1",
-            },
-        )
-
-        self.assertEqual(19, result.returncode, msg=result.stderr)
-        self.assertIn("Cannot confirm Docker client configuration removal", result.stderr)
-        config = Path(json.loads(self.observation.read_text())["config"])
-
-        self.assertTrue(config.is_dir())
-        subprocess.run(["/bin/rm", "-rf", "--", str(config.parent)], check=True)
-
-    def test_cleanup_failure_turns_native_success_into_failure(self):
-        result = self.caller(
-            "test/unit/smiles-worker",
-            environment=self.environment | {"FAKE_CLIENT_CLEANUP_FAILURE": "1"}
-        )
-
-        self.assertEqual(23, result.returncode, msg=result.stderr)
-        self.assertIn("Cannot confirm Docker client configuration removal", result.stderr)
-        config = Path(json.loads(self.observation.read_text())["config"])
-
-        subprocess.run(["/bin/rm", "-rf", "--", str(config.parent)], check=True)
-
-    def test_cleanup_failure_after_removal_does_not_claim_the_path_remains(self):
-        """An rm failure can follow deletion while the caller still owns status."""
-
-        for (native_status, caller_status) in ((0, 23), (19, 19)):
-            with self.subTest(native_status=native_status):
-                result = self.caller(
-                    "test/unit/smiles-worker",
-                    environment=self.environment
-                    | {
-                        "FAKE_RUN_STATUS": str(native_status),
-                        "FAKE_CLIENT_CLEANUP_FAILURE": "after-removal",
-                    },
-                )
-
-                self.assertEqual(caller_status, result.returncode, msg=result.stderr)
-                config = Path(json.loads(self.observation.read_text())["config"])
-
-                self.assertFalse(config.parent.exists())
-                self.assertIn("Cannot confirm Docker client configuration removal; attempted path", result.stderr)
-                self.assertIn(str(config.parent), result.stderr)
-                self.assertIn("(status 23)", result.stderr)
-                self.assertNotIn("retained path", result.stderr)
-
-    def test_status_receipt_requires_exact_bounded_bytes(self):
-        for mutation in ("nul", "extra-lf", "out-of-range"):
-            with self.subTest(mutation=mutation):
-                result = self.caller(
-                    "test/unit/smiles-worker",
-                    environment=self.environment | {"FAKE_CLIENT_STATUS_RECEIPT": mutation}
-                )
-
-                self.assertEqual(2, result.returncode, msg=result.stderr)
-                self.assertIn("byte-exact status from 0 through 255", result.stderr)
-                self.assertNotIn("ignored null byte", result.stderr)
-                config = Path(json.loads(self.observation.read_text())["config"])
-
-                self.assertFalse(config.parent.exists())
-
-    def test_client_output_eof_does_not_end_its_execution(self):
-        started = time.monotonic()
-
-        result = self.caller(
-            "test/unit/smiles-worker",
-            environment=self.environment | {"FAKE_RUN_BEHAVIOR": "closed-output"}
-        )
-
-        self.assertEqual(19, result.returncode, msg=result.stderr)
-        self.assertGreaterEqual(time.monotonic() - started, 0.2)
-        observed = json.loads(self.observation.read_text())
-
-        self.assertFalse(Path("/proc", str(observed["pid"])).exists())
-        self.assertFalse(Path(observed["config"]).parent.exists())
 
     def supply_probe_mapping(self):
         """The engine mapping port returns this isolated caller's observed UID/GID."""
@@ -501,7 +363,7 @@ mktemp() {
 
         self.assertEqual(1, result.returncode, msg=result.stderr)
         self.assertIn("Cannot verify probe output ownership", result.stderr)
-        runs = list((self.root / "tmp").glob("*_probe.in-progress"))
+        runs = list((self.root / "tmp").glob("*_probe.failed"))
 
         self.assertEqual(1, len(runs))
         run = runs[0]
@@ -509,7 +371,7 @@ mktemp() {
         self.assertEqual("probe", json.loads((run / "inputs/request.json").read_text())["operation"])
         self.assertTrue((run / "outputs").is_dir())
         self.assertFalse((run / "outputs/ownership").exists())
-        self.assertFalse((run / "result.json").exists())
+        self.assertEqual(1, json.loads((run / "result.json").read_text())["exit_status"])
         observed = json.loads(self.observation.read_text())
 
         self.assertFalse(Path(observed["config"]).parent.exists())
@@ -546,247 +408,6 @@ mktemp() {
                 self.addCleanup(shutil.rmtree, scratch, ignore_errors=True)
                 self.assertEqual(b"private fixture inspection cause\n", (scratch / "preload-1.stderr").read_bytes())
 
-    def test_cancel_during_birth_joins_anchor_without_dispatching_docker(self):
-        """Hold copied PID capture until the real native cancellation trap runs."""
-        launcher = self.root / "tools/container.sh"
-        helper = self.root / "make/bootstrap/acquisition/tools/inference_native.sh"
-        source = helper.read_text()
-        capture = "    leader=$!\n"
-
-        self.assertEqual(1, source.count(capture))
-        birth = self.root / "birth"
-
-        delayed = (
-            '    if [[ $operation == "contained lane" ]]; then\n'
-            '    printf \'%s\\n\' "$!" "$docker_client_directory" > "$FAKE_BIRTH_RECEIPT.pending"\n'
-            '    /bin/mv -- "$FAKE_BIRTH_RECEIPT.pending" "$FAKE_BIRTH_RECEIPT"\n'
-            "    while [[ $cancelled == 0 ]]; do sleep 0.01; done\n"
-            "    fi\n"
-        ) + capture
-
-        helper.write_text(source.replace(capture, delayed, 1))
-
-        process = subprocess.Popen(
-            ["bash", str(launcher), "test/unit/smiles-worker"],
-            env=self.environment | {"FAKE_BIRTH_RECEIPT": str(birth)},
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
-
-        self.addCleanup(self._retire_failed_probe, process)
-
-        try:
-            deadline = time.monotonic() + 5
-
-            while not birth.exists() and (time.monotonic() < deadline):
-                time.sleep(0.01)
-
-            self.assertTrue(birth.exists(), msg="caller did not reach the fork-to-PID-capture seam")
-            receipt = birth.read_bytes()
-
-            self.assertRegex(receipt, rb"\A[1-9][0-9]*\n/tmp/nmrnet-docker-client\.[A-Za-z0-9]+\n\Z")
-            (anchor, directory) = receipt.decode("ascii").splitlines()
-
-            process.send_signal(signal.SIGTERM)
-            (_, stderr) = process.communicate(timeout=6)
-
-            self.assertEqual(143, process.returncode, msg=stderr)
-            self._assert_process_retired(int(anchor))
-            self.assertFalse(Path(directory).exists(), msg=stderr)
-            self.assertFalse(self.observation.exists(), msg="cancelled birth dispatched Docker before parent release")
-        finally:
-            if process.poll() is None:
-                # Release the injected hold through the real cancellation trap
-                # before the existing last-resort rescue can join this caller.
-                process.send_signal(signal.SIGTERM)
-
-                process.communicate(timeout=6)
-
-    def test_failed_ready_publication_after_rename_keeps_anchor_until_join(self):
-        """A visible ready receipt cannot let its failed publisher end the anchor."""
-        helper = self.root / "make/bootstrap/acquisition/tools/inference_native.sh"
-        source = helper.read_text()
-        capture = "    leader=$!\n"
-
-        self.assertEqual(1, source.count(capture))
-
-        for fault in ("hold", "after-effect"):
-            with self.subTest(fault=fault):
-                phase = self.root / (fault + ".json")
-                birth = self.root / (fault + ".birth")
-
-                environment = self.environment | {
-                    "FAKE_READY_PUBLICATION_FAULT": fault,
-                    "FAKE_READY_PUBLICATION_CARD": str(phase),
-                    "FAKE_BIRTH_RECEIPT": str(birth),
-                }
-
-                if fault == "hold":
-                    delayed = (
-                        '    if [[ $operation == "contained lane" ]]; then\n'
-                        '    printf \'%s\\n\' "$!" "$docker_client_directory" > "$FAKE_BIRTH_RECEIPT.pending"\n'
-                        '    /bin/mv -- "$FAKE_BIRTH_RECEIPT.pending" "$FAKE_BIRTH_RECEIPT"\n'
-                        "    while [[ $cancelled == 0 ]]; do sleep 0.01; done\n"
-                        "    fi\n"
-                    ) + capture
-
-                    helper.write_text(source.replace(capture, delayed, 1))
-                else:
-                    helper.write_text(source)
-
-                process = subprocess.Popen(
-                    ["bash", str(self.root / "tools/container.sh"), "test/unit/smiles-worker"],
-                    env=environment,
-                    text=True,
-                    stdout=subprocess.PIPE,
-                    stderr=subprocess.PIPE,
-                    start_new_session=True,
-                )
-
-                self.addCleanup(self._retire_failed_probe, process)
-
-                try:
-                    deadline = time.monotonic() + 5
-
-                    while not phase.exists() and (time.monotonic() < deadline):
-                        time.sleep(0.01)
-
-                    self.assertTrue(phase.exists(), msg="publisher did not complete the real ready rename")
-                    observed = json.loads(phase.read_text())
-                    anchor = observed["anchor"]
-                    directory = Path(observed["configuration_directory"])
-
-                    self.assertRegex(str(directory), r"\A/tmp/nmrnet-docker-client\.[A-Za-z0-9]+\Z")
-
-                    if fault == "hold":
-                        while not birth.exists() and (time.monotonic() < deadline):
-                            time.sleep(0.01)
-
-                        self.assertTrue(birth.exists())
-                        receipt = birth.read_bytes()
-
-                        self.assertRegex(receipt, rb"\A[1-9][0-9]*\n/tmp/nmrnet-docker-client\.[A-Za-z0-9]+\n\Z")
-                        self.assertEqual([str(anchor), str(directory)], receipt.decode("ascii").splitlines())
-                        self.assertEqual(anchor, observed["parent"])
-                        self.assertEqual(anchor, os.getpgid(observed["pid"]))
-                        self.assertIsNotNone(self.native_anchor(anchor, process.pid))
-                        self.assertEqual((str(anchor) + "\n").encode(), Path(observed["destination"]).read_bytes())
-                        arguments = Path("/proc", str(observed["pid"]), "cmdline").read_bytes().split(b"\0")
-
-                        self.assertEqual(
-                            [
-                                b"--",
-                                os.fsencode(observed["destination"] + ".pending"),
-                                os.fsencode(observed["destination"]),
-                                b"",
-                            ],
-                            arguments[-4:],
-                        )
-
-                        process.send_signal(signal.SIGTERM)
-
-                    (stdout, stderr) = process.communicate(timeout=6)
-
-                    # silent-defaults: allow-contract -- The held-publisher case sends actual TERM to the caller and expects 143; ordinary post-rename failure expects 1, with admitted process retirement and config removal checked independently; proof=tests/test_docker_client.py::DockerClientTests.test_failed_ready_publication_after_rename_keeps_anchor_until_join
-                    self.assertEqual(143 if fault == "hold" else 1, process.returncode, msg=stderr)
-
-                    self.assertEqual("", stdout)
-
-                    if fault == "after-effect":
-                        self.assertIn("native control publication failed; the client status is unobserved", stderr)
-
-                    self._assert_process_retired(anchor)
-                    self._assert_process_retired(observed["pid"])
-                    self.addCleanup(subprocess.run, ["/bin/rm", "-rf", "--", str(directory)], check=True)
-                    self.assertFalse(directory.exists(), msg=stderr)
-                    self.assertFalse(self.observation.exists(), msg="failed ready publication dispatched Docker")
-                finally:
-                    if process.poll() is None:
-                        process.send_signal(signal.SIGTERM)
-                        process.communicate(timeout=6)
-
-    def test_failed_ready_publication_never_dispatches_docker_and_retains_uncertain_state(self):
-        control = self.root / "control.json"
-
-        result = self.caller(
-            "test/unit/smiles-worker",
-            environment=self.environment
-            | {
-                "FAKE_READY_PUBLICATION_FAILURE": "1",
-                "FAKE_CLIENT_CONTROL": str(control),
-            },
-        )
-
-        self.assertEqual(1, result.returncode, msg=result.stderr)
-        self.assertIn("native anchor did not publish its exact live identity within 10 seconds", result.stderr)
-        self.assertIn("owned state retained", result.stderr)
-        self.assertFalse(self.observation.exists())
-        observed = json.loads(control.read_text())
-
-        self._assert_process_retired(observed["anchor"])
-        self.assertTrue(Path(observed["directory"]).is_dir())
-        subprocess.run(["/bin/rm", "-rf", "--", observed["directory"]], check=True)
-        subprocess.run(["/bin/rm", "-rf", "--", observed["native_directory"]], check=True)
-
-    def test_failed_parent_release_never_dispatches_docker_and_retires_admitted_anchor(self):
-        control = self.root / "control.json"
-
-        result = self.caller(
-            "test/unit/smiles-worker",
-            environment=self.environment
-            | {
-                "FAKE_RELEASE_PUBLICATION_FAILURE": "1",
-                "FAKE_CLIENT_CONTROL": str(control),
-            },
-        )
-
-        self.assertEqual(29, result.returncode, msg=result.stderr)
-        self.assertIn("parent release could not be published", result.stderr)
-        self.assertFalse(self.observation.exists())
-        observed = json.loads(control.read_text())
-
-        self._assert_process_retired(observed["anchor"])
-        self.assertFalse(Path(observed["directory"]).exists())
-
-    def test_unreadable_status_receipt_retires_anchor_and_a_held_descendant_before_cleanup(self):
-        result = self.caller(
-            "test/unit/smiles-worker",
-            environment=self.environment
-            | {
-                "FAKE_STATUS_READ_FAILURE": "1",
-                "FAKE_RUN_BEHAVIOR": "held-descendant",
-            },
-        )
-
-        self.assertEqual(1, result.returncode, msg=result.stderr)
-        self.assertIn("completion receipt could not be read", result.stderr)
-        observed = json.loads(self.observation.read_text())
-
-        self._assert_process_retired(observed["pid"])
-        self._assert_process_retired(observed["descendant"])
-        self.assertFalse(Path(observed["config"]).parent.exists())
-
-    def test_failed_terminal_publication_retires_anchor_and_held_descendant(self):
-        """Publication failure is bounded without reading an uncommitted pending file."""
-
-        result = self.caller(
-            "test/unit/smiles-worker",
-            environment=self.environment
-            | {
-                "FAKE_STATUS_PUBLICATION_FAILURE": "1",
-                "FAKE_RUN_BEHAVIOR": "held-descendant",
-            },
-        )
-
-        self.assertEqual(1, result.returncode, msg=result.stderr)
-        self.assertIn("control publication failed; the client status is unobserved", result.stderr)
-        observed = json.loads(self.observation.read_text())
-
-        self._assert_process_retired(observed["pid"])
-        self._assert_process_retired(observed["descendant"])
-        self.assertFalse(Path(observed["config"]).parent.exists())
 
     def _assert_process_retired(self, pid):
         """Allow init to reap a killed group member before inspecting disappearance."""
@@ -798,39 +419,6 @@ mktemp() {
 
         self.assertFalse(process_path.exists(), msg=f"owned fixture process {pid} remained live")
 
-    def test_signals_retire_a_resistant_client_before_configuration_cleanup(self):
-        for (interrupt, status) in ((signal.SIGHUP, 129), (signal.SIGINT, 130), (signal.SIGTERM, 143)):
-            with self.subTest(interrupt=interrupt):
-                self._assert_cancelled_client(interrupt, status)
-
-    def _assert_cancelled_client(self, interrupt, status):
-        """Bound the probe separately and inspect actual local client disappearance."""
-        self.observation.unlink(missing_ok=True)
-
-        process = subprocess.Popen(
-            ["bash", str(self.root / "tools/container.sh"), "test/unit/smiles-worker"],
-            env=self.environment | {"FAKE_RUN_BEHAVIOR": "resistant"},
-            text=True,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            start_new_session=True,
-        )
-
-        self.addCleanup(self._retire_failed_probe, process)
-        deadline = time.monotonic() + 5
-
-        while not self.observation.exists() and (time.monotonic() < deadline):
-            time.sleep(0.01)
-
-        self.assertTrue(self.observation.exists(), msg="fake client did not reach the actual engine dispatch")
-        observed = json.loads(self.observation.read_text())
-
-        process.send_signal(interrupt)
-        (_, stderr) = process.communicate(timeout=6)
-
-        self.assertEqual(status, process.returncode, msg=stderr)
-        self.assertFalse(Path("/proc", str(observed["pid"])).exists())
-        self.assertFalse(Path(observed["config"]).parent.exists())
 
     def test_preparation_cause_survives_container_failure_without_engine_dispatch(self):
         observation = self.root / "preparation-config"
@@ -866,18 +454,6 @@ mktemp() {
         self.assertIn(str(receipt), result.stderr)
         self.assertNotIn("private config setup cause", result.stderr)
 
-    def _retire_failed_probe(self, process):
-        """Keep a failed test from leaving its own process or fixture state live."""
-
-        if process.poll() is None:
-            if self.observation.exists():
-                observed = json.loads(self.observation.read_text())
-
-                with suppress(ProcessLookupError):
-                    os.killpg(observed["process_group"], signal.SIGKILL)
-
-            os.killpg(process.pid, signal.SIGKILL)
-            process.communicate(timeout=3)
 
     def checker_inputs(self, program):
         """Supply a real selected checker image and controlled Git capture."""
@@ -1172,8 +748,10 @@ mktemp() {
 
                 self.assertFalse(run.exists())
                 failed_run = run.with_name(run.name.removesuffix(".in-progress") + ".failed")
+
                 self.assertTrue((failed_run / "inputs/request.json").is_file())
                 failure = json.loads((failed_run / "result.json").read_text())
+
                 self.assertEqual("failure", failure["outcome"])
                 self.assertEqual(37 if behavior == "failure" else 143, failure["exit_status"])
                 observed = json.loads(self.observation.read_text())
@@ -1204,7 +782,7 @@ mktemp() {
 
         self._assert_process_retired(observed["pid"])
         self._assert_process_retired(observed["process_group"])
-        self.assertTrue(Path(observed["config"]).parent.is_dir())
+        self.assertFalse(Path(observed["config"]).parent.exists())
         staged_probe = Path(observed["probe_output"])
 
         self.assertRegex(staged_probe.parent.name, r"^[0-9]{8}-[0-9]{6}-[0-9]{6}_probe\.in-progress$")
@@ -1374,139 +952,6 @@ def _fake_command():
 
         return subprocess.run(["/bin/rm", *arguments], check=False).returncode
 
-    if name == "mv":
-        if (
-            (len(arguments) != 3) or
-            (arguments[0] != "--") or
-            (
-                Path(arguments[2]).name
-                not in {
-                    "status",
-                    "status.ready",
-                    "status.release",
-                }
-            )
-        ):
-            return 97
-
-        destination = Path(arguments[2])
-        ready_fault = os.environ["FAKE_READY_PUBLICATION_FAULT"]
-
-        if ready_fault not in {"none", "hold", "after-effect"}:
-            return 97
-
-        if (
-            (destination.name == "status.ready") and
-            (ready_fault != "none") and
-            ("FAKE_READY_PUBLICATION_CARD" not in os.environ)
-        ):
-            return 97
-
-        if (
-            (destination.parent.parent != Path("/tmp")) or
-            not destination.parent.name.startswith(
-                "nmrnet-inference-native."
-            )
-        ):
-            return 97
-
-        ready = Path(arguments[1]) if destination.name == "status.ready" else destination.parent / "status.ready"
-        anchor = int(ready.read_text())
-        anchor_arguments = Path("/proc", str(anchor), "cmdline").read_bytes().split(b"\0")
-
-        if (
-            (anchor_arguments[:2] != [b"bash", b"-c"]) or
-            (
-                b"receipt=$1 parent=$2 budget=$3 timed_program=$4 deadline_signal=$5 grace=$6; shift 6"
-                not in anchor_arguments[2]
-            )
-        ):
-            return 97
-
-        payload = anchor_arguments[10:-1]
-
-        # These faults still target the original Docker-run phase. A later
-        # reporter is another native invocation and must not inherit its fault.
-        # silent-defaults: allow-contract -- An absent Docker token records None, keeping such payloads outside the original Docker-run fault target, whose admitted anchor retirement is checked separately; proof=tests/test_docker_client.py::DockerClientTests.test_failed_ready_publication_never_dispatches_docker_and_retains_uncertain_state
-        engine = payload.index(b"docker") if b"docker" in payload else None
-
-        run_phase = (engine is not None) and (payload[engine + 1 : engine + 6 : 2] == [b"--config", b"--host", b"run"])
-
-        if run_phase:
-            if payload[engine + 4] != b"unix:///var/run/docker.sock":
-                return 97
-
-            configuration_directory = Path(os.fsdecode(payload[engine + 2])).parent
-
-        if not run_phase:
-            return subprocess.run(["/bin/mv", *arguments], check=False).returncode
-
-        if (destination.name == "status") and (os.environ.get("FAKE_STATUS_PUBLICATION_FAILURE") == "1"):
-            return 29
-
-        publication_failure = (
-            (
-                (destination.name == "status.ready") and (os.environ.get("FAKE_READY_PUBLICATION_FAILURE") == "1")
-            ) or
-            ((destination.name == "status.release") and (os.environ.get("FAKE_RELEASE_PUBLICATION_FAILURE") == "1"))
-        )
-
-        if publication_failure:
-            Path(os.environ["FAKE_CLIENT_CONTROL"]).write_text(
-                json.dumps(
-                    {
-                        "directory": str(configuration_directory),
-                        "native_directory": str(destination.parent),
-                        "anchor": anchor,
-                    }
-                )
-            )
-
-            return 29
-
-        mutation = os.environ.get("FAKE_CLIENT_STATUS_RECEIPT")
-
-        if (mutation is not None) and (Path(arguments[2]).name == "status"):
-            Path(arguments[1]).write_bytes({
-                "nul": b"0\0\n",
-                "extra-lf": b"0\n"
-                b"\n",
-                "out-of-range": b"256\n"
-            }[mutation])
-
-        status = subprocess.run(["/bin/mv", *arguments], check=False).returncode
-
-        if (status == 0) and (destination.name == "status.ready") and (ready_fault != "none"):
-            phase = Path(os.environ["FAKE_READY_PUBLICATION_CARD"])
-            pending_phase = phase.with_suffix(".pending")
-
-            pending_phase.write_text(
-                json.dumps(
-                    {
-                        "pid": os.getpid(),
-                        "parent": os.getppid(),
-                        "anchor": anchor,
-                        "destination": str(destination),
-                        "configuration_directory": str(configuration_directory),
-                    }
-                )
-            )
-
-            pending_phase.replace(phase)
-
-            if ready_fault == "after-effect":
-                return 29
-
-            deadline = time.monotonic() + 6
-
-            while time.monotonic() < deadline:
-                time.sleep(0.01)
-
-        if (status == 0) and (destination.name == "status") and (os.environ.get("FAKE_STATUS_READ_FAILURE") == "1"):
-            destination.chmod(0)
-
-        return status
-
     inspection = (len(arguments) == 9) and (arguments[4:8] == ["image", "inspect", "--format", "{{.Id}}"])
     preload_inspection = (len(arguments) == 7) and (arguments[4:6] == ["image", "inspect"])
 
@@ -1536,13 +981,6 @@ def _fake_command():
         },
     }
 
-    behavior = os.environ.get("FAKE_RUN_BEHAVIOR")
-
-    if behavior == "resistant":
-        for interrupt in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
-            signal.signal(interrupt, signal.SIG_IGN)
-
-    # Write complete evidence only after the resistant behavior is installed.
     observation = Path(os.environ["FAKE_DOCKER_OBSERVATION"])
 
     staged = observation.with_suffix(".pending")
@@ -1625,34 +1063,11 @@ def _fake_command():
     staged.write_text(json.dumps(observed))
     staged.replace(observation)
 
-    if behavior == "held-descendant":
-        # The descendant deliberately outlives its client and holds both pipes;
-        # the caller's admitted group must retire it before scratch cleanup.
-        descendant = subprocess.Popen([sys.executable, "-B", "-c", "import time; time.sleep(60)"])
-
-        observed["descendant"] = descendant.pid
-
-        staged.write_text(json.dumps(observed))
-        staged.replace(observation)
-
-        return 19
-
-    if behavior == "resistant":
-        while True:
-            time.sleep(60)
-
-    if behavior == "closed-output":
-        os.close(1)
-        os.close(2)
-        time.sleep(0.25)
-
-        return 19
-
     return int(os.environ["FAKE_RUN_STATUS"])
 
 
 if __name__ == "__main__":
-    if Path(sys.argv[0]).name in {"docker", "rm", "mv"}:
+    if Path(sys.argv[0]).name in {"docker", "rm"}:
         raise SystemExit(_fake_command())
 
     unittest.main()

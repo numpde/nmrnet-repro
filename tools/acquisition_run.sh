@@ -6,8 +6,17 @@ readonly bootstrap_image='docker.io/library/python:3.12.12-slim-bookworm@sha256:
 print_command=false
 note=
 receipt=
+mode=online
+worker_options=()
 while [[ $# -gt 0 ]]; do
     case $1 in
+        --offline) mode=offline; shift ;;
+        --container-user)
+            if (( $# < 2 )); then
+                printf '%s\n' 'Worker execution identity requires a UID:GID value.' >&2
+                exit 2
+            fi
+            worker_options+=(--container-user "$2"); shift 2 ;;
         --print) print_command=true; shift ;;
         --success-note)
             if (( $# < 2 )); then
@@ -40,21 +49,32 @@ while [[ $# -gt 0 && $1 != -- ]]; do grants+=("$1"); shift; done
 shift
 app=("$@")
 [[ ${#app[@]} -gt 0 ]] || exit 2
-source "$repository_root/tools/acquisition_interface.sh"
-select_acquisition_interface
+if [[ $mode == online ]]; then
+    source "$repository_root/tools/acquisition_interface.sh"
+    select_acquisition_interface
+elif [[ -z $receipt ]]; then
+    printf '%s\n' 'Offline workers require an explicit retirement receipt.' >&2
+    exit 2
+fi
 source "$repository_root/tools/docker_client.sh"
 docker_client_prepare print || { printf '%s' "$docker_client_diagnostic" >&2; exit 2; }
 if "$print_command"; then
-    printf 'Docker context: %s (%s), acquisition route: %s\n' "$NMRNET_DOCKER_CONTEXT_INPUT" "$NMRNET_DOCKER_ENDPOINT_INPUT" "$interface"
-    printf 'Online worker: '; printf '%q ' "$image" "${grants[@]}" -- "${app[@]}"; printf '\n'
+    if [[ $mode == online ]]; then
+        printf 'Docker context: %s (%s), acquisition route: %s\n' "$NMRNET_DOCKER_CONTEXT_INPUT" "$NMRNET_DOCKER_ENDPOINT_INPUT" "$interface"
+        printf 'Online worker: '
+    else
+        printf 'Docker context: %s (%s), worker mode: offline\n' "$NMRNET_DOCKER_CONTEXT_INPUT" "$NMRNET_DOCKER_ENDPOINT_INPUT"
+        printf 'Offline worker: '
+    fi
+    printf '%q ' "$image" "${grants[@]}" -- "${app[@]}"; printf '\n'
     exit
 fi
 python3 -I -S -B "$repository_root/make/bootstrap/acquisition/acquisition_tool/source_update.py" verify --source-dir "$repository_root/make/bootstrap/acquisition"
 source "$repository_root/make/bootstrap/acquisition/acquisition_tool/owner.sh"
 run_worker() {
     local worker_status
-    acquisition_set_route "$interface" || return $?
-    acquisition_worker online worker_status "$image" grants app || return $?
+    if [[ $mode == online ]]; then acquisition_set_route "$interface" || return $?; fi
+    acquisition_worker "${worker_options[@]}" "$mode" worker_status "$image" grants app || return $?
     return "$worker_status"
 }
 scope=(--endpoint "$NMRNET_DOCKER_ENDPOINT_INPUT" --bootstrap-image "$bootstrap_image")

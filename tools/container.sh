@@ -74,7 +74,7 @@ begin_lane_run() {
 }
 
 map_worker_owner() {
-    local receipt=$1 description=$2 mapping_status index
+    local receipt=$1 description=$2 mapping_status
     if "$print_command"; then
         worker_uid=MAPPED_UID worker_gid=MAPPED_GID
     else
@@ -93,9 +93,6 @@ map_worker_owner() {
             && cmp -s "$receipt" <(printf '%s:%s\n' "$worker_uid" "$worker_gid") \
             || { printf '%s\n' 'Cannot run contained worker: mapped owner output is invalid.' >&2; exit 2; }
     fi
-    for index in "${!command[@]}"; do
-        if [[ ${command[index]} == --user ]]; then command[index+1]="$worker_uid:$worker_gid"; break; fi
-    done
 }
 
 publish_lane_run() {
@@ -209,6 +206,28 @@ cleanup_launcher() {
     trap 'cancelled=129' HUP
     trap 'cancelled=130' INT
     trap 'cancelled=143' TERM
+    if [[ $native_cancellation != 0 ]]; then status=$native_cancellation; fi
+    if [[ $caller_cancellation != 0 ]]; then status=$caller_cancellation; fi
+    if [[ $cancelled != 0 ]]; then status=$cancelled; fi
+    if [[ $status != 0 && $artifact_run == *.in-progress && -d $artifact_run && ! -L $artifact_run ]] \
+        && "$inference_retirement_confirmed" \
+        && [[ -f $artifact_run/inputs/acquisition-retired && ! -L $artifact_run/inputs/acquisition-retired ]] \
+        && cmp -s -- "$artifact_run/inputs/acquisition-retired" <(printf 'retired\n'); then
+        # The worker is retired. Finish this small host metadata transaction
+        # before honoring further signals, including signals sent to our group.
+        trap '' HUP INT TERM
+        if python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" \
+            fail "$artifact_run" --exit-status "$status"; then
+            artifact_run=${artifact_run%.in-progress}.failed
+        else
+            removal_status=$?
+            printf -v pending_diagnostic '%sFailed-run processing for %s returned status %s; original worker status %s retained.\n' \
+                "$pending_diagnostic" "$artifact_run" "$removal_status" "$status"
+        fi
+        trap 'cancelled=129' HUP
+        trap 'cancelled=130' INT
+        trap 'cancelled=143' TERM
+    fi
     if "$inference_retirement_confirmed"; then
         if [[ -n "$image_input_directory" && -z "$image_run" ]]; then
             if rm -rf -- "$image_input_directory" 2>/dev/null; then image_input_directory=; else
@@ -408,9 +427,6 @@ case "$1" in
         fi
         if [[ "$network" == host ]]; then
             prepare_archive_run
-            command=(bash "$repository_root/tools/acquisition_run.sh")
-            if "$print_command"; then command+=(--print); fi
-            command+=(--retired-receipt "$artifact_run/inputs/acquisition-retired" --image "$image" --)
         else
             if "$print_command"; then docker_client_prepare print || { printf '%s' "$docker_client_diagnostic" >&2; exit 2; }
             elif docker_client_prepare run; then :
@@ -419,11 +435,11 @@ case "$1" in
                 pending_diagnostic+=$docker_client_diagnostic
                 exit "$preparation_status"
             fi
-            command=("${engine[@]}" run --rm --network none)
         fi
-        command+=(--pull never --read-only --env NMRNET_IN_CONTAINER=1)
-        if [[ "$network" != host ]]; then command+=(--user "$caller_uid:$caller_gid"); fi
-        command+=(--cap-drop ALL
+        worker_image=$image
+        worker_app=()
+        worker_grants=(--read-only --env NMRNET_IN_CONTAINER=1)
+        worker_grants+=(--cap-drop ALL
             --security-opt no-new-privileges:true
             --cpus 2 --memory 512m --memory-swap 512m --pids-limit 64
             --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m
@@ -432,14 +448,14 @@ case "$1" in
             # Native cancellation probes retire whole process groups. An init
             # process reaps orphaned descendants; Python as PID 1 would retain
             # zombies until the fixed 64-process budget was exhausted.
-            command+=(--init)
+            worker_grants+=(--init)
         fi
         case "$1" in
             test/unit/provider/api-stage)
                 for directory in tools tests/integration/provider_runtime tests/integration/provider_core; do require_source_directory "$directory"; done
                 source "$repository_root/tools/provider_image.sh"
                 require_provider_image
-                command+=(--init --entrypoint /opt/provider/environment/bin/python --env PYTHONPATH=/fixture
+                worker_grants+=(--init --entrypoint /opt/provider/environment/bin/python --env PYTHONPATH=/fixture
                     --env PROVIDER_CORE_IN_CONTAINER=1 --tmpfs /fixture:rw,nosuid,nodev,noexec,size=16m
                     --mount "type=bind,src=$repository_root/tools/provider_consumer_tests.py,dst=/fixture/support.py,readonly"
                     --mount "type=bind,src=$repository_root/requirements/provider-core-release.json,dst=/fixture/core-release.json,readonly"
@@ -452,8 +468,9 @@ case "$1" in
                     --mount "type=bind,src=$repository_root/tests/integration/provider_runtime/normative/test_stage_api_config.py,dst=/fixture/test_stage_api_config_normative.py,readonly"
                     --mount "type=bind,src=$repository_root/tests/integration/provider_runtime/adversarial/test_stage_api_config.py,dst=/fixture/test_stage_api_config_adversarial.py,readonly"
                     --mount "type=bind,src=$repository_root/tests/integration/provider_runtime/staging_test_ports.py,dst=/fixture/staging_test_ports.py,readonly"
-                    --mount "type=bind,src=$repository_root/tests/integration/provider_core/config_ports.py,dst=/fixture/config_ports.py,readonly"
-                    "$provider_image_id" -I -B /fixture/support.py fixture
+                    --mount "type=bind,src=$repository_root/tests/integration/provider_core/config_ports.py,dst=/fixture/config_ports.py,readonly")
+                worker_image="$provider_image_id"
+                worker_app+=(-I -B /fixture/support.py fixture
                     --release /fixture/core-release.json --pool /wheelhouse --target /fixture --module unittest --
                     -v test_stage_api_config_normative test_stage_api_config_adversarial)
                 ;;
@@ -464,7 +481,7 @@ case "$1" in
                     exit 2
                 }
                 api_test_image=$NMRNET_API_CLIENT_IMAGE_INPUT
-                command+=(--init --entrypoint /usr/local/bin/python --env PYTHONPATH=/fixture
+                worker_grants+=(--init --entrypoint /usr/local/bin/python --env PYTHONPATH=/fixture
                     --mount "type=bind,src=$repository_root/tests/integration/provider_runtime/api_prediction.py,dst=/fixture/api_prediction.py,readonly"
                     --mount "type=bind,src=$repository_root/tests/integration/provider_runtime/normative/test_api_prediction.py,dst=/fixture/test_api_prediction_normative.py,readonly"
                     --mount "type=bind,src=$repository_root/tests/integration/provider_runtime/adversarial/test_api_prediction.py,dst=/fixture/test_api_prediction_adversarial.py,readonly"
@@ -473,33 +490,37 @@ case "$1" in
                     --mount "type=bind,src=$repository_root/tests/fixtures/preparation/smiles.json,dst=/fixture/smiles.json,readonly"
                     --mount "type=bind,src=$repository_root/tests/fixtures/preparation/expected.json,dst=/fixture/expected.json,readonly"
                     --mount "type=bind,src=$repository_root/tests/fixtures/preparation/normative/atom_order.xyz,dst=/fixture/atom_order.xyz,readonly"
-                    --mount "type=bind,src=$repository_root/tools/container_guard.py,dst=/fixture/tools/container_guard.py,readonly"
-                    "$api_test_image" -B -m unittest -v test_api_prediction_normative test_api_prediction_adversarial)
+                    --mount "type=bind,src=$repository_root/tools/container_guard.py,dst=/fixture/tools/container_guard.py,readonly")
+                worker_image="$api_test_image"
+                worker_app+=(-B -m unittest -v test_api_prediction_normative test_api_prediction_adversarial)
                 ;;
             test/unit/provider/image)
-                command+=(--mount "type=bind,src=$repository_root/host,dst=/workspace/host,readonly")
+                worker_grants+=(--mount "type=bind,src=$repository_root/host,dst=/workspace/host,readonly")
                 for directory in tools tests requirements make; do require_source_directory "$directory"; done
                 if [[ ! -f "$repository_root/Makefile" || -L "$repository_root/Makefile" ]]; then
                     printf -v pending_diagnostic '%s\n' 'Cannot check provider image commands: Makefile must be a regular file without a symlink.'
                     exit 2
                 fi
                 checker_image
-                command+=(--init
+                worker_grants+=(--init
                     --mount "type=bind,src=$repository_root/tools,dst=/workspace/tools,readonly"
                     --mount "type=bind,src=$repository_root/tests,dst=/workspace/tests,readonly"
                     --mount "type=bind,src=$repository_root/make,dst=/workspace/make,readonly"
-                    --mount "type=bind,src=$repository_root/Makefile,dst=/workspace/Makefile,readonly"
-                    "$checker_image_id" python3 -B -m unittest -v
+                    --mount "type=bind,src=$repository_root/Makefile,dst=/workspace/Makefile,readonly")
+                worker_image="$checker_image_id"
+                worker_app+=(python3 -B -m unittest -v
                     tests.unit.normative.test_provider_image tests.unit.adversarial.test_provider_image)
                 ;;
             test/integration/provider-runtime)
                 for directory in tools tests/integration/provider_runtime; do require_source_directory "$directory"; done
                 source "$repository_root/tools/provider_image.sh"
                 require_provider_image
-                command+=(--init --entrypoint /opt/provider/environment/bin/python
+                worker_grants+=(--init --entrypoint /opt/provider/environment/bin/python
                     --mount "type=bind,src=$repository_root/tests/integration/provider_runtime,dst=/provider-tests,readonly"
                     --mount "type=bind,src=$repository_root/requirements/provider-core-release.json,dst=/input/provider-core-release.json,readonly"
-                    --workdir /tmp "$provider_image_id" -I -B -m unittest discover -s /provider-tests -p test_runtime.py -v)
+                    --workdir /tmp)
+                worker_image="$provider_image_id"
+                worker_app+=(-I -B -m unittest discover -s /provider-tests -p test_runtime.py -v)
                 ;;
             test/integration/rdkit-worker|test/integration/mol-reader|test/integration/sdf-reader|test/integration/smiles-generator|test/integration/native-smiles-worker|test/integration/native-geometry-worker)
                 for directory in tools tests tests/integration tests/integration/rdkit_runtime requirements; do
@@ -511,7 +532,7 @@ case "$1" in
                 fi
                 source "$repository_root/tools/geometry_image.sh"
                 require_geometry_image
-                command+=(--init
+                worker_grants+=(--init
                     --mount "type=bind,src=$repository_root/tools,dst=/workspace/tools,readonly"
                     --mount "type=bind,src=$repository_root/tests/integration/rdkit_runtime,dst=/native-tests,readonly"
                     --mount "type=bind,src=$repository_root/requirements/preparation.lock,dst=/input/preparation.lock,readonly")
@@ -527,15 +548,17 @@ case "$1" in
                         test/integration/native-geometry-worker) native_suite=geometry_worker ;;
                     esac
                     if [[ "$native_suite" == geometry_worker || "$native_suite" == smiles_worker ]]; then
-                        command+=(--mount "type=bind,src=$repository_root/requirements/provider-core-release.json,dst=/input/provider-core-release.json,readonly"
+                        worker_grants+=(--mount "type=bind,src=$repository_root/requirements/provider-core-release.json,dst=/input/provider-core-release.json,readonly"
                             --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly")
                     fi
-                    command+=(--mount "type=bind,src=$repository_root/nmrnet_provider,dst=/workspace/nmrnet_provider,readonly"
+                    worker_grants+=(--mount "type=bind,src=$repository_root/nmrnet_provider,dst=/workspace/nmrnet_provider,readonly"
                         --mount "type=bind,src=$repository_root/nmrnet_inference,dst=/workspace/nmrnet_inference,readonly"
-                        --mount "type=bind,src=$repository_root/tests/fixtures/preparation,dst=/geometry-fixtures,readonly"
-                        "$geometry_image_id" /opt/rdkit/environment/bin/python -B -m tools.rdkit_runtime_tests "$native_suite")
+                        --mount "type=bind,src=$repository_root/tests/fixtures/preparation,dst=/geometry-fixtures,readonly")
+                worker_image="$geometry_image_id"
+                worker_app+=(/opt/rdkit/environment/bin/python -B -m tools.rdkit_runtime_tests "$native_suite")
                 else
-                    command+=("$geometry_image_id" /opt/rdkit/environment/bin/python -B -m tools.rdkit_runtime_tests runtime)
+                    worker_image="$geometry_image_id"
+                worker_app+=(/opt/rdkit/environment/bin/python -B -m tools.rdkit_runtime_tests runtime)
                 fi
                 ;;
             test/integration/rdkit-runtime)
@@ -547,23 +570,25 @@ case "$1" in
                     exit 2
                 fi
                 checker_image
-                command+=(--init --tmpfs /runtime:rw,nosuid,nodev,exec,size=512m
+                worker_grants+=(--init --tmpfs /runtime:rw,nosuid,nodev,exec,size=512m
                     --mount "type=bind,src=$repository_root/tools,dst=/workspace/tools,readonly"
                     --mount "type=bind,src=$repository_root/tests/integration/rdkit_runtime,dst=/native-tests,readonly"
                     --mount "type=bind,src=$repository_root/requirements/preparation.lock,dst=/input/preparation.lock,readonly"
-                    --mount "type=bind,src=$wheelhouse_directory,dst=/runtime-deps,readonly"
-                    "$checker_image_id" python3 -B -m tools.rdkit_runtime_tests temporary)
+                    --mount "type=bind,src=$wheelhouse_directory,dst=/runtime-deps,readonly")
+                worker_image="$checker_image_id"
+                worker_app+=(python3 -B -m tools.rdkit_runtime_tests temporary)
                 ;;
             test/integration/wheelhouse/acquisition)
                 for directory in tools host tests requirements; do require_source_directory "$directory"; done
                 checker_image
-                command+=(--init
+                worker_grants+=(--init
                     --mount "type=bind,src=$repository_root/tools,dst=/workspace/tools,readonly"
                     --mount "type=bind,src=$repository_root/host,dst=/workspace/host,readonly"
                     --mount "type=bind,src=$repository_root/tests,dst=/workspace/tests,readonly"
                     --mount "type=bind,src=$repository_root/requirements,dst=/input,readonly"
-                    --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly"
-                    "$checker_image_id" python3 -B -m unittest -v tests.integration.shared_acquisition)
+                    --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly")
+                worker_image="$checker_image_id"
+                worker_app+=(python3 -B -m unittest -v tests.integration.shared_acquisition)
                 ;;
             test/unit/packages|test/unit/packages/wheelhouse|test/unit/packages/images)
                 require_source_directory tools
@@ -572,24 +597,25 @@ case "$1" in
                 checker_image
                 package_test_image=$checker_image_id
                 if [[ "$1" == test/unit/packages/images ]]; then
-                    command+=(--mount "type=bind,src=$repository_root/Makefile,dst=/workspace/Makefile,readonly"
+                    worker_grants+=(--mount "type=bind,src=$repository_root/Makefile,dst=/workspace/Makefile,readonly"
                         --mount "type=bind,src=$repository_root/artifacts/release.json,dst=/workspace/artifacts/release.json,readonly"
                         --mount "type=bind,src=$repository_root/repository_checks,dst=/workspace/repository_checks,readonly")
                 fi
                 if [[ "$1" == test/unit/packages/wheelhouse ]]; then
                     require_source_directory requirements
                     require_source_directory containers/packages
-                    command+=(--mount "type=bind,src=$repository_root/requirements,dst=/workspace/requirements,readonly"
+                    worker_grants+=(--mount "type=bind,src=$repository_root/requirements,dst=/workspace/requirements,readonly"
                         --mount "type=bind,src=$repository_root/containers/packages/Dockerfile.lock,dst=/workspace/containers/packages/Dockerfile.lock,readonly")
                 fi
-                command+=(--init
+                worker_grants+=(--init
                     --mount "type=bind,src=$repository_root/tools,dst=/workspace/tools,readonly"
                     --mount "type=bind,src=$repository_root/host,dst=/workspace/host,readonly"
                     --mount "type=bind,src=$repository_root/tests,dst=/workspace/tests,readonly"
-                    --mount "type=bind,src=$repository_root/make,dst=/workspace/make,readonly"
-                    "$package_test_image" python3 -B -m unittest -v)
+                    --mount "type=bind,src=$repository_root/make,dst=/workspace/make,readonly")
+                worker_image="$package_test_image"
+                worker_app+=(python3 -B -m unittest -v)
                 if [[ "$1" == test/unit/packages/images ]]; then
-                    command+=(tests.test_image_retirement tests.test_docker_client tests.test_weights_workflow tests.test_artifacts
+                    worker_app+=(tests.test_image_retirement tests.test_docker_client tests.test_weights_workflow tests.test_artifacts
                         tests.unit.normative.test_provider_prepare tests.unit.adversarial.test_provider_prepare
                         tests.test_launcher
                         tests.test_acquisition_run
@@ -597,7 +623,7 @@ case "$1" in
                         tests.operator.normative.test_build_selection
                         tests.operator.normative.test_runtime_outputs tests.test_acquisition_bootstrap)
                 elif [[ "$1" == test/unit/packages/wheelhouse ]]; then
-                    command+=(tests.test_acquisition_wheelhouse tests.test_acquisition_run
+                    worker_app+=(tests.test_acquisition_wheelhouse tests.test_acquisition_run
                         tests.test_wheelhouse tests.test_wheelhouse_acquire tests.test_wheelhouse_launcher
                         tests.test_checker
                         tests.test_checker_launcher.CheckerLauncherTests.test_actual_operation_deadlines_stop_client_before_checker_teardown
@@ -611,14 +637,14 @@ case "$1" in
                         tests.unit.normative.test_wheelhouse_path tests.unit.adversarial.test_wheelhouse_path
                         tests.unit.normative.test_wheel_pool)
                 else
-                    command+=(tests.test_package_lock tests.test_wheelhouse tests.test_guarded_tooling)
+                    worker_app+=(tests.test_package_lock tests.test_wheelhouse tests.test_guarded_tooling)
                 fi
                 ;;
             test/integration/provider-core|test/integration/provider-core/*)
                 for directory in tools requirements nmrnet_provider nmrnet_inference tests/integration/provider_core; do
                     require_source_directory "$directory"
                 done
-                command+=(--mount "type=bind,src=$repository_root/nmrnet_provider,dst=/consumer/nmrnet_provider,readonly"
+                worker_grants+=(--mount "type=bind,src=$repository_root/nmrnet_provider,dst=/consumer/nmrnet_provider,readonly"
                     --mount "type=bind,src=$repository_root/nmrnet_inference,dst=/consumer/nmrnet_inference,readonly"
                     --mount "type=bind,src=$repository_root/tools,dst=/consumer/tools,readonly"
                     --mount "type=bind,src=$repository_root/tests/integration/provider_core,dst=/consumer-tests,readonly")
@@ -632,12 +658,12 @@ case "$1" in
                             exit 2
                         fi
                     done
-                    command+=(--mount "type=bind,src=$repository_root/tests/fixtures/preparation/normative/mixed_records.xyz,dst=/fixtures/mixed_records.xyz,readonly"
+                    worker_grants+=(--mount "type=bind,src=$repository_root/tests/fixtures/preparation/normative/mixed_records.xyz,dst=/fixtures/mixed_records.xyz,readonly"
                         --mount "type=bind,src=$repository_root/tests/fixtures/preparation/expected.json,dst=/fixtures/expected.json,readonly")
                 fi
                 if [[ "$1" == test/integration/provider-core || "$1" == test/integration/provider-core/lifecycle ]]; then
                     require_source_directory tests/fixtures/preparation
-                    command+=(--mount "type=bind,src=$repository_root/tests/fixtures/preparation,dst=/fixtures/preparation,readonly")
+                    worker_grants+=(--mount "type=bind,src=$repository_root/tests/fixtures/preparation,dst=/fixtures/preparation,readonly")
                 fi
                 if [[ "$1" == test/integration/provider-core || "$1" == test/integration/provider-core/interpreter-ambiguity ]]; then
                     for probe_input in tests/integration/provider_runtime/interpreter_ambiguity.py tests/fixtures/preparation/interpreter_ambiguity.json tests/fixtures/preparation/interpreter_formats.json; do
@@ -647,15 +673,15 @@ case "$1" in
                         fi
                         probe_target=/consumer/${probe_input##*/}
                         if [[ $probe_input == *.json ]]; then probe_target=/fixture/${probe_input##*/}; fi
-                        command+=(--mount "type=bind,src=$repository_root/$probe_input,dst=$probe_target,readonly")
+                        worker_grants+=(--mount "type=bind,src=$repository_root/$probe_input,dst=$probe_target,readonly")
                     done
                 fi
                 if [[ "$1" == test/integration/provider-core/interpreter-ambiguity ]]; then
-                    command+=(--mount "type=bind,src=$repository_root/tests/integration/provider_runtime/binding_inputs.py,dst=/consumer/binding_inputs.py,readonly")
+                    worker_grants+=(--mount "type=bind,src=$repository_root/tests/integration/provider_runtime/binding_inputs.py,dst=/consumer/binding_inputs.py,readonly")
                 fi
                 if [[ "$1" == test/integration/provider-core/compose || "$1" == test/integration/provider-core ]]; then
                     require_source_directory tests/fixtures/scientific_inputs
-                    command+=(--mount "type=bind,src=$repository_root/tests/fixtures/scientific_inputs,dst=/fixture/scientific_inputs,readonly"
+                    worker_grants+=(--mount "type=bind,src=$repository_root/tests/fixtures/scientific_inputs,dst=/fixture/scientific_inputs,readonly"
                         --mount "type=bind,src=$repository_root/tests/integration/provider_runtime/compose_peer.py,dst=/consumer/compose_peer.py,readonly"
                         --mount "type=bind,src=$repository_root/tests/integration/provider_runtime/compose_peer_runtime.py,dst=/consumer/compose_peer_runtime.py,readonly"
                         --mount "type=bind,src=$repository_root/tests/integration/provider_runtime/binding_inputs.py,dst=/consumer/binding_inputs.py,readonly"
@@ -663,67 +689,68 @@ case "$1" in
                         --mount "type=bind,src=$repository_root/artifacts/prediction-cpu-float32.json,dst=/fixture/prediction-cpu-float32.json,readonly")
                 fi
                 checker_image
-                command+=(--init --env PROVIDER_CORE_IN_CONTAINER=1
+                worker_grants+=(--init --env PROVIDER_CORE_IN_CONTAINER=1
                     --tmpfs /runtime:rw,nosuid,nodev,exec,size=128m
                     --mount "type=bind,src=$repository_root/tools,dst=/workspace/tools,readonly"
                     --mount "type=bind,src=$repository_root/requirements/provider-core-install.lock,dst=/input/provider-core-install.lock,readonly"
                     --mount "type=bind,src=$repository_root/requirements/nmr-input-install.lock,dst=/consumer/requirements/nmr-input-install.lock,readonly"
                     --mount "type=bind,src=$repository_root/requirements/provider-core-release.json,dst=/input/provider-core-release.json,readonly"
-                    --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly"
-                    "$checker_image_id" python3 -B -m tools.provider_test_environment integration)
+                    --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly")
+                worker_image="$checker_image_id"
+                worker_app+=(python3 -B -m tools.provider_test_environment integration)
                 if [[ "$1" == test/integration/provider-core/uploads ]]; then
-                    command+=(test_nmrnet_upload_session.py test_upload_preparation.py test_nmrnet_upload_preparation.py)
+                    worker_app+=(test_nmrnet_upload_session.py test_upload_preparation.py test_nmrnet_upload_preparation.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/smiles ]]; then
-                    command+=('test_nmrnet_smiles_*.py')
+                    worker_app+=('test_nmrnet_smiles_*.py')
                 fi
                 if [[ "$1" == test/integration/provider-core/pasted ]]; then
-                    command+=(test_nmrnet_pasted.py)
+                    worker_app+=(test_nmrnet_pasted.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/interpreter ]]; then
-                    command+=(test_nmrnet_interpreter.py test_nmrnet_interpreter_preparation.py)
+                    worker_app+=(test_nmrnet_interpreter.py test_nmrnet_interpreter_preparation.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/output ]]; then
-                    command+=(test_nmrnet_session.py test_nmrnet_prediction_recovery.py)
+                    worker_app+=(test_nmrnet_session.py test_nmrnet_prediction_recovery.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/native-factory ]]; then
-                    command+=(test_nmrnet_source_call.py)
+                    worker_app+=(test_nmrnet_source_call.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/config ]]; then
-                    command+=(test_nmrnet_config.py)
+                    worker_app+=(test_nmrnet_config.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/compose ]]; then
-                    command+=(test_compose_scientific_inputs.py)
+                    worker_app+=(test_compose_scientific_inputs.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/runtime ]]; then
-                    command+=(test_nmrnet_runtime.py)
+                    worker_app+=(test_nmrnet_runtime.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/admission ]]; then
-                    command+=(test_nmrnet_job_service.py)
+                    worker_app+=(test_nmrnet_job_service.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/service ]]; then
-                    command+=(test_nmrnet_job_service.py)
+                    worker_app+=(test_nmrnet_job_service.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/recovery ]]; then
-                    command+=(test_nmrnet_reference_lifecycle.py test_nmrnet_prediction_recovery.py test_nmrnet_prediction_contribution.py)
+                    worker_app+=(test_nmrnet_reference_lifecycle.py test_nmrnet_prediction_recovery.py test_nmrnet_prediction_contribution.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/interpreter-ambiguity ]]; then
-                    command+=(test_nmrnet_interpreter_ambiguity.py)
+                    worker_app+=(test_nmrnet_interpreter_ambiguity.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/process ]]; then
-                    command+=(test_nmrnet_process.py test_nmrnet_reports.py)
+                    worker_app+=(test_nmrnet_process.py test_nmrnet_reports.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/lifecycle ]]; then
-                    command+=('test_nmrnet_*_lifecycle.py')
+                    worker_app+=('test_nmrnet_*_lifecycle.py')
                 fi
                 if [[ "$1" == test/integration/provider-core/runner ]]; then
-                    command+=(test_nmrnet_source_call.py)
+                    worker_app+=(test_nmrnet_source_call.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/prepared-identity ]]; then
-                    command+=(test_nmrnet_session.py test_nmrnet_prediction_recovery.py)
+                    worker_app+=(test_nmrnet_session.py test_nmrnet_prediction_recovery.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/delivery ]]; then
-                    command+=(test_nmrnet_job_service.py)
+                    worker_app+=(test_nmrnet_job_service.py)
                 fi
                 ;;
             test/unit/provider/result|\
@@ -740,18 +767,18 @@ case "$1" in
                         printf -v pending_diagnostic '%s\n' 'Cannot run provider unit checks: Makefile and the released provider-core install lock must be regular files without symlinks.'
                         exit 2
                     fi
-                    command+=(--mount "type=bind,src=$repository_root/Makefile,dst=/workspace/Makefile,readonly")
+                    worker_grants+=(--mount "type=bind,src=$repository_root/Makefile,dst=/workspace/Makefile,readonly")
                 fi
                 unit_tests=(discover -s tests)
                 if [[ "$1" == test ]]; then
-                    command+=(--mount "type=bind,src=$repository_root/containers/packages/Dockerfile.lock,dst=/workspace/containers/packages/Dockerfile.lock,readonly")
+                    worker_grants+=(--mount "type=bind,src=$repository_root/containers/packages/Dockerfile.lock,dst=/workspace/containers/packages/Dockerfile.lock,readonly")
                 fi
                 if [[ "$1" == test/unit/smiles-worker ]]; then
                     unit_tests=(-v tests.test_provider_geometry_worker.SmilesContributionTests)
                 fi
                 if [[ "$1" == test || "$1" == test/unit/provider ]]; then
                     require_source_directory requirements
-                    command+=(--mount "type=bind,src=$repository_root/requirements,dst=/workspace/requirements,readonly")
+                    worker_grants+=(--mount "type=bind,src=$repository_root/requirements,dst=/workspace/requirements,readonly")
                 fi
                 if [[ "$1" == test/unit/prediction-input ]]; then
                     unit_tests=(-v tests.test_prediction_input tests.test_provider_input)
@@ -761,7 +788,7 @@ case "$1" in
                 fi
                 checker_image
                 unit_image=$checker_image_id
-                command+=(--mount "type=bind,src=$repository_root/tools,dst=/workspace/tools,readonly"
+                worker_grants+=(--mount "type=bind,src=$repository_root/tools,dst=/workspace/tools,readonly"
                     --mount "type=bind,src=$repository_root/tests,dst=/workspace/tests,readonly"
                     --mount "type=bind,src=$repository_root/host,dst=/workspace/host,readonly"
                     --mount "type=bind,src=$repository_root/make,dst=/workspace/make,readonly"
@@ -774,38 +801,39 @@ case "$1" in
                     --mount "type=bind,src=$repository_root/tools,dst=/consumer/tools,readonly"
                     --mount "type=bind,src=$repository_root/requirements/provider-core-install.lock,dst=/input/provider-core-install.lock,readonly"
                     --mount "type=bind,src=$repository_root/requirements/nmr-input-install.lock,dst=/consumer/requirements/nmr-input-install.lock,readonly"
-                    --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly"
-                    "$unit_image" python3 -B -m tools.provider_test_environment unit "${unit_tests[@]}")
+                    --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly")
+                worker_image="$unit_image"
+                worker_app+=(python3 -B -m tools.provider_test_environment unit "${unit_tests[@]}")
                 if [[ "$1" == test ]]; then
-                    command+=(-v)
+                    worker_app+=(-v)
                 elif [[ "$1" == test/unit/smiles-protocol ]]; then
-                    command+=(-p test_smiles_protocol.py -v)
+                    worker_app+=(-p test_smiles_protocol.py -v)
                 elif [[ "$1" == test/unit/smiles-worker ]]; then
                     : # The typed contribution case is selected above; SDK owns worker transport.
                 elif [[ "$1" == test/unit/provider ]]; then
-                    command+=(-p "test_provider_*.py" -v)
+                    worker_app+=(-p "test_provider_*.py" -v)
                 elif [[ "$1" == test/unit/provider/pdb || "$1" == test/unit/provider/mol2 ]]; then
-                    command+=(-p "test_provider_${1##*/}.py" -v)
+                    worker_app+=(-p "test_provider_${1##*/}.py" -v)
                 elif [[ "$1" == test/unit/provider/host ]]; then
-                    command+=(-p test_provider_host.py -v)
+                    worker_app+=(-p test_provider_host.py -v)
                 elif [[ "$1" == test/unit/provider/result ]]; then
-                    command+=(-p 'test_provider_*result*.py' -v)
+                    worker_app+=(-p 'test_provider_*result*.py' -v)
                 elif [[ "$1" == test/unit/provider/worker-startup ]]; then
-                    command+=(-p test_worker_main.py -v)
+                    worker_app+=(-p test_worker_main.py -v)
                 elif [[ "$1" == test/unit/provider-geometry-worker ]]; then
-                    command+=(-p 'test_provider_geometry*.py' -v)
+                    worker_app+=(-p 'test_provider_geometry*.py' -v)
                 elif [[ "$1" == test/unit/bond-distances ]]; then
-                    command+=(-p test_bond_distances.py -v)
+                    worker_app+=(-p test_bond_distances.py -v)
                 elif [[ "$1" == test/unit/prediction-input ]]; then
                     : # Shared source admission and strict model input remain one focused lane.
                 elif [[ "$1" == test/unit/baseline-prepare ]]; then
-                    command+=(-p test_baseline_prepare.py -v)
+                    worker_app+=(-p test_baseline_prepare.py -v)
                 elif [[ "$1" == test/unit/baseline-launcher ]]; then
                     : # Launcher admission and client lifecycle share this focused lane.
                 elif [[ "$1" == test/unit/baseline-model ]]; then
-                    command+=(-p test_baseline_model.py -v)
+                    worker_app+=(-p test_baseline_model.py -v)
                 else
-                    command+=(-p test_baseline_run.py -v)
+                    worker_app+=(-p test_baseline_run.py -v)
                 fi
                 ;;
             test/repository|test/repository/acquisition|test/repository/native-images|test/repository/wheelhouse|test/repository/provider|test/repository/documentation|test/repository/operator-inputs|test/repository/no-default|test/repository/lint)
@@ -817,7 +845,7 @@ case "$1" in
                 for package in nmrnet_inference nmrnet_provider; do
                     if [[ -e "$repository_root/$package" || -L "$repository_root/$package" ]]; then
                         require_source_directory "$package"
-                        command+=(--mount "type=bind,src=$repository_root/$package,dst=/workspace/$package,readonly")
+                        worker_grants+=(--mount "type=bind,src=$repository_root/$package,dst=/workspace/$package,readonly")
                     fi
                 done
                 if [[ ! -f "$repository_root/Makefile" || -L "$repository_root/Makefile" ]]; then
@@ -866,7 +894,7 @@ case "$1" in
                         || { printf '%s\n' 'Cannot run repository checks: module Git directory is invalid.' >&2; exit 2; }
                 fi
                 map_worker_owner "$check_input_directory/mapped-owner" 'repository checker owner mapping'
-                command+=(--mount "type=bind,src=$repository_root/tools,dst=/workspace/tools,readonly"
+                worker_grants+=(--mount "type=bind,src=$repository_root/tools,dst=/workspace/tools,readonly"
                     --mount "type=bind,src=$repository_root/repository_checks,dst=/workspace/repository_checks,readonly"
                     --mount "type=bind,src=$repository_root/Makefile,dst=/workspace/Makefile,readonly"
                     --mount "type=bind,src=$check_input_directory/root-entries,dst=/repository-source-inventory/root-entries,readonly"
@@ -881,10 +909,10 @@ case "$1" in
                             printf -v pending_diagnostic '%sCannot check repository source: public input must be a regular file or directory without a symlink: %s\n' "$pending_diagnostic" "$source_input"
                             exit 2
                         fi
-                        command+=(--mount "type=bind,src=$repository_root/$source_input,dst=/workspace/$source_input,readonly")
+                        worker_grants+=(--mount "type=bind,src=$repository_root/$source_input,dst=/workspace/$source_input,readonly")
                     fi
                 done
-                command+=(--mount "type=bind,src=$check_input_directory/module-pointer,dst=/workspace/NMRNetplusplus/.git,readonly")
+                worker_grants+=(--mount "type=bind,src=$check_input_directory/module-pointer,dst=/workspace/NMRNetplusplus/.git,readonly")
                 # These roots include host-local inputs. Grant only tracked
                 # definitions, never ignored execution metadata or private files.
                 if [[ -d "$repository_root/config" || -d "$repository_root/deployments" ]]; then
@@ -899,7 +927,7 @@ case "$1" in
                             printf -v pending_diagnostic '%s\n' 'Cannot check public configuration: tracked inputs must be regular files without links or mount delimiters.'
                             exit 2
                         fi
-                        command+=(--mount "type=bind,src=$repository_root/$source_input,dst=/workspace/$source_input,readonly")
+                        worker_grants+=(--mount "type=bind,src=$repository_root/$source_input,dst=/workspace/$source_input,readonly")
                     done <<< "$public_configuration"
                 fi
                 # Git ignores safe.directory in local config. A contained global
@@ -954,31 +982,31 @@ case "$1" in
                         repository_checks.quality.test_tuple_generator_posture
                         tests.test_provider_consumer_launcher)
                 fi
-                command+=(--env HOME=/tmp/checker-home "$checker_image_id" bash -eu -c
+                worker_grants+=(--env HOME=/tmp/checker-home)
+                worker_image="$checker_image_id"
+                worker_app+=(bash -eu -c
                     'mkdir -m 700 /tmp/checker-home; printf "%s\n" "[safe]" "directory = /workspace" "directory = /workspace/NMRNetplusplus" > /tmp/checker-home/.gitconfig; exec python3 -B -m "$@"'
                     bash "$repository_module" "${repository_tests[@]}")
                 ;;
             download|check|inspect|extract)
                 if [[ $network != host ]]; then
                     prepare_archive_run
-                    map_worker_owner "$artifact_run/inputs/mapped-owner" 'archive worker owner mapping'
                 fi
                 archive_mount="type=bind,src=$repository_root/data/archives,dst=/downloads"
                 if [[ "$1" != download ]]; then archive_mount+=,readonly; fi
                 # Module launch keeps the artifact owner and shared guard in one namespace.
-                command+=(--mount "type=bind,src=$artifact_run/inputs/tools/artifacts.py,dst=/workspace/tools/artifacts.py,readonly"
+                worker_grants+=(--mount "type=bind,src=$artifact_run/inputs/tools/artifacts.py,dst=/workspace/tools/artifacts.py,readonly"
                     --mount "type=bind,src=$artifact_run/inputs/tools/container_guard.py,dst=/workspace/tools/container_guard.py,readonly"
                     --mount "type=bind,src=$artifact_run/inputs/artifacts/release.json,dst=/inputs/release.json,readonly"
                     --mount "$archive_mount")
                 if [[ "$1" == extract ]]; then
-                    command+=(--mount "type=bind,src=$artifact_run/inputs/artifacts/${archive%.zip}.selection.json,dst=/inputs/selection.json,readonly"
+                    worker_grants+=(--mount "type=bind,src=$artifact_run/inputs/artifacts/${archive%.zip}.selection.json,dst=/inputs/selection.json,readonly"
                         --mount "type=bind,src=$repository_root/data/prepared,dst=/prepared")
                 fi
-                if [[ "$network" == host ]]; then command+=(--); else command+=("$image"); fi
-                command+=(python3 -B -m tools.artifacts "$1"
+                worker_app+=(python3 -B -m tools.artifacts "$1"
                     --declaration /inputs/release.json --directory /downloads --name "$archive")
                 if [[ "$1" == extract ]]; then
-                    command+=(--selection /inputs/selection.json --output "/prepared/${archive%.zip}")
+                    worker_app+=(--selection /inputs/selection.json --output "/prepared/${archive%.zip}")
                 fi
                 ;;
             probe)
@@ -993,10 +1021,11 @@ case "$1" in
                     fi
                 fi
                 map_worker_owner "$artifact_run/inputs/mapped-owner" 'probe owner mapping'
-                command+=(--mount "type=bind,src=$repository_root/tools/probe.py,dst=/workspace/tools/probe.py,readonly"
+                worker_grants+=(--mount "type=bind,src=$repository_root/tools/probe.py,dst=/workspace/tools/probe.py,readonly"
                     --mount "type=bind,src=$repository_root/tools/container_guard.py,dst=/workspace/tools/container_guard.py,readonly"
-                    --mount "type=bind,src=$probe_directory,dst=/output"
-                    "$image" python3 -B -m tools.probe "$worker_uid" "$worker_gid")
+                    --mount "type=bind,src=$probe_directory,dst=/output")
+                worker_image="$image"
+                worker_app+=(python3 -B -m tools.probe "$worker_uid" "$worker_gid")
                 ;;
         esac
         ;;
@@ -1006,49 +1035,41 @@ case "$1" in
         ;;
 esac
 
+if [[ -z $artifact_run ]]; then begin_lane_run test; fi
+command=(bash "$repository_root/tools/acquisition_run.sh")
+if [[ $network != host ]]; then command+=(--offline); fi
+case $lane in
+    test/repository*) ;;
+    test|test/*) command+=(--container-user "$caller_uid:$caller_gid") ;;
+esac
+if "$print_command"; then command+=(--print); fi
+command+=(--retired-receipt "$artifact_run/inputs/acquisition-retired" --image "$worker_image" --
+    "${worker_grants[@]}" -- "${worker_app[@]}")
+
 if "$print_command"; then
-    if [[ "$1" == download ]]; then
+    if [[ $network == host ]]; then
         "${command[@]}"
     else
         printf '%q ' "${command[@]}"
         printf '\n'
     fi
 else
-    if [[ "$1" == download ]]; then
-        # Join the acquisition controller without imposing a competing deadline.
-        # Its SDK receipt, not the local process exit alone, proves settlement.
-        if controller_native 'archive acquisition' untimed stdio "${command[@]}" \
-            > "$artifact_run/logs/artifacts.log" 2>&1; then native_status=0; else native_status=$?; fi
-        pending_diagnostic+=$inference_diagnostic
-        if "$inference_retirement_confirmed" && [[ $inference_cancellation_status == 0 && $caller_cancellation == 0 \
-            && -f $artifact_run/inputs/acquisition-retired && ! -L $artifact_run/inputs/acquisition-retired ]] \
-            && cmp -s -- "$artifact_run/inputs/acquisition-retired" <(printf 'retired\n'); then
-            if [[ $native_status == 0 ]]; then
-                publish_archive_run
-            else
-                python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" \
-                    fail "$artifact_run" --exit-status "$native_status"
-            fi
-        elif [[ $native_status == 0 ]]; then
-            printf -v pending_diagnostic '%sArchive acquisition retirement is unconfirmed; retain %s.\n' \
-                "$pending_diagnostic" "$artifact_run"
-            native_status=2
-        fi
-        exit "$native_status"
-    fi
-    # The shared owner supplies the launcher's original-signal/two-second
-    # contract. There is no second ready/release/status or PID authority here.
-    if [[ $lane == check || $lane == inspect || $lane == extract ]]; then
-        if container_native 'archive verification or extraction' untimed stdio "${command[@]}" \
+    if [[ $lane == download || $lane == check || $lane == inspect || $lane == extract ]]; then
+        if controller_native 'archive worker' untimed stdio "${command[@]}" \
             > "$artifact_run/logs/artifacts.log" 2>&1; then native_status=0; else native_status=$?; fi
     else
-        if container_native 'contained lane' untimed stdio "${command[@]}"; then native_status=0; else native_status=$?; fi
+        if controller_native 'contained worker' untimed stdio "${command[@]}"; then native_status=0; else native_status=$?; fi
     fi
     pending_diagnostic+=$inference_diagnostic
-    if ! "$inference_retirement_confirmed" || [[ $inference_cancellation_status != 0 || $native_status != 0 ]]; then
+    if ! "$inference_retirement_confirmed" || [[ ! -f $artifact_run/inputs/acquisition-retired \
+        || -L $artifact_run/inputs/acquisition-retired ]] \
+        || ! cmp -s -- "$artifact_run/inputs/acquisition-retired" <(printf 'retired\n'); then
+        printf -v pending_diagnostic '%sWorker retirement is unconfirmed; retained run: %s.\n' "$pending_diagnostic" "$artifact_run"
+        if [[ $native_status == 0 ]]; then native_status=2; fi
         exit "$native_status"
     fi
-    if [[ $lane == check || $lane == inspect || $lane == extract ]]; then
+    if [[ $native_status != 0 ]]; then exit "$native_status"; fi
+    if [[ $lane == download || $lane == check || $lane == inspect || $lane == extract ]]; then
         publish_archive_run
         exit 0
     fi

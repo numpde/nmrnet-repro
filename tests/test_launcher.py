@@ -15,6 +15,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.fixtures.acquisition import write_worker_adapter
 from tests.fixtures.image_outputs import publish_image
 
 
@@ -64,7 +65,8 @@ class LauncherTests(unittest.TestCase):
         arguments = shlex.split(result.stdout)
 
         self.assertIn("--init", arguments)
-        self.assertEqual("none", arguments[arguments.index("--network") + 1])
+        self.assertIn("--offline", arguments)
+        self.assertNotIn("--network", arguments)
         self.assertIn("--read-only", arguments)
         mounts = [arguments[index + 1] for (index, value) in enumerate(arguments) if value == "--mount"]
 
@@ -79,7 +81,8 @@ class LauncherTests(unittest.TestCase):
         arguments = shlex.split(result.stdout)
 
         self.assertIn("--init", arguments)
-        self.assertEqual("none", arguments[arguments.index("--network") + 1])
+        self.assertIn("--offline", arguments)
+        self.assertNotIn("--network", arguments)
         self.assertEqual(["-p", "test_worker_main.py", "-v"], arguments[-3:])
 
     def command(self, lane, archive=None):
@@ -132,7 +135,8 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, msg=result.stderr)
         arguments = shlex.split(result.stdout)
 
-        self.assertEqual("none", arguments[arguments.index("--network") + 1])
+        self.assertIn("--offline", arguments)
+        self.assertNotIn("--network", arguments)
         self.assertIn("--read-only", arguments)
         self.assertIn("no-new-privileges:true", arguments)
         self.assertIn("NMRNET_IN_CONTAINER=1", arguments)
@@ -181,6 +185,7 @@ class LauncherTests(unittest.TestCase):
         (checkout / "requirements/nmr-input-install.lock").write_text("fixture input lock\n")
         (checkout / "Makefile").write_text("help:\n")
         (checkout / "tools/container.sh").write_bytes(Path("tools/container.sh").read_bytes())
+        write_worker_adapter(checkout)
         (checkout / "tools/wheelhouse_path.sh").write_bytes(Path("tools/wheelhouse_path.sh").read_bytes())
         (checkout / "tools/docker_client.sh").write_bytes(Path("tools/docker_client.sh").read_bytes())
         (checkout / "make/bootstrap/acquisition/tools/inference_native.sh").parent.mkdir(parents=True, exist_ok=True)
@@ -281,7 +286,8 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
         arguments = shlex.split(result.stdout)
 
         self.assertEqual(["-p", "test_provider_*.py", "-v"], arguments[-3:])
-        self.assertEqual("none", arguments[arguments.index("--network") + 1])
+        self.assertIn("--offline", arguments)
+        self.assertNotIn("--network", arguments)
         self.assertIn("--read-only", arguments)
         mounts = [arguments[index + 1] for (index, value) in enumerate(arguments) if value == "--mount"]
 
@@ -329,7 +335,8 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
         arguments = shlex.split(result.stdout)
 
         self.assertEqual(["-p", "test_provider_geometry*.py", "-v"], arguments[-3:])
-        self.assertEqual("none", arguments[arguments.index("--network") + 1])
+        self.assertIn("--offline", arguments)
+        self.assertNotIn("--network", arguments)
         self.assertIn("--init", arguments)
         self.assertIn("--read-only", arguments)
         mounts = [arguments[i + 1] for (i, value) in enumerate(arguments) if value == "--mount"]
@@ -378,7 +385,8 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
                 arguments = shlex.split(result.stdout)
 
                 self.assertEqual(["-p", f"test_provider_{source_format}.py", "-v"], arguments[-3:])
-                self.assertEqual("none", arguments[arguments.index("--network") + 1])
+                self.assertIn("--offline", arguments)
+                self.assertNotIn("--network", arguments)
                 self.assertIn("--read-only", arguments)
                 mounts = [arguments[i + 1] for (i, argument) in enumerate(arguments) if argument == "--mount"]
 
@@ -599,8 +607,10 @@ while :; do sleep 0.1; done
 
     def test_local_capture_failure_settles_without_dispatching_a_worker(self):
         with tempfile.TemporaryDirectory() as temporary:
-            checkout, environment = self.checker_checkout(temporary)
+            (checkout, environment) = self.checker_checkout(temporary)
+
             publish_image(checkout, "checker", "sha256:" + "a" * 64, "unix:///var/run/docker.sock")
+
             (checkout / "tools/check_git_inputs.sh").write_text(
                 '#!/bin/bash\n'
                 'mkdir -p -- "$2"\n'
@@ -621,10 +631,33 @@ while :; do sleep 0.1; done
             self.assertEqual(1, len((checkout / "engine-log").read_text().splitlines()))
             self.assertEqual([], list((checkout / "tmp").glob("*_test.in-progress")))
             runs = list((checkout / "tmp").glob("*_test.failed"))
+
             self.assertEqual(1, len(runs))
             self.assertEqual(17, json.loads((runs[0] / "result.json").read_text())["exit_status"])
             self.assertEqual("captured before failure\n", (runs[0] / "inputs/repository/git/partial").read_text())
             self.assertFalse((runs[0] / "inputs/repository/mapped-owner").exists())
+
+    def test_cancellation_after_controller_join_settles_only_confirmed_worker(self):
+        for receipt, suffix in (("retired", ".failed"), ("unconfirmed", ".in-progress")):
+            with self.subTest(receipt=receipt), tempfile.TemporaryDirectory() as temporary:
+                checkout, environment = self.checker_checkout(temporary, run_status=0)
+                publish_image(checkout, "checker", "sha256:" + "a" * 64, "unix:///var/run/docker.sock")
+                (checkout / "bin/cmp").symlink_to(Path(__file__).resolve())
+                marker = checkout / "signal-sent"
+                environment.update(FAKE_RETIREMENT_TEXT=receipt, RETIREMENT_SIGNAL_MARKER=str(marker))
+                result = subprocess.run(
+                    ["bash", str(checkout / "tools/container.sh"), "test/repository"],
+                    env=environment, capture_output=True, text=True, timeout=10, check=False,
+                )
+                self.assertEqual(143, result.returncode, msg=result.stderr)
+                self.assertTrue(marker.is_file())
+                runs = list((checkout / "tmp").glob("*_test*"))
+                self.assertEqual(1, len(runs))
+                self.assertTrue(runs[0].name.endswith(suffix), msg=str(runs))
+                self.assertEqual(receipt + "\n", (runs[0] / "inputs/acquisition-retired").read_text())
+                self.assertTrue((runs[0] / "inputs/repository/root-entries").is_file())
+                if receipt == "retired":
+                    self.assertEqual(143, json.loads((runs[0] / "result.json").read_text())["exit_status"])
 
     def test_repository_failure_keeps_status_and_retains_captured_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -647,11 +680,11 @@ while :; do sleep 0.1; done
             self.assertEqual(2, len(invocations))
             self.assertIn(image + " bash -eu -c", invocations[-1])
             self.assertEqual({checkout / ".work/wheelhouse"}, set((checkout / ".work").iterdir()))
-            runs = list((checkout / "tmp").glob("*_test.in-progress"))
+            runs = list((checkout / "tmp").glob("*_test.failed"))
 
             self.assertEqual(1, len(runs))
             self.assertTrue((runs[0] / "inputs/repository/root-entries").is_file())
-            self.assertFalse((runs[0] / "result.json").exists())
+            self.assertEqual(19, json.loads((runs[0] / "result.json").read_text())["exit_status"])
 
     def test_repository_worker_requires_declared_status_despite_ambient_success(self):
         with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {"FAKE_RUN_STATUS": "0"}):
@@ -853,8 +886,6 @@ while :; do sleep 0.1; done
 
         self.assertEqual(
             [
-                "--pull",
-                "never",
                 "--read-only",
                 "--env",
                 "NMRNET_IN_CONTAINER=1",
@@ -875,12 +906,12 @@ while :; do sleep 0.1; done
                 "--workdir",
                 "/workspace",
             ],
-            arguments[1:22],
+            arguments[1:20],
         )
 
         self.assertNotIn("--network", arguments)
         self.assertNotIn("--user", arguments)
-        self.assertEqual(30, arguments.index("--"))
+        self.assertEqual(28, arguments.index("--"))
 
         self.assertEqual(
             [
@@ -947,6 +978,7 @@ while :; do sleep 0.1; done
 
             (checkout / "tools").mkdir(exist_ok=True)
             (checkout / "tools/container.sh").write_bytes(Path("tools/container.sh").read_bytes())
+
             (checkout / "tools/docker_client.sh").write_bytes(Path("tools/docker_client.sh").read_bytes())
             (checkout / "tools/docker.sh").write_bytes(Path("tools/docker.sh").read_bytes())
 
@@ -985,7 +1017,8 @@ while :; do sleep 0.1; done
             self.assertEqual(0, result.returncode, msg=result.stderr)
             arguments = shlex.split(result.stdout)
 
-            self.assertEqual("none", arguments[arguments.index("--network") + 1])
+            self.assertIn("--offline", arguments)
+            self.assertNotIn("--network", arguments)
             mounts = [arguments[i + 1] for (i, item) in enumerate(arguments) if item == "--mount"]
 
             self.assertEqual(4, len(mounts))
@@ -1009,6 +1042,7 @@ while :; do sleep 0.1; done
 
             (checkout / "tools").mkdir()
             (checkout / "tools/container.sh").write_bytes(Path("tools/container.sh").read_bytes())
+
             (checkout / "tools/docker_client.sh").write_bytes(Path("tools/docker_client.sh").read_bytes())
             (checkout / "tools/docker.sh").write_bytes(Path("tools/docker.sh").read_bytes())
 
@@ -1052,6 +1086,7 @@ while :; do sleep 0.1; done
 
             (checkout / "tools").mkdir(exist_ok=True)
             (checkout / "tools/container.sh").write_bytes(Path("tools/container.sh").read_bytes())
+
             (checkout / "tools/docker_client.sh").write_bytes(Path("tools/docker_client.sh").read_bytes())
             (checkout / "tools/docker.sh").write_bytes(Path("tools/docker.sh").read_bytes())
             (checkout / "data/archives").mkdir(parents=True)
@@ -1087,7 +1122,8 @@ while :; do sleep 0.1; done
             self.assertEqual(0, result.returncode, msg=result.stderr)
             arguments = shlex.split(result.stdout)
 
-            self.assertEqual("none", arguments[arguments.index("--network") + 1])
+            self.assertIn("--offline", arguments)
+            self.assertNotIn("--network", arguments)
             mounts = [arguments[i + 1] for (i, item) in enumerate(arguments) if item == "--mount"]
 
             self.assertEqual(6, len(mounts))
@@ -1124,7 +1160,15 @@ while :; do sleep 0.1; done
 
 
 if __name__ == "__main__":
-    if Path(sys.argv[0]).name == "docker":
+    if Path(sys.argv[0]).name == "cmp":
+        marker = Path(os.environ["RETIREMENT_SIGNAL_MARKER"])
+        if any(argument.endswith("/inputs/acquisition-retired") for argument in sys.argv[1:]) and not marker.exists():
+            result = subprocess.run(["/usr/bin/cmp", *sys.argv[1:]], close_fds=False, check=False)
+            marker.write_text("signal after controller join\n")
+            os.kill(os.getppid(), signal.SIGTERM)
+            raise SystemExit(result.returncode)
+        os.execv("/usr/bin/cmp", ["cmp", *sys.argv[1:]])
+    elif Path(sys.argv[0]).name == "docker":
         from tools.container_guard import require_container
 
         require_container()
