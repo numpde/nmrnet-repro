@@ -19,7 +19,7 @@ fi
 readonly lane=$1
 
 source "$repository_root/tools/docker_client.sh"
-source "$repository_root/tools/inference_native.sh"
+source "$repository_root/make/bootstrap/acquisition/tools/inference_native.sh"
 next_actions=
 
 prepare_directory() {

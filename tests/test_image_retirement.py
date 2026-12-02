@@ -39,7 +39,7 @@ class ImageRetirementTests(unittest.TestCase):
 }
 docker_client_cleanup() { :; }
 """)
-        (tools / "inference_native.sh").write_text("""inference_native() {
+        (self.root / "make/bootstrap/acquisition/tools/inference_native.sh").write_text("""inference_native() {
     shift 3
     "$@"
 }

@@ -23,7 +23,7 @@ if [[ "$repository_root" == *','* || "$repository_root" == *$'\n'* || "$reposito
     printf '%s\n' 'Repository path cannot contain commas or line breaks in Docker bind mounts.' >&2
     exit 2
 fi
-source "$repository_root/tools/inference_native.sh"
+source "$repository_root/make/bootstrap/acquisition/tools/inference_native.sh"
 source "$repository_root/tools/docker_client.sh"
 docker_client_directory=
 # Native presentation is returned separately from retirement/cancellation facts.
@@ -144,7 +144,7 @@ else
         tool_sources+=(tools/baseline_model.py)
         # Record the host grant/lifecycle owners with the mounted Python sources
         # in the portable fixture observation; these scripts are not run inside.
-        tool_sources+=(tools/baseline.sh tools/inference_native.sh tools/docker_client.sh tools/git_metadata.sh)
+        tool_sources+=(tools/baseline.sh make/bootstrap/acquisition/tools/inference_native.sh tools/docker_client.sh tools/git_metadata.sh)
         directories+=(.work/prepared .work/prepared/checkpoints .work/prepared/weight)
         declarations+=(release.json checkpoints.selection.json weight.selection.json prediction-models.json)
         inputs+=(.work/prepared/checkpoints/provenance.json .work/prepared/weight/provenance.json)

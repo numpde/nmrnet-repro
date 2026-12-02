@@ -8,7 +8,7 @@ repository_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 source "$repository_root/tools/image_lifecycle.sh"
 image_lifecycle_lock exclusive
 source "$repository_root/tools/docker_client.sh"
-source "$repository_root/tools/inference_native.sh"
+source "$repository_root/make/bootstrap/acquisition/tools/inference_native.sh"
 docker_client_directory= scratch= inference_diagnostic=
 inference_retirement_confirmed=true inference_cancellation_status=0
 removed=0

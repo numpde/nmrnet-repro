@@ -186,7 +186,8 @@ class ConventionDetectionTests(unittest.TestCase):
             launcher = root / "tools/container.sh"
             launcher.write_bytes((ROOT / "tools/container.sh").read_bytes())
             (root / "tools/docker_client.sh").write_bytes((ROOT / "tools/docker_client.sh").read_bytes())
-            (root / "tools/inference_native.sh").write_bytes((ROOT / "tools/inference_native.sh").read_bytes())
+            (root / "make/bootstrap/acquisition/tools/inference_native.sh").parent.mkdir(parents=True, exist_ok=True)
+            (root / "make/bootstrap/acquisition/tools/inference_native.sh").write_bytes((ROOT / "make/bootstrap/acquisition/tools/inference_native.sh").read_bytes())
             (root / "repository_checks").mkdir()
             (root / "Makefile").write_text("help:\n")
             public_directories = {

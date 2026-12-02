@@ -181,7 +181,7 @@ class BaselineClientTests(unittest.TestCase):
                             self.stop_client(process)
 
     def test_unknown_inspect_anchor_retains_config_and_stops_before_run(self):
-        helper = self.root / "tools/inference_native.sh"
+        helper = self.root / "make/bootstrap/acquisition/tools/inference_native.sh"
         source = helper.read_text()
         capture = "        drain=$!\n"
         self.assertEqual(1, source.count(capture))

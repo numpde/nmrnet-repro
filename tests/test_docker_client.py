@@ -30,6 +30,9 @@ class DockerClientTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        native = self.root / "make/bootstrap/acquisition/tools/inference_native.sh"
+        native.parent.mkdir(parents=True, exist_ok=True)
+        native.write_bytes(Path("make/bootstrap/acquisition/tools/inference_native.sh").read_bytes())
         (self.root / "tools").mkdir()
         (self.root / "tests").mkdir()
         for name in ("nmrnet_inference", "nmrnet_provider", "requirements", "wheelhouse"):
@@ -44,7 +47,6 @@ class DockerClientTests(unittest.TestCase):
             "docker.sh",
             "docker_client.sh",
             "image_lifecycle.sh",
-            "inference_native.sh",
             "operator_guidance.sh",
             "wheelhouse_path.sh",
         ):
@@ -426,7 +428,7 @@ mktemp() {
     def test_cancel_during_birth_joins_anchor_without_dispatching_docker(self):
         """Hold copied PID capture until the real native cancellation trap runs."""
         launcher = self.root / "tools/container.sh"
-        helper = self.root / "tools/inference_native.sh"
+        helper = self.root / "make/bootstrap/acquisition/tools/inference_native.sh"
         source = helper.read_text()
         capture = "    leader=$!\n"
         self.assertEqual(1, source.count(capture))
@@ -469,7 +471,7 @@ mktemp() {
 
     def test_failed_ready_publication_after_rename_keeps_anchor_until_join(self):
         """A visible ready receipt cannot let its failed publisher end the anchor."""
-        helper = self.root / "tools/inference_native.sh"
+        helper = self.root / "make/bootstrap/acquisition/tools/inference_native.sh"
         source = helper.read_text()
         capture = "    leader=$!\n"
         self.assertEqual(1, source.count(capture))

@@ -10,7 +10,7 @@ source "$repository_root/tools/wheelhouse_path.sh"
 select_wheelhouse
 source "$repository_root/tools/acquisition_interface.sh"
 select_acquisition_interface
-source "$repository_root/tools/inference_native.sh"
+source "$repository_root/make/bootstrap/acquisition/tools/inference_native.sh"
 inference_diagnostic= inference_cancellation_status=0 inference_retirement_confirmed=true caller_cancellation=0
 finish() {
     local status=$?

@@ -32,6 +32,9 @@ ROOT = Path.cwd()
 class CheckerLauncherTests(CheckerDependencyFixture):
     def setUp(self):
         super().setUp()
+        native = self.root / "make/bootstrap/acquisition/tools/inference_native.sh"
+        native.parent.mkdir(parents=True, exist_ok=True)
+        native.write_bytes(Path("make/bootstrap/acquisition/tools/inference_native.sh").read_bytes())
         # Like LauncherFixture's engine log, only constructor-owned emptiness
         # certifies that no calls have been observed; writers cannot recreate it.
         for directory in ("tools", "requirements", "containers/checker", "state", "state/calls", "bin"):
@@ -50,7 +53,6 @@ class CheckerLauncherTests(CheckerDependencyFixture):
             "acquisition_interface.sh",
             "acquisition_run.sh",
             "docker_client.sh",
-            "inference_native.sh",
             "image_lifecycle.sh",
             "git_metadata.sh",
         ):

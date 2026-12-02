@@ -61,7 +61,7 @@ scope=(--endpoint "$NMRNET_DOCKER_ENDPOINT_INPUT" --bootstrap-image "$bootstrap_
 if [[ -n $receipt ]]; then scope+=(--retired-receipt "$receipt"); fi
 if acquisition_scope "${scope[@]}" -- run_worker; then :; else exit "$?"; fi
 if [[ -n $note ]]; then
-    source "$repository_root/tools/inference_native.sh"
+    source "$repository_root/make/bootstrap/acquisition/tools/inference_native.sh"
     source "$repository_root/tools/operator_guidance.sh"
     inference_retirement_confirmed=true inference_cancellation_status=0 inference_diagnostic=
     report_next_actions "$note"

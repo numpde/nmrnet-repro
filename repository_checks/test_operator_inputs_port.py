@@ -386,7 +386,7 @@ class EngineEnvironmentTests(unittest.TestCase):
                 self.assertEqual(2, result.returncode)
                 self.assertEqual("", result.stdout)
                 self.assertFalse(any(call["arguments"][:1] == ["run"] for call in fixture.calls()))
-                self.assertFalse((fixture.root / ".work/baseline/runs").exists())
+                self.assertEqual([], list((fixture.root / "tmp").glob("*_baseline-run*")))
 
     def test_baseline_inspection_failure_and_cancellation_preserve_status_without_effects(self):
         for status in (7, 124, 137, 130, 143):
@@ -397,7 +397,7 @@ class EngineEnvironmentTests(unittest.TestCase):
                 self.assertEqual(result.returncode, status)
                 self.assertEqual("", result.stdout)
                 self.assertFalse(any(call["arguments"][:1] == ["run"] for call in fixture.calls()))
-                self.assertFalse((fixture.root / ".work/baseline/runs").exists())
+                self.assertEqual([], list((fixture.root / "tmp").glob("*_baseline-run*")))
 
     def test_baseline_inspection_failure_does_not_publish_private_native_errors(self):
         with tempfile.TemporaryDirectory() as directory:

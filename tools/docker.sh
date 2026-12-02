@@ -37,7 +37,7 @@ case $operation in
     *) printf '%s\n' 'Usage: tools/docker.sh [--print] {check-interface|require-images IMAGE...|--pool-owner UID:GID map-owner IMAGE}' >&2; exit 2 ;;
 esac
 source "$repository_root/tools/docker_client.sh"
-source "$repository_root/tools/inference_native.sh"
+source "$repository_root/make/bootstrap/acquisition/tools/inference_native.sh"
 docker_client_directory=
 inference_retirement_confirmed=true inference_cancellation_status=0 inference_diagnostic=
 caller_cancellation=0

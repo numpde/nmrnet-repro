@@ -571,6 +571,13 @@ elif command == "run":
         with evidence.open("a") as output:
             output.write(json.dumps(record) + "\n")
         raise SystemExit(completed.returncode)
+    if 'tools.baseline_run' in arguments and os.environ['NMRNET_FAKE_ENGINE_STATUS'] == '0':
+        mount = next(arguments[index + 1] for index, item in enumerate(arguments[:-1])
+                     if item == '--mount' and arguments[index + 1].endswith(',dst=/runs'))
+        source = dict(item.split('=', 1) for item in mount.split(','))['src']
+        output = Path(source) / Path(arguments[arguments.index('--output') + 1]).name
+        output.mkdir()
+        (output / 'complete.json').write_text('{}')
 else:
     sys.stderr.write(("unexpected fake docker invocation: " + " ".join(arguments)) + "\n")
     raise SystemExit(97)

@@ -90,7 +90,7 @@ if [[ "$1" == download ]]; then
     # This launcher owns deferred selection; only the normalized parent grant is inherited.
     unset interface
     source "$repository_root/tools/acquisition_interface.sh"
-    source "$repository_root/tools/inference_native.sh"
+    source "$repository_root/make/bootstrap/acquisition/tools/inference_native.sh"
     if "$print_command" \
         || { [[ -v NMRNET_NETWORK_INTERFACE_INPUT ]] && [[ -n $NMRNET_NETWORK_INTERFACE_INPUT ]]; } \
         || { [[ -v NMRNET_NETWORK_INTERFACE_INPUT_ORIGIN ]] && [[ $NMRNET_NETWORK_INTERFACE_INPUT_ORIGIN == 'command line' ]]; }; then
@@ -137,7 +137,7 @@ else
     fi
     if ! "$print_command"; then lock_wheelhouse shared; fi
     source "$repository_root/tools/docker_client.sh"
-    source "$repository_root/tools/inference_native.sh"
+    source "$repository_root/make/bootstrap/acquisition/tools/inference_native.sh"
     docker_client_directory=
     inference_diagnostic=
     inference_cancellation_status=0

@@ -34,7 +34,7 @@ if [[ "$1" == stage ]]; then
     source "$repository_root/tools/acquisition_interface.sh"
     select_acquisition_interface
 fi
-source "$repository_root/tools/inference_native.sh"
+source "$repository_root/make/bootstrap/acquisition/tools/inference_native.sh"
 # Presentation only: returned control text has no cleanup authority.
 inference_diagnostic=
 inference_cancellation_status=0

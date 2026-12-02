@@ -86,7 +86,8 @@ class BaselineLauncherTests(unittest.TestCase):
             (self.root / name).mkdir(parents=True, exist_ok=True)
         (self.root / "tools/image_lifecycle.sh").write_bytes(Path("tools/image_lifecycle.sh").read_bytes())
         (self.root / "tools/baseline.sh").write_bytes(Path("tools/baseline.sh").read_bytes())
-        (self.root / "tools/inference_native.sh").write_bytes(Path("tools/inference_native.sh").read_bytes())
+        (self.root / "make/bootstrap/acquisition/tools/inference_native.sh").parent.mkdir(parents=True, exist_ok=True)
+        (self.root / "make/bootstrap/acquisition/tools/inference_native.sh").write_bytes(Path("make/bootstrap/acquisition/tools/inference_native.sh").read_bytes())
         (self.root / "tools/docker_client.sh").write_bytes(Path("tools/docker_client.sh").read_bytes())
         (self.root / "tools/docker.sh").write_text('printf "%s\\n" "${BASELINE_MAPPED_OWNER-0:0}"\n')
         (self.root / "tools/git_metadata.sh").write_bytes(Path("tools/git_metadata.sh").read_bytes())
@@ -357,7 +358,7 @@ class BaselineReleasedModelLauncherTests(unittest.TestCase):
         for source, destination in (
             ("tools/baseline_model.py", "/workspace/tools/baseline_model.py"),
             ("tools/baseline.sh", "/workspace/tools/baseline.sh"),
-            ("tools/inference_native.sh", "/workspace/tools/inference_native.sh"),
+            ("make/bootstrap/acquisition/tools/inference_native.sh", "/workspace/make/bootstrap/acquisition/tools/inference_native.sh"),
             ("tools/docker_client.sh", "/workspace/tools/docker_client.sh"),
             ("tools/git_metadata.sh", "/workspace/tools/git_metadata.sh"),
             ("artifacts/prediction-models.json", "/input/prediction-models.json"),

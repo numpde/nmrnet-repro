@@ -225,7 +225,7 @@ receipts are <code>stdout</code>/<code>stderr</code> under the dated build's
 <code>/tmp/nmrnet-baseline-admission.*</code>. Each metadata output file is capped at
 4096 bytes. Failed captured operations can retain combined stdout/stderr in
 <code>/tmp/nmrnet-inference-native.*/command.log</code>, capped at 8 MiB by
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/inference_native.sh">the native client owner</a>.
+<a href="https://github.com/numpde/nmrnet-repro/blob/main/make/bootstrap/acquisition/tools/inference_native.sh">the native client owner</a>.
 Failed <a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/docker_client.sh">Docker client preparation</a> can retain
 <code>/tmp/nmrnet-docker-client.*/preparation.log</code>, capped at 4096 bytes, alongside
 an empty or partial config directory. Directory-allocation failure has no

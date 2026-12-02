@@ -7,7 +7,7 @@ readonly repository_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd 
 readonly caller_uid="$(id -u)"
 readonly caller_gid="$(id -g)"
 readonly image_admission_timeout=30
-source "$repository_root/tools/inference_native.sh"
+source "$repository_root/make/bootstrap/acquisition/tools/inference_native.sh"
 source "$repository_root/tools/git_metadata.sh"
 source "$repository_root/tools/docker_client.sh"
 next_actions=

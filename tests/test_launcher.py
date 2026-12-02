@@ -147,7 +147,8 @@ class LauncherTests(unittest.TestCase):
         (checkout / "tools/container.sh").write_bytes(Path("tools/container.sh").read_bytes())
         (checkout / "tools/wheelhouse_path.sh").write_bytes(Path("tools/wheelhouse_path.sh").read_bytes())
         (checkout / "tools/docker_client.sh").write_bytes(Path("tools/docker_client.sh").read_bytes())
-        (checkout / "tools/inference_native.sh").write_bytes(Path("tools/inference_native.sh").read_bytes())
+        (checkout / "make/bootstrap/acquisition/tools/inference_native.sh").parent.mkdir(parents=True, exist_ok=True)
+        (checkout / "make/bootstrap/acquisition/tools/inference_native.sh").write_bytes(Path("make/bootstrap/acquisition/tools/inference_native.sh").read_bytes())
         (checkout / "tools/image_lifecycle.sh").write_bytes(Path("tools/image_lifecycle.sh").read_bytes())
         (checkout / "tools/docker-real.sh").write_bytes(Path("tools/docker.sh").read_bytes())
         (checkout / "tools/docker.sh").write_text("""#!/bin/bash
@@ -723,7 +724,8 @@ while :; do sleep 0.1; done
             (checkout / "tools/docker.sh").write_bytes(Path("tools/docker.sh").read_bytes())
             (checkout / "tools/acquisition_interface.sh").write_bytes(Path("tools/acquisition_interface.sh").read_bytes())
             (checkout / ".work/downloads").mkdir(parents=True)
-            (checkout / "tools/inference_native.sh").write_bytes(Path("tools/inference_native.sh").read_bytes())
+            (checkout / "make/bootstrap/acquisition/tools/inference_native.sh").parent.mkdir(parents=True, exist_ok=True)
+            (checkout / "make/bootstrap/acquisition/tools/inference_native.sh").write_bytes(Path("make/bootstrap/acquisition/tools/inference_native.sh").read_bytes())
             (checkout / "tools/operator_guidance.sh").write_bytes(Path("tools/operator_guidance.sh").read_bytes())
             result = subprocess.run(
                 ["bash", str(checkout / "tools/container.sh"), "--print", "check"],
@@ -761,7 +763,8 @@ while :; do sleep 0.1; done
             (checkout / "tools/docker.sh").write_bytes(Path("tools/docker.sh").read_bytes())
             (checkout / "tools/acquisition_interface.sh").write_bytes(Path("tools/acquisition_interface.sh").read_bytes())
             (checkout / ".work").symlink_to(checkout / "elsewhere", target_is_directory=True)
-            (checkout / "tools/inference_native.sh").write_bytes(Path("tools/inference_native.sh").read_bytes())
+            (checkout / "make/bootstrap/acquisition/tools/inference_native.sh").parent.mkdir(parents=True, exist_ok=True)
+            (checkout / "make/bootstrap/acquisition/tools/inference_native.sh").write_bytes(Path("make/bootstrap/acquisition/tools/inference_native.sh").read_bytes())
             (checkout / "tools/operator_guidance.sh").write_bytes(Path("tools/operator_guidance.sh").read_bytes())
             result = subprocess.run(
                 ["bash", str(checkout / "tools/container.sh"), "--print", "download"],
@@ -781,7 +784,8 @@ while :; do sleep 0.1; done
             (checkout / "tools/docker_client.sh").write_bytes(Path("tools/docker_client.sh").read_bytes())
             (checkout / "tools/docker.sh").write_bytes(Path("tools/docker.sh").read_bytes())
             (checkout / ".work/downloads").mkdir(parents=True)
-            (checkout / "tools/inference_native.sh").write_bytes(Path("tools/inference_native.sh").read_bytes())
+            (checkout / "make/bootstrap/acquisition/tools/inference_native.sh").parent.mkdir(parents=True, exist_ok=True)
+            (checkout / "make/bootstrap/acquisition/tools/inference_native.sh").write_bytes(Path("make/bootstrap/acquisition/tools/inference_native.sh").read_bytes())
             (checkout / "tools/operator_guidance.sh").write_bytes(Path("tools/operator_guidance.sh").read_bytes())
             (checkout / "artifacts").mkdir()
             (checkout / "artifacts/weight.selection.json").write_text("{}")

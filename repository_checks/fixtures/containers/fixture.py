@@ -18,6 +18,7 @@ from repository_checks.fixtures.containers import engine_log
 from repository_checks.quality.sources import ROOT
 from tests.fixtures.image_outputs import image_output, publish_image
 from tests.unit.wheel_pool_fixtures import locked, wheel
+from make.bootstrap.acquisition.tools.work import allocate_run, complete_run
 
 FIXTURES = ROOT / "repository_checks/fixtures/containers"
 
@@ -46,7 +47,6 @@ class LauncherFixture:
             "user_namespace_map.sh",
             "check_git_inputs.sh",
             "inference_image.sh",
-            "inference_native.sh",
             "image_lifecycle.sh",
             "inference_inputs.sh",
             "wheelhouse_path.sh",
@@ -267,6 +267,7 @@ class LauncherFixture:
         shutil.copyfile(self.root / "containers/inference/image-inputs.txt", self.root / ".fake-git/parent/declared-inputs")
 
     def baseline_inputs(self):
+        shutil.copyfile(ROOT / 'make/baseline_outputs.py', self.root / 'make/baseline_outputs.py')
         (self.root / "nmrnet_inference").mkdir(exist_ok=True)
         shutil.copyfile(ROOT / "nmrnet_inference/model.py", self.root / "nmrnet_inference/model.py")
         for name in ("baseline_prepare", "baseline_model", "baseline_output", "baseline_result", "baseline_run"):
@@ -274,10 +275,21 @@ class LauncherFixture:
         (self.root / "artifacts").mkdir(exist_ok=True)
         for name in ("release.json", "checkpoints.selection.json", "data.selection.json", "weight.selection.json"):
             shutil.copyfile(ROOT / "artifacts" / name, self.root / "artifacts" / name)
-        for name in (".work/baseline/prepared", ".work/prepared/checkpoints", ".work/prepared/data", ".work/prepared/weight"):
+        for name in (".work/prepared/checkpoints", ".work/prepared/data", ".work/prepared/weight"):
             directory = self.root / name
             directory.mkdir(parents=True)
             (directory / "provenance.json").write_text("{}\n")
+        run = allocate_run(self.root, 'baseline-prepare',
+                           {'engine': 'unix:///var/run/docker.sock', 'profile': 'worker-cpu',
+                            'dependencies': []}, 'baseline.json')
+        prepared = run / 'outputs/prepared'
+        prepared.mkdir(parents=True)
+        (prepared / 'provenance.json').write_text('{}')
+        for element in ('H', 'C'):
+            (prepared / element).mkdir()
+            for name in ('valid.lmdb', 'valid_dbid.pkl', 'dict.txt'):
+                (prepared / element / name).write_bytes(b'fixture')
+        complete_run(self.root, run, {'receipt': 'outputs/prepared/provenance.json'}, 'success')
         return {
             "NMRNET_LABEL_ATOL_INPUT": "0",
             "NMRNET_ATOL_INPUT": "0",

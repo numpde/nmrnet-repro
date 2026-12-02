@@ -133,7 +133,8 @@ class ImageLauncherTests(unittest.TestCase):
         self.root = Path(temporary.name)
         (self.root / "tools").mkdir()
         (self.root / "tools/inference_image.sh").write_bytes(Path("tools/inference_image.sh").read_bytes())
-        (self.root / "tools/inference_native.sh").write_bytes(Path("tools/inference_native.sh").read_bytes())
+        (self.root / "make/bootstrap/acquisition/tools/inference_native.sh").parent.mkdir(parents=True, exist_ok=True)
+        (self.root / "make/bootstrap/acquisition/tools/inference_native.sh").write_bytes(Path("make/bootstrap/acquisition/tools/inference_native.sh").read_bytes())
         (self.root / "tools/inference_inputs.sh").write_bytes(Path("tools/inference_inputs.sh").read_bytes())
         (self.root / "tools/wheelhouse_path.sh").write_bytes(Path("tools/wheelhouse_path.sh").read_bytes())
         (self.root / "tools/operator_guidance.sh").write_bytes(Path("tools/operator_guidance.sh").read_bytes())
@@ -262,7 +263,7 @@ class ImageLauncherTests(unittest.TestCase):
 
 class NativeClientTests(unittest.TestCase):
     def test_repeated_native_calls_do_not_exhaust_the_contained_pid_budget(self):
-        helper = Path("tools/inference_native.sh").resolve()
+        helper = Path("make/bootstrap/acquisition/tools/inference_native.sh").resolve()
         result = subprocess.run(
             [
                 "bash",
@@ -281,7 +282,7 @@ class NativeClientTests(unittest.TestCase):
         self.assertEqual("", result.stdout)
 
     def test_deadline_retires_term_resistant_writer_and_rejects_late_success(self):
-        helper = Path("tools/inference_native.sh").resolve()
+        helper = Path("make/bootstrap/acquisition/tools/inference_native.sh").resolve()
         for mode in ("held-pipe", "late-success"):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
                 receipt = Path(directory) / "child"
@@ -312,7 +313,7 @@ class NativeClientTests(unittest.TestCase):
                 shutil.rmtree(Path(match.group(1)).parent)
 
     def test_rejected_identity_does_not_claim_that_successful_client_failed(self):
-        helper = Path("tools/inference_native.sh").resolve()
+        helper = Path("make/bootstrap/acquisition/tools/inference_native.sh").resolve()
         result = subprocess.run(
             [
                 "bash",
@@ -334,7 +335,7 @@ class NativeClientTests(unittest.TestCase):
         shutil.rmtree(Path(match.group(1)).parent)
 
     def test_shared_native_failure_names_the_selected_build_operation(self):
-        helper = Path("tools/inference_native.sh").resolve()
+        helper = Path("make/bootstrap/acquisition/tools/inference_native.sh").resolve()
         result = subprocess.run(
             [
                 "bash",
@@ -360,7 +361,7 @@ class NativeClientTests(unittest.TestCase):
         self.assertIn("BUILD_CAUSE", evidence.read_text())
 
     def test_cancellation_preserves_signal_status_and_retires_owned_descendant(self):
-        helper = Path("tools/inference_native.sh").resolve()
+        helper = Path("make/bootstrap/acquisition/tools/inference_native.sh").resolve()
         for signum in (signal.SIGINT, signal.SIGTERM):
             with self.subTest(signal=signum), tempfile.TemporaryDirectory() as directory:
                 receipt = Path(directory) / "child"
@@ -401,7 +402,7 @@ class NativeClientTests(unittest.TestCase):
                         process.communicate(timeout=2)
 
     def test_failed_client_retains_private_bounded_evidence_and_exact_status(self):
-        helper = Path("tools/inference_native.sh").resolve()
+        helper = Path("make/bootstrap/acquisition/tools/inference_native.sh").resolve()
         result = subprocess.run(
             [
                 "bash",

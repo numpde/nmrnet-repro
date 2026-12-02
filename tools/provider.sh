@@ -116,7 +116,7 @@ provider_host_initialize() {
         provider_host_refuse 'Installation evidence already exists; preserve the stopped evidence and choose a fresh empty installation root.'; return 2
     fi
     source "$repository_root/tools/docker_client.sh" || return $?
-    source "$repository_root/tools/inference_native.sh" || return $?
+    source "$repository_root/make/bootstrap/acquisition/tools/inference_native.sh" || return $?
     source "$repository_root/tools/worker_retirement.sh" || return $?
     source "$repository_root/tools/git_metadata.sh" || return $?
     docker_client_directory= inference_retirement_confirmed=true inference_cancellation_status=0 inference_diagnostic= worker_retirement_diagnostic= pending_diagnostic=

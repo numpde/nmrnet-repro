@@ -81,6 +81,9 @@ class ProviderImageCommandTests(unittest.TestCase):
     def test_build_receives_only_frozen_contexts_and_never_pulls(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+            native = root / "make/bootstrap/acquisition/tools/inference_native.sh"
+            native.parent.mkdir(parents=True, exist_ok=True)
+            native.write_bytes(Path("make/bootstrap/acquisition/tools/inference_native.sh").read_bytes())
             for name in (
                 "tools",
                 "containers/provider",
@@ -93,7 +96,6 @@ class ProviderImageCommandTests(unittest.TestCase):
             for name in (
                 "container.sh",
                 "docker_client.sh",
-                "inference_native.sh",
                 "provider_image.sh",
                 "core_image.sh",
                 "wheelhouse_path.sh",

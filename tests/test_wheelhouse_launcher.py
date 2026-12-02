@@ -21,6 +21,9 @@ class WheelhouseLauncherTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        native = self.root / "make/bootstrap/acquisition/tools/inference_native.sh"
+        native.parent.mkdir(parents=True, exist_ok=True)
+        native.write_bytes(Path("make/bootstrap/acquisition/tools/inference_native.sh").read_bytes())
         for directory in ("tools", "host", "requirements", "state", "pool"):
             (self.root / directory).mkdir()
         for name in (
@@ -28,7 +31,6 @@ class WheelhouseLauncherTests(unittest.TestCase):
             "wheelhouse_path.sh",
             "acquisition_interface.sh",
             "operator_guidance.sh",
-            "inference_native.sh",
             "acquisition_wheelhouse.sh",
         ):
             shutil.copyfile(ROOT / "tools" / name, self.root / "tools" / name)

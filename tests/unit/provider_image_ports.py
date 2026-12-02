@@ -22,7 +22,6 @@ class ImageSource:
             "tools/provider.sh",
             "tools/provider_logging.sh",
             "tools/docker_client.sh",
-            "tools/inference_native.sh",
             "tools/worker_retirement.sh",
             "tools/geometry_image.sh",
             "tools/wheelhouse_path.sh",

@@ -15,6 +15,9 @@ class PreparationFixture:
     def __init__(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name) / "repository"
+        native = self.root / "make/bootstrap/acquisition/tools/inference_native.sh"
+        native.parent.mkdir(parents=True, exist_ok=True)
+        native.write_bytes(Path("make/bootstrap/acquisition/tools/inference_native.sh").read_bytes())
         (self.root / "tools").mkdir(parents=True)
         shutil.copyfile("Makefile", self.root / "Makefile")
         shutil.copyfile("tools/docker_client.sh", self.root / "tools/docker_client.sh")
@@ -22,7 +25,6 @@ class PreparationFixture:
             "provider_prepare.sh",
             "wheelhouse_path.sh",
             "acquisition_interface.sh",
-            "inference_native.sh",
             "operator_guidance.sh",
         ):
             shutil.copyfile(Path("tools") / name, self.root / "tools" / name)

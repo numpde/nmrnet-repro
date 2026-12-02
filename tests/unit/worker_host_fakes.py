@@ -109,7 +109,7 @@ class HostFixture:
         return (
             r"""
 set -euo pipefail
-source tools/inference_native.sh
+source make/bootstrap/acquisition/tools/inference_native.sh
 source tools/worker_retirement.sh
 engine=(bash "$FAKE_STATE/engine.sh")
 repository_root=$PWD

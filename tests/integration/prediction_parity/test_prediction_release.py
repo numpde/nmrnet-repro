@@ -173,7 +173,7 @@ class ReleasedPredictionTests(unittest.TestCase):
             "tests/integration/prediction_parity/test_prediction_model.py",
             "tests/integration/prediction_parity/test_prediction_release.py",
             "tools/baseline.sh",
-            "tools/inference_native.sh",
+            "make/bootstrap/acquisition/tools/inference_native.sh",
             "tools/docker_client.sh",
             "tools/git_metadata.sh",
         )
@@ -297,7 +297,7 @@ class ReleasedPredictionTests(unittest.TestCase):
             "tests/integration/prediction_parity/test_prediction_model.py",
             "tests/integration/prediction_parity/test_prediction_release.py",
             "tools/baseline.sh",
-            "tools/inference_native.sh",
+            "make/bootstrap/acquisition/tools/inference_native.sh",
             "tools/docker_client.sh",
             "tools/git_metadata.sh",
         )

@@ -15,10 +15,13 @@ class AcquisitionRunTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+        native = self.root / "make/bootstrap/acquisition/tools/inference_native.sh"
+        native.parent.mkdir(parents=True, exist_ok=True)
+        native.write_bytes(Path("make/bootstrap/acquisition/tools/inference_native.sh").read_bytes())
         tools = self.root / "tools"
         tools.mkdir()
         (self.root / "host").mkdir()
-        for name in ("acquisition_run.sh", "acquisition_interface.sh", "inference_native.sh", "operator_guidance.sh"):
+        for name in ("acquisition_run.sh", "acquisition_interface.sh", "operator_guidance.sh"):
             shutil.copyfile(ROOT / "tools" / name, tools / name)
         (tools / "docker_client.sh").write_text(
             "docker_client_prepare() { NMRNET_DOCKER_CONTEXT_INPUT=fixture; NMRNET_DOCKER_ENDPOINT_INPUT=unix:///fixture.sock; }\n"

@@ -85,7 +85,7 @@ tool_mounts=(--mount "type=bind,src=$repository_root/tools/checker.py,dst=/works
     --mount "type=bind,src=$repository_root/requirements/wheelhouse-acquirer-assets.in,dst=/input/tool-assets.in,readonly"
     --mount "type=bind,src=$repository_root/requirements/wheelhouse-tool-assets.in,dst=/input/stream-assets.in,readonly")
 source "$repository_root/tools/docker_client.sh"
-source "$repository_root/tools/inference_native.sh"
+source "$repository_root/make/bootstrap/acquisition/tools/inference_native.sh"
 docker_client_directory=
 capture=
 image_run=
