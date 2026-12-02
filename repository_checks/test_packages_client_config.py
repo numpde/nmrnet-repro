@@ -10,6 +10,7 @@ from tools.container_guard import require_container
 
 require_container()
 
+import fcntl
 import json
 import os
 import re
@@ -23,6 +24,9 @@ import time
 import unittest
 from contextlib import suppress
 from pathlib import Path
+
+from make.bootstrap.acquisition.tools import work
+from tests.fixtures.package_outputs import publish_lock
 
 from repository_checks.fixtures.containers.engine_log import record_engine_call
 from repository_checks.fixtures.containers.fixture import FIXTURES, LauncherFixture
@@ -74,10 +78,9 @@ class PackagesClientTests(unittest.TestCase):
             "fi\n"
             f'exec {shlex.quote(sys.executable)} {shlex.quote(str(Path(__file__).resolve()))} controller "$@"\n'
         )
-        self.stage = self.root / ".work/packages-stage/lock.fixture"
-        self.stage.mkdir(parents=True)
         self.identity = b"sha256:" + b"b" * 64 + b"\n"
-        (self.stage / "image-id").write_bytes(self.identity)
+        self.stage = publish_lock(self.root, "inference", "unix:///var/run/docker.sock", self.identity.decode().strip())
+        self.stage_run = self.stage.parents[1]
         (self.root / "build-output").write_bytes(self.identity)
         (self.root / "native-status").write_text("0")
         (self.root / "controller-status").write_text("0")
@@ -91,6 +94,16 @@ class PackagesClientTests(unittest.TestCase):
     def _remember(self, stderr):
         for path in re.findall(r"/tmp/nmrnet-(?:docker-client|inference-native)\.[A-Za-z0-9]+", stderr):
             self.retained.add(Path(path))
+
+    def stage_payloads(self):
+        return [
+            path / "inputs/stage"
+            for pattern in ("*_lock", "*_lock.in-progress", "*_lock.failed")
+            for path in (self.root / "tmp").glob(pattern)
+        ]
+
+    def apply_captures(self):
+        return [path / "inputs/apply" for path in (self.root / "tmp").glob("*_lock-apply*")]
 
     def caller(self, *arguments, environment):
         # silent-defaults: allow-contract -- Stage includes capture, build and controller handoff; other commands use the shorter fixture deadline.
@@ -106,7 +119,7 @@ class PackagesClientTests(unittest.TestCase):
         return result
 
     def apply_environment(self):
-        return self.environment | {"NMRNET_STAGE_INPUT": "lock.fixture"}
+        return self.environment | {"NMRNET_STAGE_INPUT": self.stage_run.name}
 
     def _preflight_environment(self):
         """Restore only the real preflight and its exact finite image clients."""
@@ -184,7 +197,7 @@ class PackagesClientTests(unittest.TestCase):
         command sleep "$@"
     fi
 }"""
-        before_stages = set(self.stage.parent.iterdir())
+        before_stages = set(self.stage_payloads())
         process = subprocess.Popen(
             ["bash", str(self.root / "tools/packages.sh"), "stage"],
             env=environment
@@ -275,7 +288,7 @@ class PackagesClientTests(unittest.TestCase):
             self.assertEqual(143, process.returncode)
             self.assertEqual(b"", stdout)
             self.assertEqual(b"", stderr)
-            self.assertEqual(before_stages, set(self.stage.parent.iterdir()))
+            self.assertEqual(before_stages, set(self.stage_payloads()))
             self.assertFalse((self.root / "controller-returned").exists())
             self.assertEqual(["image"], [call["arguments"][0] for call in self.fixture.calls()])
         finally:
@@ -293,7 +306,7 @@ class PackagesClientTests(unittest.TestCase):
     fi
     printf '%s\\n' "$selected"
 }"""
-        before_stages = set(self.stage.parent.iterdir())
+        before_stages = set(self.stage_payloads())
         result = self.caller(
             "stage",
             environment=environment
@@ -322,7 +335,7 @@ class PackagesClientTests(unittest.TestCase):
         calls = self.fixture.calls()
         self.assertEqual([["image", "inspect", self.preflight_image]], [call["arguments"] for call in calls])
         self.assertFalse(Path(calls[0]["client_config"]["path"]).parent.exists())
-        self.assertEqual(before_stages, set(self.stage.parent.iterdir()))
+        self.assertEqual(before_stages, set(self.stage_payloads()))
         self.assertFalse((self.root / "controller-returned").exists())
 
     def test_preflight_outer_ready_failure_prevents_controller_and_package_allocation(self):
@@ -330,7 +343,7 @@ class PackagesClientTests(unittest.TestCase):
         target = self.root / "bin/mv"
         target.unlink()
         target.symlink_to(Path(__file__).resolve())
-        before_stages = set(self.stage.parent.iterdir())
+        before_stages = set(self.stage_payloads())
         allocations = self.root / "preflight-allocations"
         allocation = """() {
     local selected status
@@ -364,10 +377,10 @@ class PackagesClientTests(unittest.TestCase):
         self.assertEqual(0o700, stat.S_IMODE(directory.stat().st_mode))
         self.assertIn(str(directory), result.stderr)
         self.assertIn("Cannot confirm native client retirement", result.stderr)
-        self.assertEqual(before_stages, set(self.stage.parent.iterdir()))
+        self.assertEqual(before_stages, set(self.stage_payloads()))
         self.assertFalse((self.root / "controller-returned").exists())
 
-    def test_failed_apply_allocation_stdout_cannot_authorize_sentinel_removal(self):
+    def test_failed_apply_run_allocation_cannot_authorize_sentinel_removal(self):
         sentinel = self.root / "not-admitted-by-caller"
         sentinel.mkdir()
         marker = sentinel / "keep"
@@ -375,10 +388,6 @@ class PackagesClientTests(unittest.TestCase):
         before = (sentinel.stat().st_ino, marker.stat().st_ino, marker.read_bytes())
         configuration = self.root / "prepared-client"
         fault = """() {
-    if [[ $# == 2 && "$1" == -d && "$2" == "$NMRNET_FAILED_APPLY_TEMPLATE" ]]; then
-        printf '%s\\n' "$NMRNET_APPLY_SENTINEL"
-        return 28
-    fi
     local selected status
     if selected=$(command mktemp "$@"); then :; else status=$?; return "$status"; fi
     if [[ $# == 2 && "$1" == -d && "$2" == /tmp/nmrnet-docker-client.XXXXXXXX ]]; then
@@ -391,17 +400,16 @@ class PackagesClientTests(unittest.TestCase):
             environment=self.apply_environment()
             | {
                 "BASH_FUNC_mktemp%%": fault,
-                "NMRNET_FAILED_APPLY_TEMPLATE": str(self.root / ".work/packages-stage/.apply.XXXXXXXX"),
+                "BASH_FUNC_python3%%": '() { if [[ "$*" == *"--operation lock-apply"* ]]; then '
+                'printf "%s\\n" "$NMRNET_APPLY_SENTINEL"; return 28; fi; command python3 "$@"; }',
                 "NMRNET_APPLY_SENTINEL": str(sentinel),
                 "NMRNET_PREPARED_CLIENT": str(configuration),
             },
         )
         self.assertEqual(28, result.returncode, msg=result.stderr)
         self.assertEqual("", result.stdout)
-        self.assertIn("Cannot capture package apply inputs", result.stderr)
-        self.assertIn("failed (status 28)", result.stderr)
         self.assertNotIn(str(sentinel), result.stderr)
-        self.assertNotIn("private apply inputs retained", result.stderr)
+        self.assertFalse(self.apply_captures())
         self.assertFalse(self.fixture.calls())
         self.assertTrue(configuration.is_file())
         self.assertFalse(Path(configuration.read_text().strip()).exists())
@@ -454,7 +462,7 @@ class PackagesClientTests(unittest.TestCase):
         self.assertEqual(1, before.count(pin))
         source.write_text(before.replace(pin, "docker.io/library/python:3.12.12-slim-bookworm@sha256:" + "f" * 64))
         allocation = self.root / "unexpected-allocation"
-        stages = sorted(path.name for path in self.stage.parent.iterdir())
+        stages = sorted(path.name for path in self.stage_payloads())
         result = self.caller(
             "stage",
             environment=self.environment
@@ -477,7 +485,7 @@ class PackagesClientTests(unittest.TestCase):
         self.assertFalse(self.fixture.calls())
         self.assertFalse(allocation.exists())
         self.assertFalse((self.root / "controller-returned").exists())
-        self.assertEqual(stages, sorted(path.name for path in self.stage.parent.iterdir()))
+        self.assertEqual(stages, sorted(path.name for path in self.stage_payloads()))
 
     def test_print_and_input_rejection_do_not_prepare_or_dispatch_client(self):
         ambient = self.root / "ambient-owned-name"
@@ -493,8 +501,36 @@ class PackagesClientTests(unittest.TestCase):
         (self.stage / "image-id").write_text("mutable:tag\n")
         result = self.caller("apply", environment=environment)
         self.assertEqual(2, result.returncode, msg=result.stderr)
-        self.assertIn("invalid local resolver image ID", result.stderr)
+        self.assertIn("Cannot complete package input capture", result.stderr)
         self.assertFalse(self.fixture.calls())
+
+    def test_apply_rejects_unfinished_failed_mismatched_or_linked_retained_stages(self):
+        for fault in ("unfinished", "failed", "engine", "profile", "operation", "payload-link", "lock-link", "expired"):
+            with self.subTest(fault=fault):
+                stage = publish_lock(self.root, "inference", "unix:///var/run/docker.sock", self.identity.decode().strip())
+                run = stage.parents[1]
+                if fault in ("unfinished", "failed"):
+                    run.rename(run.with_name(run.name + (".in-progress" if fault == "unfinished" else ".failed")))
+                elif fault in ("engine", "profile", "operation"):
+                    request = work.read_record(run / "inputs/request.json")
+                    request[fault] = {"engine": "unix:///other.sock", "profile": "preparation", "operation": "acquire"}[fault]
+                    work.write_record(run / "inputs/request.json", request)
+                elif fault == "payload-link":
+                    stage.rename(stage.with_name("saved-stage"))
+                    stage.symlink_to("saved-stage")
+                elif fault == "lock-link":
+                    (stage / "inference.lock").unlink()
+                    (stage / "inference.lock").symlink_to(self.stage / "inference.lock")
+                else:
+                    subprocess.run(["/bin/rm", "-rf", "--", str(stage)], check=True)
+                result = self.caller("apply", environment=self.environment | {"NMRNET_STAGE_INPUT": run.name})
+                self.assertEqual(2, result.returncode, msg=result.stderr)
+                self.assertEqual("", result.stdout)
+                self.assertFalse(self.fixture.calls())
+                # The deliberate run contradictions must not contaminate the
+                # common retention inventory used by the next finite fixture.
+                for suffix in ("", ".in-progress", ".failed"):
+                    subprocess.run(["/bin/rm", "-rf", "--", str(run.with_name(run.name + suffix))], check=True)
 
     def test_build_and_apply_use_empty_private_config_and_fixed_client_environment(self):
         poison = self.root / "poison"
@@ -535,13 +571,13 @@ class PackagesClientTests(unittest.TestCase):
             result = self.caller(action, environment=environment)
             self.assertEqual(0, result.returncode, msg=result.stderr)
             if action == "stage":
-                staged = [path for path in self.stage.parent.iterdir() if path != self.stage]
+                staged = [path for path in self.stage_payloads() if path != self.stage]
                 self.assertEqual(1, len(staged))
                 self.assertEqual(self.identity, (staged[0] / "image-id").read_bytes())
                 self.assertEqual("", result.stdout)
                 self.assertEqual(
                     f"Review {staged[0]}/inference.lock and {staged[0]}/advisories.json for dependency changes and advisory findings.\n"
-                    f"\nAfter that review, apply this stage:\n  make packages/lock/apply STAGE={staged[0].name}\n",
+                    f"\nAfter that review, apply this stage:\n  make packages/lock/apply STAGE={staged[0].parents[1].name}\n",
                     result.stderr,
                 )
         calls = self.owned_calls()
@@ -580,9 +616,11 @@ class PackagesClientTests(unittest.TestCase):
         self.assertEqual(37, result.returncode, msg=result.stderr)
         self.assertIn("native client exited with status 37", result.stderr)
         self.assertFalse((self.root / "controller-returned").exists())
-        staged = [path for path in self.stage.parent.iterdir() if path != self.stage]
+        staged = [path for path in self.stage_payloads() if path != self.stage]
         self.assertEqual(1, len(staged))
         self.assertFalse((staged[0] / "image-id").exists())
+        self.assertTrue(staged[0].parents[1].name.endswith(".in-progress"))
+        self.assertFalse((staged[0].parents[1] / "stage.json").exists())
         self.assertFalse(Path(self.owned_calls()[-1]["config"]).parent.exists())
 
     def test_cleanup_failure_changes_only_success_and_preserves_attempt_truth(self):
@@ -621,7 +659,7 @@ class PackagesClientTests(unittest.TestCase):
                 result = self.caller("stage", environment=self.environment | {"NMRNET_NETWORK_INTERFACE_INPUT": "lo"})
                 self.assertEqual(2, result.returncode, msg=result.stderr)
                 self.assertFalse((self.root / "controller-returned").exists())
-                for stage in (self.root / ".work/packages-stage").iterdir():
+                for stage in self.stage_payloads():
                     if stage != self.stage:
                         self.assertFalse((stage / "image-id").exists())
                 self.assertFalse(Path(self.owned_calls()[-1]["config"]).parent.exists())
@@ -647,7 +685,7 @@ class PackagesClientTests(unittest.TestCase):
         self.assertFalse(inspection["published_images"])
         self.assertFalse(inspection["controller_returned"])
         self.assertFalse(Path(inspection["config"]).parent.exists())
-        staged = [path for path in self.stage.parent.iterdir() if path != self.stage]
+        staged = [path for path in self.stage_payloads() if path != self.stage]
         self.assertEqual(1, len(staged))
         self.assertEqual(self.identity, (staged[0] / "image-id").read_bytes())
         self.assertTrue((self.root / "controller-returned").exists())
@@ -669,7 +707,7 @@ class PackagesClientTests(unittest.TestCase):
                 self._remember(result.stderr)
                 self.assertEqual(expected_status, result.returncode, msg=result.stderr)
                 self.assertFalse((self.root / "controller-returned").exists())
-                for stage in self.stage.parent.iterdir():
+                for stage in self.stage_payloads():
                     if stage != self.stage:
                         self.assertFalse((stage / "image-id").exists())
                 inspection = self.fixture.calls()[-1]
@@ -692,7 +730,7 @@ class PackagesClientTests(unittest.TestCase):
         self.assertEqual(["build"], [call["arguments"][0] for call in self.owned_calls()])
         self.assertFalse(any(call["arguments"][:3] == ["image", "inspect", "--format"] for call in self.fixture.calls()))
         self.assertFalse((self.root / "controller-returned").exists())
-        for stage in self.stage.parent.iterdir():
+        for stage in self.stage_payloads():
             if stage != self.stage:
                 self.assertFalse((stage / "image-id").exists())
         self.assertTrue(Path(self.owned_calls()[-1]["config"]).parent.is_dir())
@@ -715,6 +753,12 @@ class PackagesClientTests(unittest.TestCase):
                     while not ready.is_file() and process.poll() is None and time.monotonic() < deadline:
                         time.sleep(0.01)
                     self.assertTrue(ready.is_file(), msg="Built-image inspection did not reach the held client")
+                    lease = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+                    try:
+                        with self.assertRaises(BlockingIOError):
+                            fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    finally:
+                        os.close(lease)
                     observed = self.fixture.calls()[-1]
                     self.assertEqual(
                         ["image", "inspect", "--format", "{{.Id}}", self.identity.decode().strip()], observed["arguments"]
@@ -726,7 +770,7 @@ class PackagesClientTests(unittest.TestCase):
                     self.assertFalse(Path("/proc", str(observed["pid"])).exists())
                     self.assertFalse(Path(observed["config"]).parent.exists())
                     self.assertFalse((self.root / "controller-returned").exists())
-                    for stage in self.stage.parent.iterdir():
+                    for stage in self.stage_payloads():
                         if stage != self.stage:
                             self.assertFalse((stage / "image-id").exists())
 
@@ -767,7 +811,7 @@ class PackagesClientTests(unittest.TestCase):
                 for path in (release, remove_ready, attach_ready):
                     path.unlink(missing_ok=True)
                 start = len(self.fixture.calls())
-                stages_before = set(self.stage.parent.iterdir())
+                stages_before = set(self.stage_payloads())
                 environment = self.environment | {
                     "NMRNET_NETWORK_INTERFACE_INPUT": "lo",
                     "NMRNET_PACKAGE_ENGINE_MODE": "composition",
@@ -823,7 +867,7 @@ class PackagesClientTests(unittest.TestCase):
                         self.assertEqual(1, len(build))
                         self.assertFalse(Path(build[0]["config"]).parent.exists())
                         self.assertNotEqual(build[0]["config"].encode(), client_arguments[3])
-                        stages = set(self.stage.parent.iterdir()) - stages_before
+                        stages = set(self.stage_payloads()) - stages_before
                         self.assertEqual(1, len(stages))
                         stage = stages.pop()
                         capture = stage / ".inputs"
@@ -874,7 +918,7 @@ class PackagesClientTests(unittest.TestCase):
                     self.assertEqual(1, len(build))
                     self.assertFalse(Path(build[0]["config"]).parent.exists())
                     self.assertNotEqual(build[0]["config"], str(configuration))
-                    stages = set(self.stage.parent.iterdir()) - stages_before
+                    stages = set(self.stage_payloads()) - stages_before
                     self.assertEqual(1, len(stages))
                     capture = stages.pop() / ".inputs"
                     held_capture = {
@@ -933,7 +977,7 @@ class PackagesClientTests(unittest.TestCase):
                             self.assertEqual(0o700, configuration["mode"])
                             self.assertEqual([], configuration["entries"])
                             self.assertFalse(Path(configuration["path"]).parent.exists())
-                    stages = set(self.stage.parent.iterdir()) - stages_before
+                    stages = set(self.stage_payloads()) - stages_before
                     self.assertEqual(1, len(stages))
                     stage = stages.pop()
                     self.assertEqual(self.identity, (stage / "image-id").read_bytes())
@@ -1118,7 +1162,7 @@ class PackagesClientTests(unittest.TestCase):
             with self.subTest(interrupt=interrupt):
                 for name in ("controller-returned", "report.json"):
                     (self.root / name).unlink(missing_ok=True)
-                before_stages = set(self.stage.parent.iterdir())
+                before_stages = set(self.stage_payloads())
                 before_calls = len(self.fixture.calls())
                 read_fd, write_fd = os.pipe()
                 process = None
@@ -1148,12 +1192,12 @@ class PackagesClientTests(unittest.TestCase):
                     anchor = json.loads(report_path.read_text())["anchor"]
                     controller = int((self.root / "controller-returned").read_text())
                     self.assertFalse(Path("/proc", str(controller)).exists())
-                    stages = set(self.stage.parent.iterdir()) - before_stages
+                    stages = set(self.stage_payloads()) - before_stages
                     self.assertEqual(1, len(stages))
                     stage = stages.pop()
                     expected = (
                         f"Review {stage}/inference.lock and {stage}/advisories.json for dependency changes and advisory findings.\n"
-                        f"\nAfter that review, apply this stage:\n  make packages/lock/apply STAGE={stage.name}"
+                        f"\nAfter that review, apply this stage:\n  make packages/lock/apply STAGE={stage.parents[1].name}"
                     ).encode()
                     children = Path("/proc", str(anchor), "task", str(anchor), "children")
                     deadline = time.monotonic() + 5
@@ -1282,7 +1326,7 @@ class PackagesClientTests(unittest.TestCase):
                     self.assertEqual([], calls[1]["published_images"])
                     self.assertFalse((self.root / "controller-returned").exists())
                     self.assertEqual(before_record, (record.read_bytes(), record.stat().st_ino))
-                    for stage in self.stage.parent.iterdir():
+                    for stage in self.stage_payloads():
                         if stage != self.stage:
                             self.assertFalse((stage / "image-id").exists())
                     process.send_signal(interrupt)
@@ -1328,7 +1372,7 @@ def fake_command(name):
             anchor = Path("/proc", str(os.getppid()), "cmdline").read_bytes().split(b"\0")
             package_capture = (
                 anchor[10:13] == [b"bash", b"-eu", b"-c"]
-                and b'package_capture_inputs "$2" "$3" "$4"' in anchor[13]
+                and b'package_capture_inputs "$2" "$3" "$4" "$5"' in anchor[13]
                 and anchor[18] in (b"inference", b"preparation")
             )
             preflight = anchor[10:] == [
@@ -1400,8 +1444,8 @@ def fake_command(name):
             if (
                 context.name != "context"
                 or context.parent.name != ".inputs"
-                or context.parent.parent.parent != root / ".work/packages-stage"
-                or re.fullmatch(r"lock\.[A-Za-z0-9]+", context.parent.parent.name) is None
+                or context.parents[4] != root / "tmp"
+                or re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9]{6}_lock\.in-progress", context.parents[3].name) is None
                 or arguments
                 != [
                     "build",
@@ -1440,7 +1484,7 @@ def fake_command(name):
     }
     if arguments == ["image", "inspect", "--format", "{{.Id}}", "sha256:" + "b" * 64]:
         observed["published_images"] = [
-            str(path) for path in (root / ".work/packages-stage").glob("lock.*/image-id") if path.parent.name != "lock.fixture"
+            str(path) for path in (root / "tmp").glob("*_lock.in-progress/inputs/stage/image-id")
         ]
         observed["controller_returned"] = (root / "controller-returned").exists()
     record_engine_call(Path(os.environ["NMRNET_FAKE_ENGINE_LOG"]), observed)
@@ -1494,9 +1538,9 @@ def fake_controller(arguments):
         return 97
     stage = Path(outputs[0])
     if (
-        stage.parent != root / ".work/packages-stage"
-        or re.fullmatch(r"lock\.[A-Za-z0-9]+", stage.name) is None
-        or stage.name == "lock.fixture"
+        stage.parents[2] != root / "tmp"
+        or re.fullmatch(r"[0-9]{8}-[0-9]{6}-[0-9]{6}_lock\.in-progress", stage.parents[1].name) is None
+        or stage.parent.name != "inputs" or stage.name != "stage"
         or not stage.is_dir()
         or stage.is_symlink()
         or stage.resolve() != stage
@@ -1544,6 +1588,8 @@ def fake_controller(arguments):
     ]
     if arguments[3:] != expected:
         return 97
+    (stage / "inference.lock").write_bytes(b"resolved fixture lock\n")
+    (stage / "advisories.json").write_bytes(b"resolved fixture report\n")
     (root / "controller-returned").write_text(str(os.getpid()))
     return int((root / "controller-status").read_text())
 

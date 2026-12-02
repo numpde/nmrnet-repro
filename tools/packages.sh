@@ -58,6 +58,8 @@ if [[ "$1" == stage ]] && ! "$print_command"; then
     trap 'caller_cancellation=129; exit 129' HUP
     trap 'caller_cancellation=130; exit 130' INT
     trap 'caller_cancellation=143; exit 143' TERM
+    source "$repository_root/tools/image_lifecycle.sh"
+    image_lifecycle_lock shared
     # The child owns preload receipts/config and must finish its own cleanup.
     # This parent allocates no package stage or Docker config before admission.
     controller_native 'package image preflight' untimed stdio \
@@ -72,7 +74,7 @@ if [[ "$repository_root" == *','* || "$repository_root" == *$'\n'* || "$reposito
     printf '%s\n' 'Repository path cannot contain commas or line breaks in Docker bind mounts.' >&2
     exit 2
 fi
-for directory in "$repository_root/.work" "$repository_root/.work/packages-stage" "$repository_root/requirements"; do
+for directory in "$repository_root/tmp" "$repository_root/requirements"; do
     if [[ -L "$directory" || ( -e "$directory" && ! -d "$directory" ) ]]; then
         printf 'Package path must be a directory without a symlink: %s\n' "$directory" >&2
         exit 2
@@ -87,43 +89,29 @@ done
 
 if [[ "$1" == apply ]]; then
     # The reviewed stage is a public Make command-line choice, carried as a
-    # literal alias rather than accepting an ambient STAGE environment value.
-    if [[ ! -v NMRNET_STAGE_INPUT ]] || [[ ! "$NMRNET_STAGE_INPUT" =~ ^lock\.[A-Za-z0-9]+$ ]]; then
-        printf 'Select the reviewed lock.<id> with make %s STAGE=lock.<id>.\n' "$apply_target" >&2
+    # literal run name rather than accepting an ambient STAGE environment value.
+    if [[ ! -v NMRNET_STAGE_INPUT ]] || [[ ! "$NMRNET_STAGE_INPUT" =~ ^[0-9]{8}-[0-9]{6}-[0-9]{6}_lock$ ]]; then
+        printf 'Select the reviewed dated lock run with make %s STAGE=DATED_RUN.\n' "$apply_target" >&2
         exit 2
     fi
-    stage_directory="$repository_root/.work/packages-stage/$NMRNET_STAGE_INPUT"
+    stage_run="$repository_root/tmp/$NMRNET_STAGE_INPUT"
+    stage_directory="$stage_run/inputs/stage"
     if [[ ! -d "$stage_directory" || -L "$stage_directory" ]]; then
         printf 'Cannot apply package stage; missing directory or symlink: %s\n' "$stage_directory" >&2
         exit 2
     fi
 else
-    stage_directory="$repository_root/.work/packages-stage/lock.PRINT"
-    if ! "$print_command"; then
-        mkdir -p -- "$repository_root/.work/packages-stage"
-        stage_directory="$(mktemp -d "$repository_root/.work/packages-stage/lock.XXXXXXXX")"
-    fi
-fi
-
-if [[ "$1" == apply ]]; then
-    if [[ ! -f "$stage_directory/image-id" || -L "$stage_directory/image-id" ]]; then
-        printf '%s\n' 'Cannot apply package stage: its local resolver image ID is missing or a symlink.' >&2
-        exit 2
-    fi
-    read -r lock_image < "$stage_directory/image-id"
-    if [[ ! "$lock_image" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-        printf '%s\n' 'Cannot apply package stage: invalid local resolver image ID.' >&2
-        exit 2
-    fi
+    stage_run="$repository_root/tmp/20000101-000000-000000_lock.in-progress"
+    stage_directory="$stage_run/inputs/stage"
 fi
 
 source "$repository_root/tools/docker_client.sh"
 docker_client_directory=
-apply_capture=
+apply_run=
 # Only this launcher's build/apply clients use this config. Stage acquisition
 # and completed image preflight remain owned by docker.sh.
 cleanup() {
-    local status=$? cleanup_status=0 capture_status=0 cancelled=0
+    local status=$? cleanup_status=0 cancelled=0
     local native_cancellation=$inference_cancellation_status
     trap - EXIT
     # Quiet removal precedes diagnostics, as in inference_image.sh cleanup.
@@ -135,12 +123,6 @@ cleanup() {
         if docker_client_cleanup 2>/dev/null; then :; else
             cleanup_status=$?
             if [[ $status == 0 ]]; then status=$cleanup_status; fi
-        fi
-        if [[ -n "$apply_capture" ]]; then
-            if rm -rf -- "$apply_capture" 2>/dev/null; then apply_capture=; else
-                capture_status=$?
-                if [[ $status == 0 ]]; then status=$capture_status; fi
-            fi
         fi
     fi
     trap 'caller_cancellation=129; exit 129' HUP
@@ -156,10 +138,10 @@ cleanup() {
         if [[ -n "$docker_client_directory" ]]; then
             printf 'Cannot confirm package native client retirement; private Docker client state retained at %q.\n' "$docker_client_directory" >&2
         fi
-        if [[ -n "$apply_capture" ]]; then
-            printf 'Cannot confirm package native client retirement; private apply inputs retained at %q.\n' "$apply_capture" >&2
+        if [[ -n "$apply_run" ]]; then
+            printf 'Cannot confirm package native client retirement; package apply run retained at %q.\n' "$apply_run" >&2
         fi
-    elif [[ -n "$inference_diagnostic" || -n "$docker_client_directory" || -n "$apply_capture" ]]; then
+    elif [[ -n "$inference_diagnostic" || -n "$docker_client_directory" ]]; then
         # A held native report avoids a full-pipe builtin write blocking
         # cancellation. Its new retirement fact authorizes no later cleanup.
         if inference_native 'package client cleanup reporting' untimed stdio bash -eu -c '
@@ -167,10 +149,7 @@ cleanup() {
             if [[ -n "$2" ]]; then
                 printf "Cannot confirm package Docker client configuration removal; attempted path %q (status %s).\n" "$2" "$3" >&2
             fi
-            if [[ -n "$4" ]]; then
-                printf "Cannot confirm package apply input removal; attempted path %q (status %s).\n" "$4" "$5" >&2
-            fi
-        ' bash "$inference_diagnostic" "$docker_client_directory" "$cleanup_status" "$apply_capture" "$capture_status"; then :; else
+        ' bash "$inference_diagnostic" "$docker_client_directory" "$cleanup_status"; then :; else
             local report_status=$?
             if [[ $inference_cancellation_status != 0 ]]; then
                 status=$inference_cancellation_status
@@ -194,23 +173,29 @@ else
     exit "$preparation_status"
 fi
 
+if ! "$print_command"; then
+    source "$repository_root/tools/git_metadata.sh"
+    parent_revision=$(repository_git -C "$repository_root" rev-parse --verify 'HEAD^{commit}')
+fi
 if [[ "$1" == stage ]]; then
+    if ! "$print_command"; then
+        stage_run=$(python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" begin --operation lock \
+            --profile "$package_profile" --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --revision "$parent_revision" --output stage.json)
+        stage_directory="$stage_run/inputs/stage"
+        (umask 077; mkdir -- "$stage_directory")
+    fi
     input_capture="$stage_directory/.inputs"
 else
-    input_capture="$repository_root/.work/packages-stage/.apply.PRINT"
+    apply_run="$repository_root/tmp/20000101-000000-000000_lock-apply.in-progress"
     if ! "$print_command"; then
-        # This allocation returns the owned path to this shell. Suppress raw
-        # allocation stderr before apply-path ownership is known; EXIT reports its status
-        # after config cleanup. Generic filesystem hangs remain a separate limit.
-        if apply_capture=$(umask 077; mktemp -d "$repository_root/.work/packages-stage/.apply.XXXXXXXX" 2>/dev/null); then :; else
-            preparation_status=$?
-            apply_capture=
-            printf -v inference_diagnostic 'Cannot capture package apply inputs: private directory creation under %q failed (status %s).\n' \
-                "$repository_root/.work/packages-stage" "$preparation_status"
-            exit "$preparation_status"
-        fi
-        input_capture=$apply_capture
+        # A failed client cannot establish engine settlement or pair rollback.
+        # Its consumed inputs stay unfinished under the common retention owner.
+        apply_run=$(python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" begin --operation lock-apply \
+            --profile "$package_profile" --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --revision "$parent_revision" --output apply.json)
+        printf '%s\n' "$NMRNET_STAGE_INPUT" > "$apply_run/inputs/selected-stage"
     fi
+    input_capture="$apply_run/inputs/apply"
+    if ! "$print_command"; then (umask 077; mkdir -- "$input_capture"); fi
 fi
 if ! "$print_command"; then
     # One held owner captures utility/validation stderr and joins all capture
@@ -223,8 +208,11 @@ if ! "$print_command"; then
             # This snapshot stays with the review stage on every outcome.
             (umask 077; mkdir -- "$3")
         fi
-        package_capture_inputs "$2" "$3" "$4"
-    ' bash "$repository_root" "$1" "$input_capture" "$package_profile"
+        package_capture_inputs "$2" "$3" "$4" "$5"
+        if [[ "$2" == apply ]]; then
+            package_capture_stage "$3" "$4" "$NMRNET_STAGE_INPUT" "$NMRNET_DOCKER_ENDPOINT_INPUT"
+        fi
+    ' bash "$repository_root" "$1" "$input_capture" "$package_profile" "${parent_revision-}"
 fi
 
 if [[ "$1" == stage ]]; then
@@ -277,7 +265,7 @@ if [[ "$1" == stage ]]; then
         --mount "type=bind,src=$input_capture,dst=/output/.inputs,readonly")
 else
     # Offline application mounts the reviewed tool and shared guard as modules.
-    command+=(--mount "type=bind,src=$stage_directory,dst=/stage,readonly"
+    command+=(--mount "type=bind,src=$input_capture/stage,dst=/stage,readonly"
         --mount "type=bind,src=$repository_root/requirements,dst=/output"
         --workdir /workspace
         --mount "type=bind,src=$input_capture/context/tools/package_lock.py,dst=/workspace/tools/package_lock.py,readonly"
@@ -320,14 +308,32 @@ else
     inference_native 'package lock apply' untimed stdio "${command[@]}"
 fi
 if [[ "$1" == stage ]] && ! "$print_command"; then
+    # Only a successful controller return establishes a completed lock payload.
+    # Cancellation and uncertain engine effects keep the run unfinished.
+    inference_native 'package stage publication' untimed discard bash -eu -c '
+        repository_root=$1
+        source "$repository_root/tools/package_inputs.sh"
+        package_publish_stage "$2" "$3"
+    ' bash "$repository_root" "$stage_run" "$package_profile"
+    stage_run=${stage_run%.in-progress}
+    stage_directory="$stage_run/inputs/stage"
     # The separate controller has returned. Hold this fixed stdout publisher
     # so an unread full pipe cannot defer cancellation before config cleanup.
     source "$repository_root/tools/operator_guidance.sh"
     if [[ $package_profile == inference ]]; then report_name=advisories.json; else report_name=$package_profile-advisories.json; fi
     next_actions=$(printf 'Review %s/%s.lock and %s/%s for dependency changes and advisory findings.\n' \
         "$stage_directory" "$package_profile" "$stage_directory" "$report_name"; \
-        next_make_command 'After that review, apply this stage:' "$apply_target" "STAGE=${stage_directory##*/}")
+        next_make_command 'After that review, apply this stage:' "$apply_target" "STAGE=${stage_run##*/}")
 elif [[ "$1" == apply && $print_command == false ]]; then
+    # The consumed source and reviewed payload belong to retention, including
+    # failures and uncertain clients. Only the completed apply permits success.
+    if ! "$inference_retirement_confirmed"; then exit 1; fi
+    inference_native 'package apply publication' untimed discard bash -eu -c '
+        repository_root=$1
+        source "$repository_root/tools/package_inputs.sh"
+        package_publish_apply "$2" "$3"
+    ' bash "$repository_root" "$apply_run" "$NMRNET_STAGE_INPUT"
+    apply_run=${apply_run%.in-progress}
     source "$repository_root/tools/operator_guidance.sh"
     if [[ $package_profile == inference ]]; then wheelhouse_target=packages/wheelhouse; else wheelhouse_target=packages/$package_profile/wheelhouse; fi
     next_actions=$(next_make_command 'Next, acquire wheels for the reviewed lock:' "$wheelhouse_target")

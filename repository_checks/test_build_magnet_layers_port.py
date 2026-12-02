@@ -20,6 +20,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tests.fixtures.package_outputs import publish_lock
+
 from repository_checks.fixtures.containers.fixture import ROOT, LauncherFixture
 from repository_checks.test_build_inputs_port import instructions
 
@@ -240,7 +242,7 @@ class NativeRenderedAuthorityChecks(unittest.TestCase):
             ("container.sh", "test", {}, 64 * 1024**2, 512 * 1024**2),
             ("container.sh", "test/repository", {}, 64 * 1024**2, 512 * 1024**2),
             ("inference_image.sh", "import", {}, 256 * 1024**2, 2 * 1024**3),
-            ("packages.sh", "apply", {"NMRNET_STAGE_INPUT": "lock.fixture"}, 1024**3, 2 * 1024**3),
+            ("packages.sh", "apply", {}, 1024**3, 2 * 1024**3),
             ("wheelhouse.sh", "check", {}, 64 * 1024**2, 512 * 1024**2),
             ("baseline.sh", "prepare", {}, 256 * 1024**2, 2 * 1024**3),
             ("baseline.sh", "run", {}, 256 * 1024**2, 4 * 1024**3),
@@ -249,10 +251,10 @@ class NativeRenderedAuthorityChecks(unittest.TestCase):
             with self.subTest(launcher=launcher, action=action), tempfile.TemporaryDirectory() as directory:
                 fixture = LauncherFixture(Path(directory))
                 baseline = fixture.baseline_inputs()
-                stage = fixture.root / ".work/packages-stage/lock.fixture"
-                stage.mkdir(parents=True)
-                (stage / "image-id").write_text("sha256:" + "b" * 64 + "\n")
+                stage = publish_lock(fixture.root, "inference", "unix:///var/run/docker.sock", "sha256:" + "b" * 64)
                 additions = baseline if launcher == "baseline.sh" and action == "run" else lane_additions
+                if launcher == "packages.sh":
+                    additions = additions | {"NMRNET_STAGE_INPUT": stage.parents[1].name}
                 before = len(fixture.calls())
                 printed = launcher == "container.sh" and action == "test/repository"
                 prepared = fixture.root / ".work/baseline/prepared"

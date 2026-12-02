@@ -17,7 +17,11 @@ import subprocess
 import sys
 import time
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+from make.bootstrap.acquisition.tools import work
+from tests.fixtures.package_outputs import publish_lock
 
 from repository_checks import test_packages_client_config as clients
 
@@ -26,6 +30,8 @@ class PackageInputCaptureTests(unittest.TestCase):
     _remove_retained = clients.PackagesClientTests._remove_retained
     _remember = clients.PackagesClientTests._remember
     owned_calls = clients.PackagesClientTests.owned_calls
+    stage_payloads = clients.PackagesClientTests.stage_payloads
+    apply_captures = clients.PackagesClientTests.apply_captures
 
     def setUp(self):
         clients.PackagesClientTests.setUp(self)
@@ -67,15 +73,12 @@ class PackageInputCaptureTests(unittest.TestCase):
 
     def apply_packages(self, stage, *, additions=None):
         # silent-defaults: allow-contract -- Omitted additions leave the apply environment unchanged; supplied entries select per-call faults and mutations; proof=repository_checks/test_package_inputs.py::PackageInputCaptureTests.test_apply_uses_fresh_current_intent_and_captured_execution_for_actual_pair
-        return self.caller("apply", environment=self.environment | {"NMRNET_STAGE_INPUT": stage.name} | (additions or {}))
+        return self.caller("apply", environment=self.environment | {"NMRNET_STAGE_INPUT": stage.parents[1].name} | (additions or {}))
 
     def captured_stage(self):
-        found = [path for path in self.stage_directory().glob("lock.*") if path.name != "lock.fixture"]
+        found = [path for path in self.stage_payloads() if path != self.stage]
         self.assertEqual(1, len(found))
         return found[0]
-
-    def stage_directory(self):
-        return self.root / ".work/packages-stage"
 
     def expected_hashes(self):
         return {name: hashlib.sha256(content).hexdigest() for name, content in self.intent.items()}
@@ -106,8 +109,8 @@ class PackageInputCaptureTests(unittest.TestCase):
         build = json.loads((self.root / "capture-build.json").read_text())
         controller = json.loads((self.root / "capture-controller.json").read_text())
         worker = json.loads((self.root / "worker-stage.json").read_text())
-        self.assertEqual(str(capture), build["capture"])
-        self.assertEqual(str(capture), controller["capture"])
+        self.assertEqual(str(stage.parents[1]) + ".in-progress/inputs/stage/.inputs", build["capture"])
+        self.assertEqual(build["capture"], controller["capture"])
         self.assertEqual(self.expected_hashes(), worker["inputs_sha256"])
         self.assertEqual(self.expected_hashes(), {name: value["sha256"] for name, value in controller["inputs"].items()})
         self.assertTrue(all(value["mode"] == 0o640 for value in controller["inputs"].values()))
@@ -122,6 +125,95 @@ class PackageInputCaptureTests(unittest.TestCase):
             self.assertEqual(b"mutation after admission\n", (self.root / "requirements" / name).read_bytes())
         self.assertEqual("# mutated live execution\n", (self.root / "tools/package_lock.py").read_text())
         self.assertEqual("sha256:" + "b" * 64 + "\n", (stage / "image-id").read_text())
+        run = stage.parents[1]
+        request = work.read_record(run / "inputs/request.json")
+        self.assertEqual(
+            ("lock", "inference", "a" * 40), (request["operation"], request["profile"], request["revision"])
+        )
+        self.assertEqual("success", work.read_record(run / "stage.json")["outcome"])
+        self.assertFalse(run.name.endswith(".in-progress"))
+        self.assertFalse((self.root / ".work/packages-stage").exists())
+
+    def test_selected_payload_copy_excludes_cleanup_and_survives_source_retirement(self):
+        newer = publish_lock(self.root, "inference", "unix:///var/run/docker.sock", self.identity.decode().strip())
+        (newer / "inference.lock").write_bytes(b"newer unselected lock\n")
+        (newer / "advisories.json").write_bytes(b"newer unselected report\n")
+        facts = work.read_record(self.stage_run / "stage.json")
+        facts["completed_at"] = (datetime.now(UTC) - timedelta(days=31)).isoformat()
+        work.write_record(self.stage_run / "stage.json", facts)
+        expected = {path.name: path.read_bytes() for path in self.stage.iterdir()}
+        capture = self.root / "selected-copy"
+        capture.mkdir(mode=0o700)
+        ready, release = self.root / "copy-ready", self.root / "copy-release"
+        program = """import os, pathlib, shutil, sys, time
+original = shutil.copyfileobj
+def paused(source, destination):
+    pathlib.Path(os.environ['PACKAGE_COPY_READY']).touch()
+    deadline = time.monotonic() + 10
+    while not pathlib.Path(os.environ['PACKAGE_COPY_RELEASE']).exists():
+        if time.monotonic() >= deadline:
+            raise TimeoutError('Package copy fixture was not released')
+        time.sleep(0.01)
+    original(source, destination)
+shutil.copyfileobj = paused
+exec(compile(sys.stdin.read(), 'retained-package-copy', 'exec'))
+"""
+        copier = subprocess.Popen(
+            [
+                "bash",
+                "-eu",
+                "-c",
+                'repository_root=$1; source "$1/tools/package_inputs.sh"; '
+                'package_capture_stage "$2" inference "$3" unix:///var/run/docker.sock',
+                "bash",
+                str(self.root),
+                str(capture),
+                self.stage_run.name,
+            ],
+            env=self.environment
+            | {
+                "PACKAGE_COPY_READY": str(ready),
+                "PACKAGE_COPY_RELEASE": str(release),
+                "BASH_FUNC_python3%%": "() { shift 2; command python3 -B -c " + shlex.quote(program) + ' "$@"; }',
+            },
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        cleaner = None
+        try:
+            clients.PackagesClientTests._wait_path(self, ready)
+            descriptor = os.open(self.root / "tmp", os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                with self.assertRaises(BlockingIOError):
+                    fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            finally:
+                os.close(descriptor)
+            cleaner = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-B",
+                    str(self.root / "make/bootstrap/acquisition/tools/work.py"),
+                    "--root",
+                    str(self.root),
+                    "clean",
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+            self.assertIsNone(cleaner.poll())
+            release.touch()
+            stdout, stderr = copier.communicate(timeout=10)
+            self.assertEqual(0, copier.returncode, msg=stderr.decode())
+            self.assertEqual(b"", stdout)
+            _, stderr = cleaner.communicate(timeout=10)
+            self.assertEqual(0, cleaner.returncode, msg=stderr.decode())
+            self.assertFalse(self.stage_run.exists())
+            self.assertEqual(expected, {path.name: path.read_bytes() for path in (capture / "stage").iterdir()})
+        finally:
+            release.touch()
+            copier.communicate(timeout=10)
+            if cleaner is not None:
+                cleaner.communicate(timeout=10)
 
     def test_preparation_capture_and_apply_leave_inference_outputs_unchanged(self):
         intent = b"rdkit==2026.9.1\n"
@@ -149,7 +241,7 @@ class PackageInputCaptureTests(unittest.TestCase):
         before = (self.root / "requirements/inference.lock").read_bytes()
         preparation_before = (self.root / "requirements/preparation.lock").read_bytes()
         arguments = ("apply", "preparation")
-        environment = self.environment | {"NMRNET_STAGE_INPUT": stage.name}
+        environment = self.environment | {"NMRNET_STAGE_INPUT": stage.parents[1].name}
         rejected = self.caller(*arguments, environment=environment)
         self.assertNotEqual(0, rejected.returncode)
         self.assertIn("dependency inputs changed after staging", rejected.stderr)
@@ -174,7 +266,11 @@ class PackageInputCaptureTests(unittest.TestCase):
         self.assertIn("dependency inputs changed after staging", rejected.stderr)
         self.assertEqual(b"previous lock\n", (outputs / "inference.lock").read_bytes())
         self.assertEqual(b"previous advisory\n", (outputs / "advisories.json").read_bytes())
-        self.assertFalse(list(self.stage_directory().glob(".apply.*")))
+        failed_capture, = self.apply_captures()
+        self.assertTrue(failed_capture.parents[1].name.endswith(".in-progress"))
+        self.assertEqual(self.intent["build.in"], (stage / ".inputs/requirements/build.in").read_bytes())
+        self.assertEqual(b"changed after staging\n", (failed_capture / "requirements/build.in").read_bytes())
+        self.assertEqual((stage / "inference.lock").read_bytes(), (failed_capture / "stage/inference.lock").read_bytes())
         (outputs / "build.in").write_bytes(self.intent["build.in"])
         # Old stage intent cannot authorize apply. It is deliberately unrelated
         # now; current admission matches the reviewed report independently.
@@ -186,7 +282,14 @@ class PackageInputCaptureTests(unittest.TestCase):
         worker = json.loads((self.root / "worker-apply.json").read_text())
         self.assertEqual(self.expected_hashes(), worker["inputs_sha256"])
         self.assertEqual(2, len(worker["tools_sha256"]))
-        self.assertFalse(list(self.stage_directory().glob(".apply.*")))
+        captures = [path for path in self.apply_captures() if path != failed_capture]
+        self.assertEqual(1, len(captures))
+        completed = captures[0].parents[1]
+        self.assertFalse(completed.name.endswith(".in-progress"))
+        self.assertEqual("success", work.read_record(completed / "apply.json")["outcome"])
+        self.assertEqual(stage.parents[1].name + "\n", (completed / "inputs/selected-stage").read_text())
+        self.assertEqual(self.intent["build.in"], (captures[0] / "requirements/build.in").read_bytes())
+        self.assertEqual((stage / "inference.lock").read_bytes(), (captures[0] / "stage/inference.lock").read_bytes())
         self.assertTrue((stage / ".inputs").is_dir())
 
     def test_committed_execution_rejects_dirty_bytes_links_and_wrong_inventory(self):
@@ -249,41 +352,36 @@ class PackageInputCaptureTests(unittest.TestCase):
                 (self.root / "requirements/inference.in").write_bytes(self.intent["inference.in"])
                 (self.root / "requirements/inference.in").chmod(0o640)
 
-    def test_apply_unknown_retains_capture_and_cleanup_failure_reports_attempt_truth(self):
+    def test_apply_unknown_and_failed_clients_retain_dated_inputs(self):
         unknown = self.caller(
-            "apply", environment=self.environment | {"NMRNET_STAGE_INPUT": "lock.fixture", "NMRNET_PACKAGE_READY_FAULT": "1"}
+            "apply", environment=self.environment | {"NMRNET_STAGE_INPUT": self.stage_run.name, "NMRNET_PACKAGE_READY_FAULT": "1"}
         )
         self.assertEqual(1, unknown.returncode, msg=unknown.stderr)
-        self.assertIn("private apply inputs retained at", unknown.stderr)
-        captures = list(self.stage_directory().glob(".apply.*"))
+        self.assertIn("package apply run retained at", unknown.stderr)
+        captures = list(self.apply_captures())
         self.assertEqual(1, len(captures))
         self.assertEqual(0o700, stat.S_IMODE(captures[0].stat().st_mode))
         self.assertEqual([], self.owned_calls())
-        for deletion in (False, True):
-            with self.subTest(deletion=deletion):
-                # silent-defaults: allow-contract -- The deletion case executes real rm before returning 23; the other case leaves its apply capture, with primary status and actual remaining paths checked; proof=repository_checks/test_package_inputs.py::PackageInputCaptureTests.test_apply_unknown_retains_capture_and_cleanup_failure_reports_attempt_truth
-                removal = (
-                    '() { if [[ "$*" == *packages-stage/.apply.* ]]; then '
-                    + ('command rm "$@"; ' if deletion else "")
-                    + 'return 23; fi; command rm "$@"; }'
-                )
-                # No actual worker effects are needed for this cleanup fault:
-                # the original finite client preserves its ordinary status37.
-                (self.root / "bin/docker").unlink()
-                (self.root / "bin/docker").symlink_to(Path(clients.__file__).resolve())
-                (self.root / "native-status").write_text("37")
-                result = self.caller(
-                    "apply", environment=self.environment | {"NMRNET_STAGE_INPUT": "lock.fixture", "BASH_FUNC_rm%%": removal}
-                )
-                self.assertEqual(37, result.returncode, msg=result.stderr)
-                self.assertIn("Cannot confirm package apply input removal; attempted path", result.stderr)
-                self.assertIn("(status 23)", result.stderr)
-                self.assertNotIn("private apply inputs retained", result.stderr)
-                remaining = [path for path in self.stage_directory().glob(".apply.*") if path != captures[0]]
-                # silent-defaults: allow-contract -- Cleanup expects zero or one new apply capture according to the declared deletion stimulus; the earlier unknown-retirement capture is excluded explicitly; proof=repository_checks/test_package_inputs.py::PackageInputCaptureTests.test_apply_unknown_retains_capture_and_cleanup_failure_reports_attempt_truth
-                self.assertEqual(0 if deletion else 1, len(remaining))
-                for path in remaining:
-                    subprocess.run(["/bin/rm", "-rf", "--", str(path)], check=True)
+        self.assertTrue(captures[0].parents[1].name.endswith(".in-progress"))
+        attempted = self.root / "payload-removal-attempt"
+        removal = '() { if [[ "$*" == *"_lock-apply"* ]]; then touch "$PACKAGE_PAYLOAD_REMOVAL"; return 23; fi; command rm "$@"; }'
+        (self.root / "bin/docker").unlink()
+        (self.root / "bin/docker").symlink_to(Path(clients.__file__).resolve())
+        (self.root / "native-status").write_text("37")
+        result = self.caller(
+            "apply",
+            environment=self.environment
+            | {"NMRNET_STAGE_INPUT": self.stage_run.name, "BASH_FUNC_rm%%": removal, "PACKAGE_PAYLOAD_REMOVAL": str(attempted)},
+        )
+        self.assertEqual(37, result.returncode, msg=result.stderr)
+        self.assertFalse(attempted.exists())
+        remaining = [path for path in self.apply_captures() if path != captures[0]]
+        self.assertEqual(1, len(remaining))
+        run = remaining[0].parents[1]
+        self.assertTrue(run.name.endswith(".in-progress"))
+        self.assertFalse((run / "apply.json").exists())
+        self.assertTrue((remaining[0] / "context/tools/package_lock.py").is_file())
+        self.assertEqual((self.stage / "inference.lock").read_bytes(), (remaining[0] / "stage/inference.lock").read_bytes())
         command = [str(self.root / "bin/git"), "-C", str(self.root)]
         short = subprocess.run(
             [*command, "ls-tree", "-r", "-z", "a" * 40], env=self.environment, capture_output=True, check=False
@@ -325,7 +423,7 @@ class PackageInputCaptureTests(unittest.TestCase):
                             env=self.environment
                             | {
                                 "NMRNET_NETWORK_INTERFACE_INPUT": "lo",
-                                "NMRNET_STAGE_INPUT": "lock.fixture",
+                                "NMRNET_STAGE_INPUT": self.stage_run.name,
                                 "NMRNET_CAPTURE_UTILITY_READY": str(ready),
                                 "NMRNET_CAPTURE_CONFIG_READY": str(config_ready),
                                 "BASH_FUNC_cp%%": function,
@@ -363,7 +461,7 @@ class PackageInputCaptureTests(unittest.TestCase):
                         self.assertEqual(0o700, stat.S_IMODE(scratch.stat().st_mode))
                         worker = Path("/proc", str(utility), "cmdline").read_bytes().split(b"\0")
                         self.assertEqual([b"bash", b"-eu", b"-c"], worker[:3])
-                        self.assertIn(b'package_capture_inputs "$2" "$3" "$4"', worker[3])
+                        self.assertIn(b'package_capture_inputs "$2" "$3" "$4" "$5"', worker[3])
                         self.assertEqual([b"bash", str(self.root).encode(), action.encode()], worker[4:7])
                         self.assertEqual(b"inference", worker[8])
                         capture = Path(worker[7].decode())
@@ -377,7 +475,10 @@ class PackageInputCaptureTests(unittest.TestCase):
                         self.assertEqual(status, process.wait(timeout=5))
                         self.assertFalse(Path("/proc", str(utility)).exists())
                         self.assertFalse(Path("/proc", str(anchor)).exists())
-                        self.assertEqual(action == "stage", capture.is_dir())
+                        self.assertTrue(capture.is_dir())
+                        if action == "apply":
+                            self.assertTrue(capture.parents[1].name.endswith("_lock-apply.in-progress"))
+                            self.assertFalse((capture.parents[1] / "apply.json").exists())
                         self.assertFalse(config.exists())
                         self.assertEqual(before_record, (record.read_bytes(), record.stat().st_ino))
                         self.assertEqual(b"", process.stdout.read())

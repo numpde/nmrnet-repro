@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 from make.bootstrap.acquisition.tools.work import allocate_run, publish_images
+from tests.fixtures.package_outputs import publish_lock
 
 MODULES = (
     "checker",
@@ -150,8 +151,7 @@ class ToolingLauncherTests(unittest.TestCase):
         ):
             (self.root / f"requirements/{name}").write_text("fixture")
         (self.root / ".work/wheelhouse").mkdir(parents=True)
-        (self.root / ".work/packages-stage/lock.TEST").mkdir(parents=True)
-        (self.root / ".work/packages-stage/lock.TEST/image-id").write_text("sha256:" + "a" * 64 + "\n")
+        self.package_stage = publish_lock(self.root, "inference", "unix:///var/run/docker.sock", "sha256:" + "a" * 64)
 
     def commands(self, owner, lane, *arguments):
         # An incorrect ambient marker must not alter the fixed container grant.
@@ -167,7 +167,7 @@ class ToolingLauncherTests(unittest.TestCase):
                 "NMRNET_WHEELHOUSE_INPUT_ORIGIN": "command line",
                 "NMRNET_NETWORK_INTERFACE_INPUT": "lo",
                 "NMRNET_SHARED_RUNTIME_IMAGE_INPUT": "sha256:" + "a" * 64,
-                "NMRNET_STAGE_INPUT": "lock.TEST",
+                "NMRNET_STAGE_INPUT": self.package_stage.parents[1].name,
             },
             text=True,
             capture_output=True,
@@ -330,7 +330,7 @@ class ToolingLauncherTests(unittest.TestCase):
                 self.assertEqual(2, result.returncode)
                 self.assertEqual("", result.stdout)
                 self.assertNotIn("private-input", result.stderr)
-                self.assertEqual(["lock.TEST"], sorted(path.name for path in (self.root / ".work/packages-stage").iterdir()))
+                self.assertEqual([self.package_stage.parents[1]], list((self.root / "tmp").glob("*_lock*")))
 
     def assert_guarded_module(self, command, module, writable, source_root):
         self.assertIn("NMRNET_IN_CONTAINER=1", command)
@@ -358,7 +358,7 @@ class ToolingLauncherTests(unittest.TestCase):
             self.commands("packages", "apply")[0],
             "package_lock",
             [f"type=bind,src={self.root}/requirements,dst=/output"],
-            self.root / ".work/packages-stage/.apply.PRINT/context",
+            self.root / "tmp/20000101-000000-000000_lock-apply.in-progress/inputs/apply/context",
         )
 
     def test_package_stage_supplies_fixed_marker_to_image_entrypoint(self):

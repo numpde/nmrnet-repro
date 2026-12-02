@@ -25,6 +25,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.fixtures.package_outputs import publish_lock
+
 from repository_checks.fixtures.containers.fixture import ROOT, LauncherFixture
 
 
@@ -112,11 +114,9 @@ class OperatorInputTests(unittest.TestCase):
                 self.assertEqual(2, result.returncode, msg=result.stderr)
                 self.assertFalse(sentinel.exists())
                 self.assertFalse(fixture.calls())
-            stage = fixture.root / ".work/packages-stage/lock.fixture"
-            stage.mkdir(parents=True)
-            (stage / "image-id").write_text("sha256:" + "b" * 64 + "\n")
+            stage = publish_lock(fixture.root, "preparation", "unix:///var/run/docker.sock", "sha256:" + "b" * 64)
             result = fixture.run(
-                "packages.sh", "--print", "apply", "preparation", additions={"NMRNET_STAGE_INPUT": "lock.fixture"}
+                "packages.sh", "--print", "apply", "preparation", additions={"NMRNET_STAGE_INPUT": stage.parents[1].name}
             )
             self.assertEqual(0, result.returncode, msg=result.stderr)
             arguments = shlex.split(result.stdout)
@@ -350,13 +350,14 @@ class OperatorInputTests(unittest.TestCase):
             self.assertEqual(b"fixture archive", archive.read_bytes())
             arguments = fixture.calls()[-1]["arguments"]
             self.assertEqual("weight.zip", arguments[arguments.index("--name") + 1])
-            stage = fixture.root / ".work/packages-stage/lock.fixture"
-            stage.mkdir(parents=True)
-            (stage / "image-id").write_text("sha256:" + "b" * 64 + "\n")
-            result = fixture.make("packages/lock/apply", "STAGE=lock.fixture")
+            stage = publish_lock(fixture.root, "inference", "unix:///var/run/docker.sock", "sha256:" + "b" * 64)
+            result = fixture.make("packages/lock/apply", "STAGE=" + stage.parents[1].name)
             self.assertEqual(0, result.returncode, msg=result.stderr)
             arguments = fixture.calls()[-1]["arguments"]
-            self.assertIn(f"type=bind,src={stage},dst=/stage,readonly", arguments)
+            captured = next(value for value in arguments if value.endswith(",dst=/stage,readonly"))
+            self.assertTrue(captured.startswith(f"type=bind,src={fixture.root}/tmp/"))
+            self.assertIn("_lock-apply.in-progress/inputs/apply/stage,dst=/stage,readonly", captured)
+            self.assertNotIn(str(stage), captured)
 
 
 class EngineEnvironmentTests(unittest.TestCase):

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Freeze execution from Git while admitting editable dependency intent from the
-# current worktree. The caller owns the capture lifetime and action boundary.
+# Capture committed execution, editable dependency intent and reviewed payloads.
+# The common run owner retains these inputs beyond native client retirement.
 source "$repository_root/tools/git_inputs.sh"
 
 package_capture_inputs() {
@@ -15,7 +15,7 @@ package_capture_inputs() {
     if [[ $action == stage ]]; then
         execution=(containers/packages/Dockerfile.lock containers/packages/Dockerfile.lock.dockerignore "${execution[@]}")
     fi
-    parent_head=$(repository_git -C "$repository_root" rev-parse --verify 'HEAD^{commit}')
+    parent_head=$4
     [[ "$parent_head" =~ ^[0-9a-f]{40}$ ]] \
         || { git_input_failure 'package execution inputs' 'parent HEAD is not a full commit ID.'; return 2; }
     mkdir -- "$destination/context" "$destination/requirements"
@@ -45,4 +45,78 @@ package_capture_inputs() {
             return 2
         fi
     done
+}
+
+package_capture_stage() {
+    python3 -B - "$repository_root" "$@" <<'PY' || return 2
+import os
+from pathlib import Path
+import shutil
+import stat
+import sys
+
+root, destination = map(Path, sys.argv[1:3])
+profile, name, engine = sys.argv[3:]
+sys.path.insert(0, str(root / 'make/bootstrap/acquisition/tools'))
+import work
+
+with work.run_lock(root) as parent:
+    entries, _protected = work.run_snapshot(parent)
+    if name not in entries:
+        raise ValueError(f'Cannot apply package stage {name=}: no retained run has that name')
+    directory, request, facts, _completed = entries[name]
+    if (request['operation'], request['profile'], request['engine']) != ('lock', profile, engine) or facts is None or facts['outcome'] != 'success':
+        raise ValueError(f'Cannot apply package stage {name=}: select a successful lock run for {profile=} on {engine=}')
+    payload = directory / 'inputs/stage'
+    metadata = payload.lstat()
+    if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.getuid() or metadata.st_mode & 0o022:
+        raise ValueError(f'Cannot apply package stage {name=}: its payload must be an operator-owned directory')
+    work.read_image_id(payload / 'image-id')
+    target = destination / 'stage'
+    target.mkdir(mode=0o700)
+    report = 'advisories.json' if profile == 'inference' else 'preparation-advisories.json'
+    for leaf in ('image-id', profile + '.lock', report):
+        descriptor = os.open(payload / leaf, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(descriptor, 'rb') as source, (target / leaf).open('xb') as output:
+            metadata = os.fstat(source.fileno())
+            if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.getuid():
+                raise ValueError(f'Cannot apply package stage {name=}: {leaf=} must be an operator-owned regular file')
+            shutil.copyfileobj(source, output)
+PY
+}
+
+package_publish_stage() {
+    python3 -B - "$repository_root" "$@" <<'PY'
+import os
+from pathlib import Path
+import stat
+import sys
+
+root, directory = map(Path, sys.argv[1:3])
+profile = sys.argv[3]
+sys.path.insert(0, str(root / 'make/bootstrap/acquisition/tools'))
+import work
+
+payload = directory / 'inputs/stage'
+work.read_image_id(payload / 'image-id')
+report = 'advisories.json' if profile == 'inference' else 'preparation-advisories.json'
+for leaf in (profile + '.lock', report):
+    metadata = (payload / leaf).lstat()
+    if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.getuid():
+        raise ValueError(f'Cannot publish package stage: {leaf=} must be an operator-owned regular producer output')
+work.complete_run(root, directory, {'stage': 'inputs/stage'}, 'success')
+PY
+}
+
+package_publish_apply() {
+    python3 -B - "$repository_root" "$@" <<'PY'
+from pathlib import Path
+import sys
+
+root, directory = map(Path, sys.argv[1:3])
+sys.path.insert(0, str(root / 'make/bootstrap/acquisition/tools'))
+import work
+
+work.complete_run(root, directory, {'stage': sys.argv[3]}, 'success')
+PY
 }
