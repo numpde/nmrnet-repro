@@ -5,7 +5,7 @@ services:
     extends: {file: compose/base.yaml, service: worker}
     image: nmrnet-repro/inference:local
     entrypoint: [/usr/local/bin/python, -I, -B, -m, nmrnet_provider.worker_main]
-    command: [prediction, --socket, /native/prediction/runner.sock, --scratch, /scratch, --operation-seconds, '670', --startup-seconds, '6', --terminate-seconds, '6', --kill-seconds, '6', --cleanup-seconds, '6']
+    command: [prediction, --socket, /native/prediction/runner.sock, --scratch, /scratch, --startup-seconds, '6', --terminate-seconds, '6', --kill-seconds, '6', --cleanup-seconds, '6']
     mem_limit: 4g
     memswap_limit: 4g
     volumes:

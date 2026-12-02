@@ -22,11 +22,19 @@ def main(arguments=None):
     parser.add_argument("role", choices=("prediction", "reader", "smiles"))
     for name in ("socket", "scratch"):
         parser.add_argument("--" + name, required=True)
-    for name in ("operation", "startup", "terminate", "kill", "cleanup"):
+    parser.add_argument("--operation-seconds", type=float)
+    for name in ("startup", "terminate", "kill", "cleanup"):
         parser.add_argument("--" + name + "-seconds", type=float, required=True)
     parser.add_argument("--check-config", action="store_true")
     options = parser.parse_args(arguments)
-    for name in ("operation", "startup", "terminate", "kill", "cleanup"):
+    if options.role == "prediction":
+        if options.operation_seconds is not None:
+            parser.error("Prediction uses its owner-session lifetime; do not supply --operation-seconds.")
+    elif options.operation_seconds is None:
+        parser.error("Source readers and conformer generators require --operation-seconds.")
+    else:
+        require_seconds(options.operation_seconds)
+    for name in ("startup", "terminate", "kill", "cleanup"):
         require_seconds(getattr(options, name + "_seconds"))
     if options.check_config:
         # Compile the installed role's real SDK contract without creating a
@@ -48,7 +56,11 @@ def main(arguments=None):
         return
     child = [sys.executable, "-I", "-B", "-m", "provider_core.process_worker"]
     supervisor = ["--role", options.role, "--socket", options.socket, "--scratch", options.scratch, "--status-directory", "/run"]
-    for name in ("operation", "startup", "terminate", "kill", "cleanup"):
+    if options.role == "prediction":
+        supervisor.append("--owner-session-lifetime")
+    else:
+        supervisor.extend(("--operation-seconds", str(options.operation_seconds)))
+    for name in ("startup", "terminate", "kill", "cleanup"):
         supervisor.extend(("--" + name + "-seconds", str(getattr(options, name + "_seconds"))))
     supervise([*supervisor, "--", *child])
 

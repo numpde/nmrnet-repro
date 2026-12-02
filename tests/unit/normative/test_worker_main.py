@@ -17,8 +17,6 @@ COMMON = [
     "/runtime/runner.sock",
     "--scratch",
     "/tmp/operations",
-    "--operation-seconds",
-    "10",
     "--startup-seconds",
     "1",
     "--terminate-seconds",
@@ -28,6 +26,7 @@ COMMON = [
     "--cleanup-seconds",
     "1",
 ]
+SOURCE_COMMON = [*COMMON, "--operation-seconds", "10"]
 
 
 class RuntimeLoggingTests(unittest.TestCase):
@@ -104,7 +103,7 @@ else:
 class RunnerCompositionTests(unittest.TestCase):
     def test_reader_supplies_one_fixed_isolated_child_command(self):
         with patch.object(worker_main, "supervise") as supervise:
-            worker_main.main(["reader", *COMMON, "--io-seconds", "2"])
+            worker_main.main(["reader", *SOURCE_COMMON])
         (arguments,) = supervise.call_args.args
         split = arguments.index("--")
         self.assertEqual(
@@ -114,22 +113,20 @@ class RunnerCompositionTests(unittest.TestCase):
                 "-I",
                 "-B",
                 "-m",
-                "nmrnet_provider.native_child",
-                "reader",
-                "--io-seconds",
-                "2.0",
+                "provider_core.process_worker",
             ],
         )
         self.assertEqual("10.0", arguments[arguments.index("--operation-seconds") + 1])
         self.assertEqual("reader", arguments[arguments.index("--role") + 1])
 
-    def test_generator_receives_only_its_explicit_settings(self):
+    def test_generator_uses_the_same_sdk_worker_with_a_bounded_source_lifetime(self):
         with patch.object(worker_main, "supervise") as supervise:
-            worker_main.main(
-                ["smiles", *COMMON, "--io-seconds", "2", "--seed", "17", "--max-iterations", "80", "--embedding-seconds", "1"]
-            )
+            worker_main.main(["smiles", *SOURCE_COMMON])
         (arguments,) = supervise.call_args.args
-        self.assertEqual(["--seed", "17", "--max-iterations", "80", "--embedding-seconds", "1"], arguments[-6:])
+        self.assertEqual(arguments[arguments.index("--") + 1:],
+                         [sys.executable, "-I", "-B", "-m", "provider_core.process_worker"])
+        self.assertEqual("10.0", arguments[arguments.index("--operation-seconds") + 1])
+        self.assertNotIn("--owner-session-lifetime", arguments)
 
     def test_prediction_uses_the_sdk_process_worker_child(self):
         with patch.object(worker_main, "supervise") as supervise:
@@ -141,3 +138,5 @@ class RunnerCompositionTests(unittest.TestCase):
             [sys.executable, "-I", "-B", "-m", "provider_core.process_worker"],
         )
         self.assertEqual("prediction", arguments[arguments.index("--role") + 1])
+        self.assertIn("--owner-session-lifetime", arguments[:split])
+        self.assertNotIn("--operation-seconds", arguments[:split])
