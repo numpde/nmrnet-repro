@@ -14,6 +14,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from nmrnet_inference import model
+from nmrnet_inference import prediction_contribution
 from nmrnet_inference.prediction_contribution import PredictionContribution, construct_prediction
 from nmrnet_inference.release import ReleasedPredictionSession
 from provider_core.process_worker import main
@@ -22,7 +23,7 @@ from provider_core.scientific import Contribution
 
 def record(root, event, **facts):
     with (root / "events.jsonl").open("a") as stream:
-        stream.write(json.dumps({"event": event, **facts}) + "\n")
+        stream.write(json.dumps({"event": event, "pid": os.getpid(), **facts}) + "\n")
 
 
 class Dictionary:
@@ -124,7 +125,6 @@ def construct_prediction_fixture(*, startup):
     Contribution.__init__(prediction)
     prediction.models = Models(root, startup["scenario"], generation)
     prediction.expected_declaration_sha256 = startup["expected_declaration_sha256"]
-    prediction.prediction = ObservedPrediction(prediction.models)
     return prediction
 
 
@@ -185,6 +185,7 @@ if __name__ == "__main__":
         patch.object(model, "load_prediction_dictionary_from_bytes", return_value=Dictionary()),
         patch.object(model, "compose_net_input", side_effect=compose),
         patch.object(model, "predict_composed_element", side_effect=calculate),
+        patch.object(prediction_contribution, "ReleasedPredictionSession", ObservedPrediction),
         patch.object(PredictionContribution, "close", close_prediction),
     ):
         main()

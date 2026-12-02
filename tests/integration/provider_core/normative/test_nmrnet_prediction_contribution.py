@@ -26,7 +26,7 @@ from tests.integration.nmrnet.session_ports import CoordinateJsonPreparation
 from nmrnet_inference.prediction_contribution import PredictionBatch, PredictionContribution
 from nmrnet_provider.input_geometry import prepare_json
 from nmrnet_provider.prepared_input import PreparedJobInput
-from nmrnet_provider.process_reports import ProviderProcessFailed, failure_evidence
+from nmrnet_provider.process_reports import failure_evidence
 from nmrnet_provider.session import NMRNetSession, SessionRetirementFailed
 from provider_core.attempt_record import acknowledge_start
 from provider_core.execution import ExecutionStopped
@@ -153,7 +153,7 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_early_session_cancellation_retires_uncooperative_model_without_replay(self):
         prediction, runner = self.prediction("uncooperative", stop_grace=0.15)
-        session, acknowledged, instructions = self.scientific_session(prediction, retirement_error=SessionRetirementFailed)
+        session, acknowledged, instructions = await self.scientific_session(prediction)
         prepared = await session.prepare(acknowledged, instructions, report_condition=unexpected_condition)
         invocation = asyncio.create_task(session.execute(prepared, report_condition=unexpected_condition))
         await self.wait_for(self.root / "model-entered")
@@ -186,8 +186,8 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
                     output=self.output,
                 )
 
-        session, acknowledged, instructions = self.scientific_session(
-            prediction, retirement_error=SessionRetirementFailed, input_preparation=BatchPreparation()
+        session, acknowledged, instructions = await self.scientific_session(
+            prediction, input_preparation=BatchPreparation()
         )
         prepared = await session.prepare(acknowledged, instructions, report_condition=unexpected_condition)
         cleanup_error = OSError(errno.EIO, "NMRNet fixture retirement failed")
@@ -254,7 +254,8 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, len(self.events("prepare")))
         self.assertEqual([1, 2], [item["head"] for item in self.events("head")])
 
-    def scientific_session(self, prediction, *, retirement_error=None, input_preparation=None):
+    async def scientific_session(self, prediction, *, input_preparation=None):
+        await prediction.start()
         raw = self.batch().requests[0]
         instructions = verify_job_input(response(raw), feed=facts(raw))
         acknowledged = acknowledge_start(replace(record(), input=instructions.identity), admission())
@@ -264,22 +265,14 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
             prediction=prediction,
             execution_identity={"image_id": "fixture"},
             selected_artifacts=selected_artifacts(),
-            input_preparation=input_preparation,
+            new_input_preparation=lambda _job_ref: input_preparation,
         )
-        if retirement_error is None:
-            self.addAsyncCleanup(session.retire)
-        else:
-
-            async def observe_failed_retirement():
-                with self.assertRaises(retirement_error):
-                    await session.retire()
-
-            self.addAsyncCleanup(observe_failed_retirement)
+        self.addAsyncCleanup(session.retire)
         return session, acknowledged, instructions
 
     async def test_session_prepares_predicts_and_assembles_result_through_sdk_worker(self):
         prediction, runner = self.prediction("success")
-        session, acknowledged, instructions = self.scientific_session(prediction)
+        session, acknowledged, instructions = await self.scientific_session(prediction)
         prepared = await session.prepare(acknowledged, instructions, report_condition=unexpected_condition)
         result = await session.execute(prepared, report_condition=unexpected_condition)
         self.assertIn(b"11", result.content)
@@ -287,13 +280,15 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(b"private fixture observation", result.evidence.content)
         self.assertEqual([[instructions.specification_bytes.hex()]], [event["requests"] for event in self.events("prepare")])
         await session.retire()
+        self.assertFalse(prediction.closed)
+        self.assertFalse(prediction.host.retired)
+        await prediction.close()
         self.assertTrue(prediction.host.retired)
         self.assertEqual([], list(runner.scratch.iterdir()))
 
-    async def test_stop_during_session_startup_keeps_sdk_custody_and_blocks_model_entry(self):
+    async def test_stop_during_provider_startup_keeps_sdk_custody_and_blocks_model_entry(self):
         prediction, runner = self.prediction("hold-startup")
-        session, acknowledged, instructions = self.scientific_session(prediction)
-        task = asyncio.create_task(session.prepare(acknowledged, instructions, report_condition=unexpected_condition))
+        task = asyncio.create_task(prediction.start())
         try:
             await self.wait_for(self.root / "starting")
             task.cancel()
@@ -301,8 +296,8 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
             (self.root / "release").touch()
         with self.assertRaises(asyncio.CancelledError):
             await task
-        await session.retire()
-        await session.retire()
+        await prediction.close()
+        await prediction.close()
         self.assertEqual([], self.events("prepare"))
         self.assertEqual([], self.events("head"))
         self.assertTrue(prediction.host.retired)
@@ -330,7 +325,7 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_session_revoked_during_backoff_never_starts_replacement(self):
         prediction, runner = self.prediction("permission-backoff")
-        session, acknowledged, instructions = self.scientific_session(prediction)
+        session, acknowledged, instructions = await self.scientific_session(prediction)
         prepared = await session.prepare(acknowledged, instructions, report_condition=unexpected_condition)
         stopped = ExecutionStopped(SimpleNamespace(state="expired", job_state="closed"))
         revoked = False
@@ -446,16 +441,14 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ExceptionGroup) as cleanup:
             await prediction.close()
         report = failure_evidence(
-            ProviderProcessFailed(
-                (("prediction", science.exception), ("independent retirement", cleanup.exception)),
-                requires_host_retirement=False,
-            ),
+            ExceptionGroup("Prediction and independent retirement failed", [science.exception, cleanup.exception]),
             secrets=(),
         )
         rendered = json.dumps(report)
         self.assertIn("Fixture later head failed", rendered)
         self.assertIn("Fixture independent cleanup failed", rendered)
-        self.assertIn("independent retirement", rendered)
+        self.assertEqual(report["exception_type"], "ExceptionGroup")
+        self.assertEqual([edge["relationship"] for edge in report["relationships"]], ["group member", "group member"])
         self.assertIn(hashlib.sha256(batch.requests[0]).hexdigest(), rendered)
         summary = json.loads(decoded_error_evidence(science.exception).notes[0])
         self.assertEqual(2, summary["failed_geometry"])

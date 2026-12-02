@@ -645,10 +645,10 @@ case "$1" in
                     command+=(test_nmrnet_service_admission.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/service ]]; then
-                    command+=(test_nmrnet_service.py test_nmrnet_service_recovery.py test_nmrnet_service_prose_outage.py)
+                    command+=(test_nmrnet_job_service.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/recovery ]]; then
-                    command+=(test_nmrnet_service_recovery.py test_nmrnet_reference_lifecycle.py test_nmrnet_prediction_recovery.py test_nmrnet_prediction_contribution.py)
+                    command+=(test_nmrnet_reference_lifecycle.py test_nmrnet_prediction_recovery.py test_nmrnet_prediction_contribution.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/interpreter-ambiguity ]]; then
                     command+=(test_nmrnet_interpreter_ambiguity.py)
@@ -666,7 +666,7 @@ case "$1" in
                     command+=(test_nmrnet_session.py test_nmrnet_prediction_recovery.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/delivery ]]; then
-                    command+=(test_nmrnet_service_recovery.py)
+                    command+=(test_nmrnet_job_service.py)
                 fi
                 ;;
             test/unit/provider/result|\

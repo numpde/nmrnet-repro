@@ -43,7 +43,7 @@ class PredictionOutcomes:
 
 
 class PredictionContribution(Contribution):
-    """Run one exact request batch inside a replaceable prediction process."""
+    """Keep the model owner resident and give each batch its own one-use session."""
 
     def __init__(self, *, startup):
         super().__init__()
@@ -56,7 +56,6 @@ class PredictionContribution(Contribution):
             checkpoint_root=Path(startup["checkpoint_root"]),
         )
         self.expected_declaration_sha256 = startup["expected_declaration_sha256"]
-        self.prediction = ReleasedPredictionSession(self.models)
 
     @operation()
     def runtime_identity(self) -> PredictionRuntime:
@@ -74,10 +73,11 @@ class PredictionContribution(Contribution):
 
     @operation(interruption=InterruptionSupport.COOPERATIVE, retryable_failures=(ModelCallFailed,))
     def predict(self, *, scientific_input: PredictionBatch, control: ScientificControl) -> PredictionOutcomes:
-        handle = self.prediction.prepare(scientific_input.requests)
+        prediction = ReleasedPredictionSession(self.models)
+        handle = prediction.prepare(scientific_input.requests)
         if control.stop_requested:
             raise CancelledError("Prediction stopped after preparation; model execution was not entered.")
-        outcomes = self.prediction.execute(handle)
+        outcomes = prediction.execute(handle)
         return PredictionOutcomes(outcomes=tuple(outcomes))
 
 
