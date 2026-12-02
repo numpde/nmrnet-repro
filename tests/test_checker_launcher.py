@@ -655,6 +655,36 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
         self.assertEqual(before, sorted(path.name for path in (self.root / 'tmp').iterdir()))
         self.assertEqual([], self.calls())
 
+    def test_completed_dependency_reuse_requires_fresh_native_verification(self):
+        original = self.dependency_output.parent
+        before = {path.name: (path.read_bytes(), path.stat().st_ino) for path in self.directory.iterdir()}
+        self.assertFalse((original / 'inputs/acquisition-retired').exists())
+        retry, leaf = checker_cache.begin(
+            self.root, 'unix:///var/run/docker.sock', 'b' * 40, str(self.root / 'pool'), original.name,
+        )
+        copied = retry / 'outputs' / leaf
+        self.assertEqual('.dependencies.pending-reuse', leaf)
+        self.assertEqual(set(before) - {'.complete'}, {path.name for path in copied.iterdir()})
+        for path in copied.iterdir():
+            self.assertEqual(before[path.name][0], path.read_bytes())
+            self.assertNotEqual(before[path.name][1], path.stat().st_ino)
+        self.assertEqual(before, {path.name: (path.read_bytes(), path.stat().st_ino) for path in self.directory.iterdir()})
+        self.assertFalse((retry / 'dependencies.json').exists())
+        self.assertEqual([], self.calls())
+
+    def test_dependency_copy_failure_is_settled_before_native_work(self):
+        before = set((self.root / 'tmp').iterdir())
+        with patch.object(checker_cache, 'copy_dependencies', side_effect=OSError('copy failed')):
+            with self.assertRaisesRegex(OSError, 'copy failed'):
+                checker_cache.begin(
+                    self.root, 'unix:///var/run/docker.sock', 'b' * 40, str(self.root / 'pool'), self.dependency_output.parent.name,
+                )
+        failed, = set((self.root / 'tmp').iterdir()) - before
+        self.assertTrue(failed.name.endswith('.failed'))
+        self.assertEqual('failure', json.loads((failed / 'dependencies.json').read_text())['outcome'])
+        self.assertTrue(self.directory.is_dir())
+        self.assertEqual([], self.calls())
+
     def test_resume_copies_retired_pending_payload_and_preserves_original(self):
         request = {'profile': 'checker-dependencies', 'engine': 'unix:///var/run/docker.sock', 'revision': 'a' * 40, 'dependencies': []}
         source = allocate_run(self.root, 'prepare', request, 'dependencies.json')

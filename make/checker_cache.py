@@ -34,16 +34,19 @@ def resume_payload(root, engine, name):
     pending = ''
     with run_lock(root) as parent:
         entries, _protected = run_snapshot(parent)
-        directory, previous, _facts, _completed = entries[name]
-        if (previous['operation'], previous['profile'], previous['engine']) != ('prepare', 'checker-dependencies', engine):
+        directory, previous, facts, _completed = entries[name]
+        if (previous['operation'], previous['profile'], previous['engine'], previous['output']) != ('prepare', 'checker-dependencies', engine, 'dependencies.json'):
             raise ValueError('Cannot resume checker dependencies: select a retained checker preparation on this engine')
-        receipt = directory / 'inputs/acquisition-retired'
-        descriptor = os.open(receipt, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(descriptor, 'rb') as stream:
-            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode) or stream.read(9) != b'retired\n':
-                raise ValueError('Cannot resume checker dependencies: original acquisition retirement is unconfirmed')
+        if facts is None or facts['outcome'] != 'success':
+            receipt = directory / 'inputs/acquisition-retired'
+            descriptor = os.open(receipt, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(descriptor, 'rb') as stream:
+                if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode) or stream.read(9) != b'retired\n':
+                    raise ValueError('Cannot resume checker dependencies: original acquisition retirement is unconfirmed')
         source = directory / 'outputs'
         if not (source / 'dependencies').exists():
+            if facts is not None and facts['outcome'] == 'success':
+                raise ValueError('Cannot reuse checker dependencies: successful output payload is missing')
             candidates = [path for path in source.iterdir() if re.fullmatch(r'\.dependencies\.pending-[A-Za-z0-9_]+', path.name)]
             if len(candidates) != 1:
                 raise ValueError('Cannot resume checker dependencies: select a run with one retained pending dependency directory')
@@ -58,17 +61,26 @@ def begin(root, engine, revision, wheelhouse, resume):
                'profile': 'checker-dependencies', 'dependencies': []}
     source, pending = (None, '') if resume is None else resume_payload(root, engine, resume)
     run = allocate_run(root, 'prepare', request, 'dependencies.json')
-    (run / 'outputs').mkdir(mode=0o700)
-    if source is not None:
-        with run_lock(root) as parent:
-            entries, _protected = run_snapshot(parent)
-            # A selected payload that disappeared between selection and this
-            # protected copy is an error, never a reason to select another run.
-            entries[source.parent.name]
-            request['source_run'] = source.parent.name
-            write_record(run / 'inputs/request.json', request | {'operation': 'prepare', 'output': 'dependencies.json'})
-            leaf = pending or 'dependencies'
-            copy_dependencies(source / leaf, run / 'outputs' / leaf)
+    try:
+        (run / 'outputs').mkdir(mode=0o700)
+        if source is not None:
+            with run_lock(root) as parent:
+                entries, _protected = run_snapshot(parent)
+                # A vanished selection is an error, never a fallback to another run.
+                entries[source.parent.name]
+                request['source_run'] = source.parent.name
+                write_record(run / 'inputs/request.json', request | {'operation': 'prepare', 'output': 'dependencies.json'})
+                leaf = pending or 'dependencies'
+                target = run / 'outputs' / (pending or '.dependencies.pending-reuse')
+                copy_dependencies(source / leaf, target)
+                if not pending:
+                    # This copy is unqualified for the new declaration. The native
+                    # resume verifier must check every byte and issue a new receipt.
+                    (target / '.complete').unlink()
+                pending = target.name
+    except Exception:
+        complete_run(root, run, {'phase': 'dependency capture'}, 'failure')
+        raise
     return run, pending
 
 
@@ -118,7 +130,7 @@ def main():
         print(pending)
     elif args.action == 'resume':
         _source, pending = resume_payload(root, args.engine, args.name)
-        print(pending)
+        print(pending or '.dependencies.pending-reuse')
     elif args.action == 'snapshot':
         print(snapshot(root, args.selected, args.run))
     elif args.action == 'publish':
