@@ -8,63 +8,37 @@ from tools.container_guard import require_container
 
 require_container()
 
-import asyncio
 import hashlib
 import io
 import json
-import multiprocessing
-import socket
-import sys
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from source_runner import native_call
+
 from nmrnet_provider.geometry_client import GeometryClient
-from nmrnet_provider.geometry_worker import serve_geometry_connection
 from nmrnet_provider.input_geometry import InputRejected
-from nmrnet_provider.worker_client import WorkerReportedFailure
-
-ALLOCATION = "native-geometry-test"
-
-
-def serve(connection, parent):
-    parent.close()
-    with connection:
-        serve_geometry_connection(connection, allocation=ALLOCATION, io_seconds=5)
+from nmrnet_provider.source_call import NativePolicy
+from provider_core.process_wire import decoded_error_evidence
 
 
 class NativeGeometryWorkerTests(unittest.IsolatedAsyncioTestCase):
-    # silent-defaults: allow-contract -- Ordinary authored fixtures use angstroms; the nanometre case explicitly exercises conversion.
+    # silent-defaults: allow-contract -- Ordinary fixtures use angstroms; the nanometre case exercises conversion.
     async def read(self, source, *, source_format, source_unit="angstrom", selection=None, member=None):
-        parent, child = socket.socketpair()
-        worker = multiprocessing.get_context("fork").Process(target=serve, args=(child, parent))
-        worker.start()
-        child.close()
-        try:
-            reader, writer = await asyncio.open_unix_connection(sock=parent)
-            client = GeometryClient(reader, writer, allocation=ALLOCATION, operation_seconds=5)
-            try:
-                if member is None:
-                    return await client.read(source, source_format=source_format, source_unit=source_unit, selection=selection)
-                prepared = await client.read_member(
+        permission = Mock()
+        client = GeometryClient(policy=NativePolicy(5, 5, 5), require_execution=permission)
+        async with native_call(client, role="reader", bootstrap="from provider_core.process_worker import main; main()"):
+            if member is None:
+                prepared = await client.read(source, source_format=source_format, source_unit=source_unit, selection=selection)
+            else:
+                selected = await client.read_member(
                     source, member=member, source_format=source_format, source_unit=source_unit, selection=selection
                 )
-                return prepared.geometries
-            finally:
-                client.close()
-                await client.wait_closed()
-        finally:
-            parent.close()
-            worker.join(1)
-            if worker.is_alive():
-                worker.kill()
-                worker.join(1)
-            try:
-                self.assertEqual(0, worker.exitcode, msg="Native reader did not exit cleanly after its one reply.")
-                self.assertNotIn("rdkit", sys.modules, msg="Controller imported the native parser.")
-                self.assertNotIn("torch", sys.modules, msg="Structure reading imported model dependencies.")
-            finally:
-                worker.close()
+                prepared = selected.geometries
+            permission.assert_called()
+            return prepared
 
     def setUp(self):
         self.fixtures = Path(__file__).parent / "fixtures"
@@ -153,12 +127,14 @@ class NativeGeometryWorkerTests(unittest.IsolatedAsyncioTestCase):
             ("mol", malformed, None),
             ("sdf", mol + b"$$$$\n" + malformed + b"$$$$\n", "all"),
         ):
-            with self.subTest(source_format=source_format), self.assertRaises(WorkerReportedFailure) as failure:
+            with self.subTest(source_format=source_format), self.assertRaises(RuntimeError) as failure:
                 await self.read(source, source_format=source_format, selection=selection)
-            self.assertIn("RDKit messages captured before the failure", failure.exception.diagnostic)
-            self.assertIn("coordinates on line 5", failure.exception.diagnostic)
-            self.assertIn("RuntimeError", failure.exception.diagnostic)
+            evidence = decoded_error_evidence(failure.exception)
+            self.assertEqual("builtins.RuntimeError", evidence.original_type)
+            diagnostic = "\n".join(evidence.notes)
+            self.assertIn("RDKit messages captured before the failure", diagnostic)
+            self.assertIn("coordinates on line 5", diagnostic)
             self.assertNotIn("PRIVATEBAD", str(failure.exception))
             self.assertNotIn("PRIVATEBAD", repr(failure.exception))
             if source_format == "sdf":
-                self.assertIn("SDF record 2", failure.exception.diagnostic)
+                self.assertIn("SDF record 2", diagnostic)

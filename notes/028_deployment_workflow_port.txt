@@ -8,6 +8,14 @@ isolated fixture results, not live Job or full-checkpoint qualification. The
 resident lifetime and per-Job model-session fixes remain unactivated in the live
 provider. The full all-provider test/tmp goal remains open.
 
+The current CPU preparation image also passes57 native fixture methods: SDK
+geometry8, SDK conformers4, installed runtime3, MOL14, SDF17 and direct conformer
+generation11. The provider process/report suite passes38 methods, including
+redaction of a real SDK-decoded native error. Native images retain no API signing
+dependencies. The full789-unit assertion run passed, but its enclosing launcher
+failed after source changed during execution; that Make invocation is not green.
+The subsequent unchanged focused host lane passes11 methods and exits cleanly.
+
 The operator lane follows Chef/Mol: checked-in Compose, named provider.toml, and
 make up/config/status/logs/down through make/runtime.py. The old shell controller,
 Python service generator, generation freezer and qualification coordinators are

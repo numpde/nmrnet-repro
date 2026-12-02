@@ -54,6 +54,12 @@ def run_installed_tests(suite):
             for name in ("nmrnet_provider", "nmrnet_inference"):
                 shutil.copytree(Path("/workspace") / name, tests / name, symlinks=True)
             shutil.copytree("/geometry-fixtures", tests / "fixtures", symlinks=True)
+        if suite in ("geometry_worker", "smiles_worker"):
+            from tools.provider_consumer_tests import (
+                stage_support,  # noqa: PLC0415 -- Only SDK process tests need the pinned runner fixture.
+            )
+
+            stage_support(Path("/input/provider-core-release.json"), Path("/wheelhouse"), tests)
         run_suite(sys.executable, root, tests, suite)
 
 

@@ -8,72 +8,60 @@ from tools.container_guard import require_container
 
 require_container()
 
-import asyncio
 import hashlib
 import json
-import multiprocessing
-import socket
-import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock
+
+from source_runner import native_call
 
 from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.smiles import ConformerShortfall, GenerationSettings
 from nmrnet_provider.smiles_client import SmilesClient
-from nmrnet_provider.smiles_worker import serve_smiles_connection
-from nmrnet_provider.worker_client import WorkerReportedFailure
+from nmrnet_provider.source_call import NativePolicy
+from provider_core.process_wire import decoded_error_evidence
 
-ALLOCATION = "native-smiles-test"
 SETTINGS = GenerationSettings(seed=20261019, max_iterations=1280, timeout_seconds=1)
 
 
-def serve(connection, parent, fault):
-    parent.close()
-    with connection:
-        if fault == "shortfall":
-            from rdkit.Chem import rdDistGeom  # noqa: PLC0415 -- Only the contained child may import native chemistry.
-
-            original = rdDistGeom.EmbedMultipleConfs
-
-            def subset(molecule, *, numConfs, params):
-                identifiers = original(molecule, numConfs=numConfs, params=params)
-                return list(identifiers)[::2]
-
-            with patch.object(rdDistGeom, "EmbedMultipleConfs", side_effect=subset):
-                serve_smiles_connection(connection, allocation=ALLOCATION, settings=SETTINGS, io_seconds=5)
-        elif fault == "crash":
-            with patch("nmrnet_provider.smiles_worker.generate_conformers", side_effect=RuntimeError("PRIVATE_WORKER_FAULT")):
-                serve_smiles_connection(connection, allocation=ALLOCATION, settings=SETTINGS, io_seconds=5)
-        else:
-            serve_smiles_connection(connection, allocation=ALLOCATION, settings=SETTINGS, io_seconds=5)
+def worker_bootstrap(fault):
+    common = "from provider_core.process_worker import main\nfrom unittest.mock import patch\n"
+    if fault == "shortfall":
+        return (
+            common
+            + """
+from rdkit.Chem import rdDistGeom
+original = rdDistGeom.EmbedMultipleConfs
+def subset(molecule, *, numConfs, params):
+    return list(original(molecule, numConfs=numConfs, params=params))[::2]
+with patch.object(rdDistGeom, 'EmbedMultipleConfs', side_effect=subset):
+    main()
+"""
+        )
+    if fault == "crash":
+        return (
+            common
+            + """
+with patch('nmrnet_provider.source_contribution.generate_conformers', side_effect=RuntimeError('PRIVATE_WORKER_FAULT')):
+    main()
+"""
+        )
+    return common + "main()\n"
 
 
 class NativeSmilesWorkerTests(unittest.IsolatedAsyncioTestCase):
     async def generate(self, source, count, *, fault=None):
-        parent, child = socket.socketpair()
-        worker = multiprocessing.get_context("fork").Process(target=serve, args=(child, parent, fault))
-        worker.start()
-        child.close()
-        try:
-            reader, writer = await asyncio.open_unix_connection(sock=parent)
-            client = SmilesClient(reader, writer, allocation=ALLOCATION, settings=SETTINGS, operation_seconds=5)
-            try:
-                return await client.generate(source, count)
-            finally:
-                client.close()
-                await client.wait_closed()
-        finally:
-            parent.close()
-            await asyncio.to_thread(worker.join, 1)
-            if worker.is_alive():
-                worker.kill()
-                await asyncio.to_thread(worker.join, 1)
-            try:
-                self.assertEqual(0, worker.exitcode, msg="Native generator did not exit cleanly after its single reply.")
-                self.assertNotIn("rdkit", sys.modules, msg="Controller imported native chemistry.")
-                self.assertNotIn("torch", sys.modules, msg="Conformer generation imported prediction dependencies.")
-            finally:
-                worker.close()
+        permission = Mock()
+        client = SmilesClient(
+            policy=NativePolicy(5, 5, 5),
+            settings=SETTINGS,
+            operation_seconds=5,
+            require_execution=permission,
+        )
+        async with native_call(client, role="smiles", bootstrap=worker_bootstrap(fault)):
+            result = await client.generate(source, count)
+            permission.assert_called()
+            return result
 
     async def test_real_requested_conformers_keep_source_identity_and_generated_hydrogens(self):
         source = b"CCl"
@@ -106,9 +94,9 @@ class NativeSmilesWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(json.loads(item.request_bytes)["coordinates"] for item in partial.conformers))
 
     async def test_injected_worker_failure_is_private_and_operational(self):
-        with self.assertRaises(WorkerReportedFailure) as caught:
+        with self.assertRaises(RuntimeError) as caught:
             await self.generate(b"CCl", 1, fault="crash")
-        self.assertIn("RuntimeError", caught.exception.diagnostic)
-        self.assertIn("PRIVATE_WORKER_FAULT", caught.exception.diagnostic)
-        self.assertNotIn("PRIVATE_WORKER_FAULT", str(caught.exception))
-        self.assertNotIn("PRIVATE_WORKER_FAULT", repr(caught.exception))
+        evidence = decoded_error_evidence(caught.exception)
+        self.assertEqual("builtins.RuntimeError", evidence.original_type)
+        self.assertEqual("PRIVATE_WORKER_FAULT", evidence.message)
+        self.assertNotIsInstance(caught.exception, InputRejected)

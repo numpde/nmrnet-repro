@@ -207,7 +207,7 @@ case "$1" in
         require_wheelhouse_pool
         ;;
     test/unit/provider/image|test/unit/provider/api-client) ;;
-    geometry/image/build|test/integration/rdkit-runtime|provider/image/build|test/integration/provider-core*|test|test/unit/provider*|test/unit/smiles*|test/unit/bond-distances|test/unit/prediction-input|test/unit/baseline-*)
+    geometry/image/build|test/integration/rdkit-runtime|test/integration/native-geometry-worker|test/integration/native-smiles-worker|provider/image/build|test/integration/provider-core*|test|test/unit/provider*|test/unit/smiles*|test/unit/bond-distances|test/unit/prediction-input|test/unit/baseline-*)
         source "$repository_root/tools/wheelhouse_path.sh"
         select_wheelhouse
         require_wheelhouse_pool
@@ -478,6 +478,10 @@ case "$1" in
                         test/integration/native-smiles-worker) native_suite=smiles_worker ;;
                         test/integration/native-geometry-worker) native_suite=geometry_worker ;;
                     esac
+                    if [[ "$native_suite" == geometry_worker || "$native_suite" == smiles_worker ]]; then
+                        command+=(--mount "type=bind,src=$repository_root/requirements/provider-core-release.json,dst=/input/provider-core-release.json,readonly"
+                            --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly")
+                    fi
                     command+=(--mount "type=bind,src=$repository_root/nmrnet_provider,dst=/workspace/nmrnet_provider,readonly"
                         --mount "type=bind,src=$repository_root/nmrnet_inference,dst=/workspace/nmrnet_inference,readonly"
                         --mount "type=bind,src=$repository_root/tests/fixtures/preparation,dst=/geometry-fixtures,readonly"

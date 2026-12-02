@@ -121,6 +121,13 @@ class _SwallowingSession(_ReportingSession):
 
 
 class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
+    def test_sdk_native_error_text_is_protected_until_the_reporting_boundary(self):
+        failure = unpack(pack(RuntimeError("PRIVATE_WORKER_FAULT")))
+        rendered = json.dumps(failure_evidence(failure, secrets=("PRIVATE_WORKER_FAULT",)))
+        self.assertIn("RuntimeError", rendered)
+        self.assertIn("[redacted]", rendered)
+        self.assertNotIn("PRIVATE_WORKER_FAULT", rendered)
+
     def test_prediction_diagnostic_is_bounded_and_redacts_known_secret(self):
         failure = unpack(pack(ModelCallFailed("Model failed; api_key=PRIVATE_KEY")))
         rendered = json.dumps(failure_evidence(failure, secrets=("PRIVATE_KEY",)))
