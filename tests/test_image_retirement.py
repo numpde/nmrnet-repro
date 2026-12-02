@@ -70,12 +70,16 @@ elif args[:2]==["image","inspect"]:
 elif args[:2]==["image","rm"]:
     assert args[2]=="--no-prune" and len(args)==4
     with (root/"removed").open("a") as stream: stream.write(args[-1]+"\\n")
+    for role, identifiers in state["images"].items():
+        state["images"][role] = [identifier for identifier in identifiers if identifier != args[-1]]
+    (root/"state.json").write_text(json.dumps(state))
 else: raise SystemExit(91)
 """)
         for role, letter in (("provider", "a"), ("preparation", "b"), ("inference", "c"), ("checker", "9")):
             path = self.root / ".work" / role
             path.mkdir(parents=True)
             (path / "image-id").write_text(image(letter) + "\n")
+        self.build_run(image("a"), complete=True)
         self.deployment = self.root / "secrets/deployments/stopped"
         bundle = self.deployment / "bundles/generation-selected"
         bundle.mkdir(parents=True)
@@ -132,11 +136,11 @@ else: raise SystemExit(91)
         self.build_run(image("f"), complete=True)
         result = self.retire()
         self.assertEqual(0, result.returncode, msg=result.stderr)
-        self.assertEqual([], self.removed())
+        self.assertEqual([image("a")], self.removed())
         self.build_run(image("0"), complete=True)
         result = self.retire()
         self.assertEqual(0, result.returncode, msg=result.stderr)
-        self.assertEqual([image("f")], self.removed())
+        self.assertEqual([image("a"), image("f")], self.removed())
 
     def test_other_engine_outputs_do_not_pin_local_images(self):
         self.build_run(image("f"), engine="unix:///other-engine.sock")
@@ -240,10 +244,12 @@ else: raise SystemExit(91)
                 """repository_root=$1
 source "$repository_root/tools/image_lifecycle.sh"
 image_lifecycle_lock shared
-printf '%s\\n' "$2" > "$repository_root/new-image"
+run=$(python3 -B "$repository_root/make/work.py" begin --operation build --profile provider --engine unix:///fixture.sock --revision aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa --output images.json)
+mkdir "$run/inputs/build"
+printf '%s\\n' "$2" > "$run/inputs/build/built-image-id"
 touch "$repository_root/ready"
 until [[ -f $repository_root/release ]]; do sleep 0.01; done
-mv "$repository_root/new-image" "$repository_root/.work/provider/image-id"
+python3 -B "$repository_root/make/work.py" publish "$run" --image-id-file "$run/inputs/build/built-image-id" --tag nmrnet-repro/provider:local
 """,
                 "publication",
                 str(self.root),
@@ -273,7 +279,7 @@ mv "$repository_root/new-image" "$repository_root/.work/provider/image-id"
             publisher.communicate()
 
     def test_unreadable_retention_owners_are_not_treated_as_absent(self):
-        for directory in (self.deployment, self.root / ".work/provider"):
+        for directory in (self.deployment, self.root / "tmp"):
             with self.subTest(directory=directory.name):
                 directory.chmod(0)
                 try:

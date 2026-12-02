@@ -69,7 +69,7 @@ ROOT_ENTRY_MANIFEST = Path("/repository-source-inventory/root-entries")
 # The coordinator explicitly keeps checkout control, local IDE settings, credentials and writable
 # acquisition/runtime state outside source-check authority. Capturing their
 # names in the manifest proves classification without exposing their contents.
-PRIVATE_ROOT_ENTRIES = frozenset({".git", ".agents", ".codex", ".aws", ".idea", ".work", "secrets"})
+PRIVATE_ROOT_ENTRIES = frozenset({".git", ".agents", ".codex", ".aws", ".idea", ".work", "tmp", "secrets"})
 
 
 def root_entry_visibility_findings(manifest, root):
@@ -212,7 +212,7 @@ class SourceInventoryUnitTests(unittest.TestCase):
             root = Path(directory)
             (root / "tools").mkdir()
             (root / "stale.txt").write_text("fixture")
-            manifest = "d\ttools\0f\tnew-source.py\0d\t.pytest_cache\0l\tlinked.py\0d\t.work\0d\t.aws\0d\t.idea\0d\tsecrets\0"
+            manifest = "d\ttools\0f\tnew-source.py\0d\t.pytest_cache\0l\tlinked.py\0d\t.work\0d\ttmp\0d\t.aws\0d\t.idea\0d\tsecrets\0"
             self.assertEqual(
                 [
                     "new-source.py: public source root is invisible to repository checks",

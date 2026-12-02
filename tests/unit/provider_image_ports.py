@@ -17,6 +17,8 @@ class ImageSource:
         self.repository.mkdir()
         self.files = [
             "Makefile",
+            "make/work.py",
+            "make/images.py",
             "tools/provider.sh",
             "tools/provider_logging.sh",
             "tools/docker_client.sh",
@@ -63,6 +65,8 @@ class ImageSource:
             target.parent.mkdir(parents=True, exist_ok=True)
             body = (name + " authored fixture\n").encode()
             if name in (
+                "make/work.py",
+                "make/images.py",
                 "tools/provider_image.sh",
                 "tools/core_image.sh",
                 "tools/git_inputs.sh",
@@ -159,11 +163,12 @@ elif args[1] == "stream":
                 "bash",
                 "-eu",
                 "-c",
-                'repository_root=$1; image_input_directory=$2; wheelhouse_directory=$3; source "$repository_root/tools/provider_image.sh"; capture_provider_inputs',
+                'repository_root=$1; image_input_directory=$2; wheelhouse_directory=$3; source "$repository_root/tools/provider_image.sh"; capture_provider_inputs "$4"',
                 "image-capture",
                 str(self.repository),
                 str(capture_directory),
                 str(self.wheelhouse),
+                self.git("rev-parse", "HEAD").strip(),
             ],
             capture_output=True,
             text=True,

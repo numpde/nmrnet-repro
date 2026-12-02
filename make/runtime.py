@@ -81,6 +81,7 @@ class Runtime:
     def _up(self):
         plan = self.config()
         command = self.compose()
+        selected = self.run([sys.executable, '-B', str(ROOT / 'make/images.py'), 'selected', '--engine', self.docker[2]], capture_output=True, text=True).stdout.strip()
         containers = self.containers(plan)
         providers = [container['Id'] for container in containers if container['Config']['Labels'].get('com.docker.compose.service') == 'provider']
         if len(providers) > 1:
@@ -92,6 +93,8 @@ class Runtime:
         roles = ('provider', 'prediction', 'reader', 'smiles')
         images = [plan['services'][role]['image'] for role in roles]
         inspected = json.loads(self.run(self.docker + ['image', 'inspect', *images], capture_output=True, text=True).stdout)
+        if inspected[0]['Id'] != selected:
+            raise ValueError('Cannot start NMRNet: the Compose provider image differs from the latest successful build for this engine')
         reader, smiles = [image['Id'] for image in inspected[2:]]
         if reader != smiles:
             raise ValueError('Cannot start NMRNet: reader and SMILES must use the same declared geometry image')

@@ -88,6 +88,7 @@ class ProviderDependencyAdmissionTests(unittest.TestCase):
                 )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual(record.read_bytes(), previous)
+                self.assertEqual([], list(fixture.repository.glob("tmp/*_build/images.json")))
                 calls = (directory / "native-calls").read_text().splitlines()
                 if form not in ("inspect", "label", "wheel-label"):
                     self.assertNotIn("controller built-image admission", calls)
@@ -111,7 +112,7 @@ class ProviderDependencyAdmissionTests(unittest.TestCase):
                         "bash",
                         "-eu",
                         "-c",
-                        'repository_root=$1; image_input_directory=; image=PINNED_BASE; engine=(fixture); print_command=false; pending_diagnostic=; inference_diagnostic=; source "$repository_root/tools/provider_image.sh"; '
+                        'repository_root=$1; image_input_directory=; image=PINNED_BASE; engine=(fixture); print_command=false; pending_diagnostic=; inference_diagnostic=; NMRNET_DOCKER_ENDPOINT_INPUT=unix:///fixture.sock; source "$repository_root/tools/provider_image.sh"; '
                         + stub,
                         "image-admission",
                         str(fixture.repository),

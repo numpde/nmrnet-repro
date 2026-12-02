@@ -18,6 +18,13 @@ configured local Unix-socket contexts; unattended commands fail without a
 selection. The selected socket stays fixed for the whole operation. Run
 `make help` for maintained commands.
 
+Controller image builds retain their captured inputs, private build log and
+verified image output under `tmp/<UTC>_build/`. Selection uses the latest
+successful controller build for the selected engine. The old
+`.work/provider/image-id` file is neither updated nor used as a fallback.
+Before stopping a provider, `up` checks that Compose resolves to that selected
+immutable image.
+
 ### Named deployment workflow
 
 The current source port uses the same checked-in Compose and operator workflow

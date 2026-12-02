@@ -5,11 +5,10 @@
 # container.sh retains the native client, input capture and cleanup owners.
 
 capture_core_inputs() {
-    local description=$1 commit changes
+    local description=$1 commit=$3 changes
     local -n selected_inputs=$2
-    shift 2
+    shift 3
     source "$repository_root/tools/git_inputs.sh"
-    commit=$(repository_git -C "$repository_root" rev-parse --verify 'HEAD^{commit}')
     [[ "$commit" =~ ^[0-9a-f]{40}$ ]] \
         || { git_input_failure "$description image inputs" 'HEAD is not a full commit ID.'; return 2; }
     changes=$(repository_git -C "$repository_root" status --porcelain --untracked-files=all -- "${selected_inputs[@]}" "$@")
@@ -23,16 +22,17 @@ capture_core_inputs() {
 }
 
 build_core_image() {
-    local kind=$1 description=$2 status image_id inputs_digest build_timeout=900
-    local record="$repository_root/.work/$kind/image-id"
-    if [[ -L "$record" || ( -e "$record" && ! -f "$record" ) ]]; then
-        printf -v pending_diagnostic 'Cannot record %s image: image-id must be a regular file without a symlink.\n' "$description"
-        exit 2
-    fi
+    local kind=$1 description=$2 status image_id inputs_digest revision build_timeout=900
     if "$print_command"; then
-        image_input_directory="$repository_root/.work/$kind/.build.PRINT"
+        image_input_directory="$repository_root/tmp/20000101-000000-000000_build.in-progress/inputs/build"
         inputs_digest=CAPTURED_INPUTS_SHA256
     else
+        source "$repository_root/tools/git_metadata.sh"
+        revision=$(repository_git -C "$repository_root" rev-parse --verify 'HEAD^{commit}')
+        image_run=$(python3 -B "$repository_root/make/work.py" begin --operation build --profile "$kind" \
+            --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --revision "$revision" --output images.json)
+        image_input_directory="$image_run/inputs/build"
+        mkdir -m 700 -- "$image_input_directory"
         # FROM resolution is outside RUN's network grant. A missing base belongs
         # to explicit bootstrap, never an implicit pull during an offline build.
         if container_native "$description base image admission" 30 image-id "${engine[@]}" image inspect --format '{{.Id}}' "$image"; then :; else
@@ -40,17 +40,11 @@ build_core_image() {
             pending_diagnostic+='Pinned Python base image is unavailable locally; run make packages/base-images/python/download explicitly before building. '
             exit "$status"
         fi
-        if image_input_directory=$(umask 077; mktemp -d "$repository_root/.work/$kind/.build.XXXXXXXX" 2>/dev/null); then :; else
-            status=$?; image_input_directory=
-            printf -v pending_diagnostic 'Cannot capture %s image inputs: private directory creation under %q failed (status %s).\n' \
-                "$description" "$repository_root/.work/$kind" "$status"
-            exit "$status"
-        fi
         if container_native "$description image input capture" untimed discard bash -eu -c '
-            repository_root=$1 image_input_directory=$2 wheelhouse_directory=$3 image_kind=$4
+            repository_root=$1 image_input_directory=$2 wheelhouse_directory=$3 image_kind=$4 revision=$5
             source "$repository_root/tools/${image_kind}_image.sh"
-            "capture_${image_kind}_inputs"
-        ' bash "$repository_root" "$image_input_directory" "$wheelhouse_directory" "$kind"; then :; else
+            "capture_${image_kind}_inputs" "$revision"
+        ' bash "$repository_root" "$image_input_directory" "$wheelhouse_directory" "$kind" "$revision"; then :; else
             status=$?; pending_diagnostic+=$inference_diagnostic; exit "$status"
         fi
         inputs_digest=$(sha256sum -- "$image_input_directory/inputs")
@@ -66,7 +60,8 @@ build_core_image() {
     build=("${engine[@]}" build --builder default --progress plain --network none --pull=false
         --iidfile "$image_input_directory/built-image-id" --tag "nmrnet-repro/$kind:local" --build-arg "${kind^^}_INPUTS=$inputs_digest"
         --build-arg "${kind^^}_WHEELS=$stream_selection" --file "containers/$kind/Dockerfile" -)
-    if build_streamed_context "$description image build" "$build_timeout" stdio container_native "${build[@]}"; then :; else
+    (umask 077; : > "$image_run/logs/build.log")
+    if build_streamed_context "$description image build" "$build_timeout" stdio container_native "${build[@]}" > "$image_run/logs/build.log" 2>&1; then :; else
         status=$?; pending_diagnostic+=$inference_diagnostic; exit "$status"
     fi
     if [[ -f "$image_input_directory/built-image-id" && ! -L "$image_input_directory/built-image-id" ]] \
@@ -94,8 +89,9 @@ build_core_image() {
         printf -v pending_diagnostic 'Cannot record %s image: its wheel-selection label differs from the streamed manifest.\n' "$description"
         exit 2
     fi
-    printf '%s\n' "$image_id" > "$image_input_directory/image-id"
-    mv -T -- "$image_input_directory/image-id" "$record"
+    python3 -B "$repository_root/make/work.py" publish "$image_run" \
+        --image-id-file "$image_input_directory/built-image-id" --tag "nmrnet-repro/$kind:local"
+    image_input_directory=
     if container_native "$description build reporting" untimed stdio bash -eu -c \
         'printf "Built %s image %s\n" "$1" "$2"' bash "$description" "$image_id"; then :; else
         status=$?; pending_diagnostic+=$inference_diagnostic; exit "$status"
@@ -105,17 +101,7 @@ build_core_image() {
 require_core_image() {
     local kind=$1 description=$2 status inputs_digest changes image_id
     local -n selected_inputs=$3
-    local record="$repository_root/.work/$kind/image-id"
-    if [[ ! -f "$record" || -L "$record" ]] || [[ $(stat -c '%s' -- "$record") != 72 ]] \
-        || ! LC_ALL=C grep -aExq 'sha256:[0-9a-f]{64}' "$record"; then
-        printf -v pending_diagnostic 'Cannot run %s: run make %s/image/build to record its immutable image ID.\n' "$description" "$kind"
-        exit 2
-    fi
-    IFS= read -r image_id < "$record"
-    if ! cmp -s -- "$record" <(printf '%s\n' "$image_id"); then
-        printf -v pending_diagnostic 'Cannot run %s: its image-id record is not byte-exact.\n' "$description"
-        exit 2
-    fi
+    image_id=$(python3 -B "$repository_root/make/images.py" selected --engine "$NMRNET_DOCKER_ENDPOINT_INPUT")
     core_image_id=$image_id
     if "$print_command"; then return; fi
     if container_native "$description recorded-image admission" 30 image-id "${engine[@]}" image inspect --format '{{.Id}}' "$image_id"; then :; else

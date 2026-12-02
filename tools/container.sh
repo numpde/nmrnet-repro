@@ -44,6 +44,7 @@ require_source_directory() {
 }
 
 image_input_directory=
+image_run=
 check_input_directory=
 probe_directory=
 docker_client_directory=
@@ -133,7 +134,7 @@ cleanup_launcher() {
     trap 'cancelled=130' INT
     trap 'cancelled=143' TERM
     if "$inference_retirement_confirmed"; then
-        if [[ -n "$image_input_directory" ]]; then
+        if [[ -n "$image_input_directory" && -z "$image_run" ]]; then
             if rm -rf -- "$image_input_directory" 2>/dev/null; then image_input_directory=; else
                 removal_status=$?
                 printf -v pending_diagnostic '%sCannot confirm checker image receipt removal; attempted path %q (status %s).\n' "$pending_diagnostic" "$image_input_directory" "$removal_status"
@@ -232,12 +233,6 @@ case "$1" in
         if [[ $build_kind == provider ]]; then
             require_source_directory nmrnet_provider
             require_source_directory nmrnet_inference
-        fi
-        prepare_directory "$repository_root/.work"
-        prepare_directory "$repository_root/.work/$build_kind"
-        if [[ -d "$repository_root/.work/$build_kind" && $(stat -c '%u' -- "$repository_root/.work/$build_kind") != "$caller_uid" ]]; then
-            printf -v pending_diagnostic 'Cannot capture %s build inputs: .work/%s must belong to the caller.\n' "$build_kind" "$build_kind"
-            exit 2
         fi
         if "$print_command"; then docker_client_prepare print || { printf '%s' "$docker_client_diagnostic" >&2; exit 2; }
         elif docker_client_prepare run; then :
@@ -389,7 +384,7 @@ case "$1" in
         fi
         case "$1" in
             test/unit/provider/api-stage)
-                for directory in tools tests/integration/provider_runtime tests/integration/provider_core .work .work/provider; do require_source_directory "$directory"; done
+                for directory in tools tests/integration/provider_runtime tests/integration/provider_core; do require_source_directory "$directory"; done
                 source "$repository_root/tools/provider_image.sh"
                 require_provider_image
                 command+=(--init --entrypoint /opt/provider/environment/bin/python --env PYTHONPATH=/fixture
@@ -431,7 +426,7 @@ case "$1" in
                 ;;
             test/unit/provider/image)
                 command+=(--mount "type=bind,src=$repository_root/host,dst=/workspace/host,readonly")
-                for directory in tools tests requirements; do require_source_directory "$directory"; done
+                for directory in tools tests requirements make; do require_source_directory "$directory"; done
                 if [[ ! -f "$repository_root/Makefile" || -L "$repository_root/Makefile" ]]; then
                     printf -v pending_diagnostic '%s\n' 'Cannot check provider image commands: Makefile must be a regular file without a symlink.'
                     exit 2
@@ -440,12 +435,13 @@ case "$1" in
                 command+=(--init
                     --mount "type=bind,src=$repository_root/tools,dst=/workspace/tools,readonly"
                     --mount "type=bind,src=$repository_root/tests,dst=/workspace/tests,readonly"
+                    --mount "type=bind,src=$repository_root/make,dst=/workspace/make,readonly"
                     --mount "type=bind,src=$repository_root/Makefile,dst=/workspace/Makefile,readonly"
                     "$checker_image_id" python3 -B -m unittest -v
                     tests.unit.normative.test_provider_image tests.unit.adversarial.test_provider_image)
                 ;;
             test/integration/provider-runtime)
-                for directory in tools tests/integration/provider_runtime .work .work/provider; do require_source_directory "$directory"; done
+                for directory in tools tests/integration/provider_runtime; do require_source_directory "$directory"; done
                 source "$repository_root/tools/provider_image.sh"
                 require_provider_image
                 command+=(--init --entrypoint /opt/provider/environment/bin/python
@@ -549,7 +545,7 @@ case "$1" in
                         tests.test_checker_launcher.CheckerLauncherTests.test_failed_capture_cleanup_preserves_build_status_and_reports_retained_capture
                         tests.test_checker_launcher.CheckerLauncherTests.test_failed_captured_verification_retains_borrowed_inputs
                         repository_checks.quality.test_make_hygiene.RepositoryHygieneTest.test_image_build_retirement_follows_success_and_reports_failure
-                        tests.operator.normative.test_retained_runs)
+                        tests.operator.normative.test_retained_runs tests.operator.normative.test_runtime_outputs)
                 elif [[ "$1" == test/unit/packages/wheelhouse ]]; then
                     command+=(tests.test_acquisition_wheelhouse tests.test_acquisition_run
                         tests.test_wheelhouse tests.test_wheelhouse_acquire tests.test_wheelhouse_launcher

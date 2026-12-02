@@ -11,6 +11,7 @@ inference_cancellation_status=0
 engine=(fixture)
 caller_uid=$(id -u)
 caller_gid=$(id -g)
+NMRNET_DOCKER_ENDPOINT_INPUT=unix:///fixture.sock
 identity=sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 other=sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
 source "$repository_root/tools/provider_image.sh"

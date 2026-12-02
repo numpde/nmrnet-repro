@@ -66,8 +66,8 @@ class ProviderRuntimeTests(unittest.TestCase):
         for name in (
             "provider_core",
             "nmrnet_provider.process",
-            "nmrnet_provider.startup_capture",
-            "nmrnet_provider.launch_capture",
+            "nmrnet_provider.config",
+            "nmrnet_provider.runtime",
             "nmrnet_inference.predict",
             "tools.artifacts",
             "tools.container_guard",
@@ -87,6 +87,8 @@ class ProviderRuntimeTests(unittest.TestCase):
             "packages",
             "repository_checks",
             "nmrnet_provider.worker_main",
+            "nmrnet_provider.startup_capture",
+            "nmrnet_provider.launch_capture",
         ):
             with self.subTest(absent=name):
                 self.assertIsNone(importlib.util.find_spec(name))

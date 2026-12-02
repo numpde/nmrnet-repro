@@ -25,7 +25,7 @@ unset provider_input
 source "$repository_root/tools/core_image.sh"
 
 capture_provider_inputs() {
-    capture_core_inputs controller provider_image_inputs nmrnet_provider
+    capture_core_inputs controller provider_image_inputs "$1" nmrnet_provider
 }
 
 build_provider_image() {

@@ -4,6 +4,7 @@ from tools.container_guard import require_container
 
 require_container()
 
+import json
 import os
 import shlex
 import shutil
@@ -47,8 +48,14 @@ class ProviderImageCommandTests(unittest.TestCase):
                     timeout=5,
                 )
                 self.assertEqual(0, result.returncode, msg=result.stderr)
-                self.assertIn("misleading ID sha256:" + "b" * 64, result.stdout)
-                self.assertEqual(record.read_bytes(), ("sha256:" + "a" * 64 + "\n").encode())
+                (run,) = fixture.repository.joinpath("tmp").glob("*_build")
+                self.assertIn("misleading ID sha256:" + "b" * 64, (run / "logs/build.log").read_text())
+                self.assertEqual(b"previous image evidence\n", record.read_bytes())
+                self.assertEqual(
+                    [{"id": "sha256:" + "a" * 64, "tag": "nmrnet-repro/provider:local"}],
+                    json.loads((run / "images.json").read_text())["images"],
+                )
+                self.assertEqual(0o600, (run / "logs/build.log").stat().st_mode & 0o777)
 
     def test_committed_capture_excludes_private_and_native_inputs_and_survives_unrelated_commit(self):
         with ImageSource() as fixture:
@@ -116,7 +123,7 @@ class ProviderImageCommandTests(unittest.TestCase):
             captures = [command for command in commands if "tools.wheelhouse" in command]
             self.assertEqual(captures, [], msg=result.stdout)
             (build_command,) = [command for command in commands if "build" in command]
-            capture = root / ".work/provider/.build.PRINT"
+            capture = root / "tmp/20000101-000000-000000_build.in-progress/inputs/build"
             command = build_command
             self.assertEqual("none", command[command.index("--network") + 1])
             self.assertIn("--pull=false", command)
@@ -127,6 +134,7 @@ class ProviderImageCommandTests(unittest.TestCase):
             self.assertEqual("-", command[-1])
             self.assertNotIn("--build-context", command)
             self.assertFalse(capture.exists())
+            self.assertFalse((root / "tmp").exists())
             self.assertFalse((root / ".work/provider").exists())
             self.assertNotIn("--secret", command)
             self.assertNotIn("--ssh", command)
