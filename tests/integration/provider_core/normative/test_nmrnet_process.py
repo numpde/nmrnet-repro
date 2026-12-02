@@ -7,20 +7,29 @@ import json
 import signal
 import unittest
 from dataclasses import fields, replace
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 
 from tests.fakes.attempt_store import admission, record
+from tests.fakes.tls_peer import TlsPeer
+from tests.integration.nmrnet.interpreter_ports import tool_reply
+from tests.integration.nmrnet.prediction_process_worker import open_fixture_prediction
 from tests.integration.nmrnet.process_ports import ProcessPeers
 
+from nmrnet_provider import process as provider_process
 from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.input_preparation import PreparationRetirementFailed
+from nmrnet_provider.interpreter import InputInterpreter
 from nmrnet_provider.process import route_provider_config, runtime_facts
 from nmrnet_provider.process_reports import failure_evidence
+from nmrnet_provider.runtime import capture_interpreter_settings
 from nmrnet_provider.worker_protocol import WorkerProtocolError
 from provider_core.api import ApiFailure
 from provider_core.attempt_record import acknowledge_start
 from provider_core.controller import ControllerFailed
 from provider_core.conversation import ConversationRetirementFailed
 from provider_core.execution import ExecutionFailed
+from provider_core.interpreter import InterpretationFailed
 from provider_core.transport import HttpResponse
 
 
@@ -60,6 +69,95 @@ class ForegroundProcessTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(old.proxy_socket)
                 self.assertEqual("/routes/model.sock", new.proxy_socket)
                 self.assertEqual((new.request_bytes, new.response_bytes), (old.request_bytes, old.response_bytes))
+
+    async def test_actual_service_waits_for_captured_model_cooldown_before_discovery(self):
+        async with ProcessPeers() as fixture, TlsPeer(
+            "success", response_status=429, response_body=b'{}',
+            response_headers=((b"content-type", b"application/json"), (b"retry-after", b"8")),
+        ) as model:
+            endpoint = fixture.config.interpreter.endpoints[0]
+            endpoint = replace(endpoint, spec=replace(endpoint.spec, url=model.origin + "/chat"), trust=model.trust)
+            config = replace(fixture.config, interpreter=replace(
+                fixture.config.interpreter, endpoints=(endpoint,), timeout_seconds=3,
+            ))
+            settings = capture_interpreter_settings(config)
+            captured_service = settings.services[0]
+            capability = SimpleNamespace(prepare_smiles=AsyncMock(), retain_interpreter_diagnostics=Mock())
+            instructions = SimpleNamespace(specification_text="Prepare CCl with two conformers.")
+            first = InputInterpreter(settings.new_interpreter, secrets=settings.diagnostic_secrets)
+            try:
+                with self.assertRaises(InterpretationFailed) as rejected:
+                    await first.run(instructions, capability)
+            finally:
+                await first.retire()
+            self.assertGreater(captured_service.retry_seconds, 3, msg=json.dumps(
+                failure_evidence(rejected.exception, secrets=settings.diagnostic_secrets)
+            ))
+            self.assertEqual(429, captured_service.last_failure.response.status)
+            self.assertEqual(1, len(model.requests))
+            capability.prepare_smiles.assert_not_awaited()
+
+            # Observe construction only: production supplies the real callback,
+            # and the inherited SDK service owns every wait and signed request.
+            constructed = asyncio.get_running_loop().create_future()
+
+            class ObservedService(provider_process.JobService):
+                def __init__(self, **options):
+                    super().__init__(**options)
+                    constructed.set_result(options["stopping"])
+
+            hello = asyncio.Event()
+
+            async def observe_api(request, body):
+                response = await fixture.reply(request, body)
+                if fixture.events[-1] == "hello":
+                    hello.set()
+                return response
+
+            fixture.peer.response_factory = observe_api
+            fixture.files.state.mkdir(mode=0o700)
+            prediction, runner = open_fixture_prediction(fixture.root)
+            execution, artifacts = runtime_facts(fixture.models, config)
+            try:
+                with patch.object(provider_process, "capture_interpreter_settings", return_value=settings), patch.object(
+                    provider_process, "JobService", ObservedService,
+                ):
+                    task = asyncio.create_task(provider_process.run_provider(
+                        config, prediction=prediction, execution_identity=execution, selected_artifacts=artifacts,
+                    ))
+                    try:
+                        await asyncio.wait_for(hello.wait(), 3)
+                        self.assertTrue(constructed.done())
+                        remaining = captured_service.retry_seconds
+                        self.assertGreater(remaining, 0.5)
+                        with self.assertRaises(TimeoutError):
+                            await asyncio.wait_for(fixture.discovered.wait(), min(remaining / 2, 0.5))
+                        self.assertEqual(["hello"], fixture.events)
+                        await asyncio.wait_for(fixture.discovered.wait(), remaining + 3)
+                        self.assertEqual(0, captured_service.retry_seconds)
+                    finally:
+                        if constructed.done():
+                            constructed.result().set()
+                        else:
+                            task.cancel()
+                        await asyncio.wait_for(asyncio.shield(task), 10)
+                fixture.assert_lifetime_released()
+            finally:
+                runner.close()
+
+            model.response_status = 200
+            model.response_headers = ((b"content-type", b"application/json"),)
+            model.response_body = tool_reply("recovered", "prepare_smiles", {"smiles": "CCl", "requested_count": 2})
+            second = InputInterpreter(settings.new_interpreter, secrets=settings.diagnostic_secrets)
+            try:
+                observation = json.loads(await second.run(instructions, capability))
+                self.assertEqual("selected", observation["outcome"])
+                self.assertIs(captured_service, settings.services[0])
+                self.assertIsNot(first._conversation, second._conversation)
+                capability.prepare_smiles.assert_awaited_once_with(smiles="CCl", requested_count=2)
+                self.assertIsNone(captured_service.last_failure)
+            finally:
+                await second.retire()
 
     async def test_declared_selected_members_exclude_acquisition_metadata(self):
         async with ProcessPeers() as fixture:

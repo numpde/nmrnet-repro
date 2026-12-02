@@ -225,9 +225,12 @@ configured health checks passed and restart counts were zero at acceptance.</p>
 <p>The installed CPU candidate passed five released-model parity checks and an
 exact checkpoint-state check without changing model bytes, reference values or
 tolerances. The final binding passed 256 SDK integration tests. It uses shared
-InterpreterSettings and the SDK pre-START delay callback. A dedicated consumer
-429/cooldown/recovery witness is still separate from those startup and integration
-claims. Bounded diagnostic-history limitations above remain open.</p>
+InterpreterSettings and the SDK pre-START delay callback. The maintained process
+suite now passes 39 tests, including a real TLS 429 against the captured model
+service: the actual <code>run_provider</code> emits Hello but waits before signed
+Job discovery, resumes after cooldown, and permits a fresh successful conversation
+on the same service. This is an isolated consumer proof, not a live Job or a
+scientific-model calculation. Bounded diagnostic-history limitations above remain open.</p>
 <p>Local evidence is retained in
 <code>tmp/20261202-182357-166194_deployment</code> and the qualification index at
 <code>tmp/20261202-164201-771447_proposal/outputs/candidate-checks.json</code>.
