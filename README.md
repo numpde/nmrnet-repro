@@ -49,11 +49,13 @@ and verified by the native released-model loader. See the existing
 [model preparation instructions](https://numpde.github.io/nmrnet-repro/reproduction.html)
 for archive acquisition and extraction.
 
-This source port is not deployment approval. Images and tests are deliberately
-deferred; each deployment needs prepared model access and installed-image
-qualification of the new source port. See
+On 2026-12-02, the `nmr-localhost` CPU images were built and started on fw's
+rootless `science` engine, and the API accepted the provider's signed Hello.
+The provider's credential mounts are read-only; native workers receive no
+credentials or GPU grants. Automated tests and new scientific Jobs remain
+deferred. This local startup does not qualify the ProArt deployment. See
 [the deferred responsibilities](notes/028_deployment_workflow_port.txt). Retained
-legacy generations and live deployments are preserved; the old generation
+legacy generations and ProArt services are preserved; the old generation
 install/update commands are no longer part of the operator interface.
 
 For credential rotation, the API owner first registers a **new credential
