@@ -23,7 +23,9 @@ container_native() {
     printf '%s\n' "$operation" >> "$repository_root/.work/provider/native-calls"
     case "$operation" in
         'controller base image admission') inference_result=$identity ;;
-        'controller image input capture') "$@" ;;
+        'controller image input capture')
+            if [[ $build_case == capture-unconfirmed ]]; then inference_retirement_confirmed=false; fi
+            "$@" ;;
         'controller runtime wheel selection'|'controller input wheel selection')
             local selected_lock=provider-core-install.lock selected_wheel=providerfixture-1.0-py3-none-any.whl
             if [[ $operation == 'controller input wheel selection' ]]; then

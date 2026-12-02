@@ -33,13 +33,24 @@ build_core_image() {
         image_run=$(python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" begin --operation build --profile "$kind" \
             --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --revision "$revision" --output images.json --wheelhouse "$wheelhouse_directory")
         image_input_directory="$image_run/inputs/build"
-        mkdir -m 700 -- "$image_input_directory"
         if container_native "$description image input capture" untimed discard bash -eu -c '
             repository_root=$1 image_input_directory=$2 wheelhouse_directory=$3 image_kind=$4 revision=$5
+            mkdir -m 700 -- "$image_input_directory"
             source "$repository_root/tools/${image_kind}_image.sh"
             "capture_${image_kind}_inputs" "$revision"
         ' bash "$repository_root" "$image_input_directory" "$wheelhouse_directory" "$kind" "$revision"; then :; else
-            status=$?; pending_diagnostic+=$inference_diagnostic; exit "$status"
+            status=$?; pending_diagnostic+=$inference_diagnostic
+            # Capture has only host effects; a joined owner leaves no engine work unresolved.
+            if "$inference_retirement_confirmed"; then
+                if python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" \
+                    fail "$image_run" --exit-status "$status"; then
+                    image_run=${image_run%.in-progress}.failed
+                    image_input_directory="$image_run/inputs/build"
+                else
+                    printf -v pending_diagnostic '%sCannot record the failed capture; inspect retained run %s.\n' "$pending_diagnostic" "$image_run"
+                fi
+            fi
+            exit "$status"
         fi
         inputs_digest=$(sha256sum -- "$image_input_directory/inputs")
         inputs_digest="sha256:${inputs_digest%% *}"
