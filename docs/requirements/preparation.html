@@ -10,7 +10,7 @@ declares the separate RDKit closure for SMILES embedding and
 structure-file reading. It does not change <code>inference.in</code>, its lock, or the
 qualified prediction image. The existing package owner stages and applies this
 closure through <code>make packages/preparation/lock/stage NETWORK_INTERFACE=YOUR_INTERFACE</code>
-and <code>make packages/preparation/lock/apply STAGE=lock.ID</code>. Review the complete
+and <code>make packages/preparation/lock/apply STAGE=DATED_RUN</code>. Review the complete
 <code>preparation.lock</code> and <code>preparation-advisories.json</code> pair before applying it.
 Application validates the selected input filenames and hashes as well as the lock
 hash; an inference report cannot authorize preparation outputs.</p>

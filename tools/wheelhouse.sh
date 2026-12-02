@@ -20,17 +20,17 @@ if [[ $# == 2 ]]; then profile=$2; else profile=inference; fi
 case "$profile" in
     inference)
         inputs=(inference.lock preparation.lock unicore-source.json provider-core-native-install.lock provider-core-install.lock wheelhouse-tool-assets.in)
-        build_target=packages/image
+        build_profile=worker-cpu
         worker_arguments=(--lock /input/inference.lock --lock /input/preparation.lock --lock /input/provider-core-native-install.lock --lock /input/provider-core-install.lock --source /input/unicore-source.json --stream-assets /input/wheelhouse-tool-assets.in --pool /wheelhouse)
         ;;
     preparation)
         inputs=(preparation.lock provider-core-native-install.lock wheelhouse-tool-assets.in)
-        build_target=geometry/image/build
+        build_profile=geometry
         worker_arguments=(--lock /input/preparation.lock --lock /input/provider-core-native-install.lock --stream-assets /input/wheelhouse-tool-assets.in --pool /wheelhouse)
         ;;
     provider-core)
         inputs=(provider-core-install.lock wheelhouse-tool-assets.in)
-        build_target=provider/image/build
+        build_profile=provider
         worker_arguments=(--lock /input/provider-core-install.lock --stream-assets /input/wheelhouse-tool-assets.in --pool /wheelhouse)
         ;;
     shared-tool)
@@ -74,7 +74,7 @@ if [[ "$caller_uid" == 0 || "$caller_gid" == 0 ]]; then
 fi
 next_actions=
 if [[ $profile != shared-tool && $profile != provider-support ]]; then
-    next_actions=$(next_make_command 'Next, build the image from these verified dependencies:' "$build_target" "WHEELHOUSE=$wheelhouse_directory")
+    next_actions=$(next_make_command 'Next, build the image from these verified dependencies:' build "PROFILE=$build_profile" "WHEELHOUSE=$wheelhouse_directory")
 fi
 if [[ "$repository_root" == *','* || "$repository_root" == *$'\n'* || "$repository_root" == *$'\r'* ]]; then
     printf '%s\n' 'Repository path cannot contain commas or line breaks in Docker bind mounts.' >&2

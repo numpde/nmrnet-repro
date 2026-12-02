@@ -76,7 +76,7 @@ rootless `science` engine, and the API accepted the provider's signed Hello.
 The provider's credential mounts are read-only; native workers receive no
 credentials or GPU grants. Automated tests and new scientific Jobs remain
 deferred. This local startup does not qualify the ProArt deployment. See
-[the deferred responsibilities](notes/028_deployment_workflow_port.txt). Retained
+[the deferred responsibilities](docs/notes/028_deployment_workflow_port.html). Retained
 legacy generations and ProArt services are preserved; the old generation
 install/update commands are no longer part of the operator interface.
 

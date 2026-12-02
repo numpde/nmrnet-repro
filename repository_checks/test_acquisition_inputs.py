@@ -313,7 +313,7 @@ exit "$status"
             self.assertEqual(
                 ["none", "host", "none", "container:" + "2" * 64, "none"], [call[call.index("--network") + 1] for call in creates]
             )
-            self.assertEqual("lo", creates[1][creates[1].index("--interface") + 1])
+            self.assertEqual("lo", creates[1][creates[1].index("--route") + 1])
             self.assertIn(f"type=bind,src={self.root}/shared wheels,dst=/wheelhouse", creates[3])
             self.assertNotIn("--probe", creates[3])
             self.assertIn("--probe", creates[4])

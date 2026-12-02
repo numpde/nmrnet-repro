@@ -393,9 +393,9 @@ help:
 		'make build PROFILE=checker WHEELHOUSE=PATH  Build and record the offline repository checker image.' \
 		'make packages/base-images/python/download Download the pinned Debian Python worker base into local Docker using Docker default routing.' \
 		'make packages/lock/stage NETWORK_INTERFACE=YOUR_INTERFACE  Resolve a lock and advisory report for review.' \
-		'make packages/lock/apply STAGE=lock.ID  Apply the reviewed stage offline.' \
+		'make packages/lock/apply STAGE=DATED_RUN  Apply the reviewed dated lock run offline.' \
 		'make packages/preparation/lock/stage NETWORK_INTERFACE=YOUR_INTERFACE  Resolve preparation dependencies for review.' \
-		'make packages/preparation/lock/apply STAGE=lock.ID  Apply the reviewed preparation pair offline.' \
+		'make packages/preparation/lock/apply STAGE=DATED_RUN  Apply the reviewed dated preparation lock run offline.' \
 		'make packages/wheelhouse NETWORK_INTERFACE=YOUR_INTERFACE  Acquire inference, geometry and SDK packages plus Uni-Core source.' \
 		'make packages/wheelhouse/check         Verify the retained wheelhouse offline.' \
 		'make packages/preparation/wheelhouse NETWORK_INTERFACE=YOUR_INTERFACE  Acquire locked preparation wheels.' \

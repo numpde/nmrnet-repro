@@ -45,7 +45,7 @@ class WheelhouseClientTests(unittest.TestCase):
 
     def test_make_without_a_terminal_requires_a_path_before_engine_effects(self):
         result = subprocess.run(
-            ["make", "--no-print-directory", "-C", str(self.root), "packages/image", "DOCKER_CONTEXT=fixture-local"],
+            ["make", "--no-print-directory", "-C", str(self.root), "build", "PROFILE=worker-cpu", "DOCKER_CONTEXT=fixture-local"],
             env=self.environment | {"WHEELHOUSE": str(self.root / ".work/wheelhouse")},
             input="/piped/input/is/not/a/selection\n",
             start_new_session=True,
@@ -55,7 +55,7 @@ class WheelhouseClientTests(unittest.TestCase):
             check=False,
         )
         self.assertEqual(2, result.returncode, msg=result.stderr)
-        self.assertIn("WHEELHOUSE must be set on the make command line", result.stderr)
+        self.assertIn("Supply WHEELHOUSE=<value> on the make command line", result.stderr)
         self.assertFalse(self.fixture.calls())
 
     def test_preparation_print_isolated_mounts_and_source_admission(self):
@@ -316,7 +316,7 @@ class WheelhouseClientTests(unittest.TestCase):
                 self.assertEqual("wheelhouse output\n", result.stdout)
                 self.assertTrue(result.stderr.startswith("wheelhouse diagnostic\n"), msg=result.stderr)
                 if status == 0:
-                    self.assertIn("make packages/image", result.stderr)
+                    self.assertIn("make build PROFILE=worker-cpu", result.stderr)
                     self.assertNotIn("NETWORK_INTERFACE=", result.stderr)
                 else:
                     self.assertEqual("wheelhouse diagnostic\n", result.stderr)

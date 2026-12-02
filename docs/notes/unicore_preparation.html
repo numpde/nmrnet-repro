@@ -1,4 +1,15 @@
-Uni-Core prerequisite preparation
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Uni-Core prerequisite preparation</title>
+<link rel="stylesheet" href="../site.css">
+</head>
+<body><a class="skip" href="#main">Skip to content</a><main id="main">
+<h1>Uni-Core prerequisite preparation</h1>
+<p>This record preserves its original checkpoint; use the <a href="../provider.html">provider guide</a> and <a href="../reproduction.html">reproduction guide</a> for current operation.</p>
+<pre>Uni-Core prerequisite preparation
 
 The source builder owns its build environment separately from runtime resolution.
 It preserves requirements/unicore-source.json, uses requirements/unicore-build.toml,
@@ -43,7 +54,7 @@ local provenance and remains qualification/build evidence. Source bytes are copi
 through one safe descriptor and verified before extraction. The build environment
 is installed with --no-index --no-deps --require-hashes, then executes the source
 backend with --no-index --no-deps --no-build-isolation. No sdist is resolved by
-Wheelhouse. The output wheel's filename and embedded name/version must agree with
+Wheelhouse. The output wheel&#x27;s filename and embedded name/version must agree with
 the source declaration before a success receipt can be published.
 
 The requested output directory is the retained artifact root: one input snapshot,
@@ -63,3 +74,6 @@ This lane does not change the current inference Dockerfile or runtime locks.
 Publishing the retained Uni-Core wheel/metadata/receipts at real immutable URLs,
 independently pinning a real Wheelhouse release, and migrating the runtime context
 and image owners remain separate consumer work.
+</pre>
+</main></body>
+</html>

@@ -37,6 +37,13 @@ Prepare it explicitly after provisioning that base image:</p>
 make checks/dependencies/check WHEELHOUSE=/absolute/cache/root
 make build PROFILE=checker WHEELHOUSE=/absolute/cache/root
 </code></pre>
+<p>Checker acquisition retains its output under a dated <code>tmp/*_prepare/outputs/dependencies/</code>
+directory. Checks and builds select the latest successful preparation for the
+selected engine and copy its bytes into their own dated run. To retry a retained
+preparation, pass its full directory name as <code>RESUME_STAGE</code> to
+<code>checks/dependencies/download</code>. A retry requires the original SDK owner's
+positive retirement receipt and copies the retained payload into a fresh run;
+an unfinished acquisition is never resumed while its worker may still own it.</p>
 <p>The <a href="https://github.com/numpde/nmrnet-repro/blob/main/requirements/checker-dependencies.json">dependency declaration</a> and
 <a href="https://github.com/numpde/nmrnet-repro/blob/main/requirements/checker-advisories.json">advisory record</a> identify the exact
 tool closure; <a href="requirements/checker.html">preparation notes</a> explain its sources
@@ -213,8 +220,10 @@ processes inside one contained test.</p>
 <a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/docker.sh">Acquisition</a> receipts under <code>/tmp/nmrnet-proxy.*</code> include create
 <code>stdout</code>/<code>stderr</code>, <code>preload-N.stderr</code>, container IDs and readiness
 <code>inspect.stderr</code>, <code>logs.stdout</code> and <code>logs.stderr</code>, when produced.
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/checker.sh">Checker</a> and <a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/baseline.sh">baseline</a> image-admission
-receipts are <code>stdout</code>/<code>stderr</code> under <code>/tmp/nmrnet-checker-admission.*</code> and
+<a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/checker.sh">Checker</a> image-admission
+receipts are <code>stdout</code>/<code>stderr</code> under the dated build's
+<code>inputs/build/admission/</code>. The
+<a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/baseline.sh">baseline</a> launcher retains those files under
 <code>/tmp/nmrnet-baseline-admission.*</code>. Each metadata output file is capped at
 4096 bytes. Failed captured operations can retain combined stdout/stderr in
 <code>/tmp/nmrnet-inference-native.*/command.log</code>, capped at 8 MiB by
@@ -232,18 +241,15 @@ diagnostic directories owned by your user:</p>
 <pre><code class="language-sh">find /tmp -maxdepth 1 -type d -uid &quot;$(id -u)&quot; \
     \( -name 'nmrnet-proxy.*' -o -name 'nmrnet-inference-native.*' \
     -o -name 'nmrnet-docker-client.*' \
-    -o -name 'nmrnet-checker-admission.*' -o -name 'nmrnet-baseline-admission.*' \) -print
+    -o -name 'nmrnet-baseline-admission.*' \) -print
 </code></pre>
 <p>The <a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/container.sh">contained test launcher</a> can retain failed checker-image
-inspection receipts under <code>.work/checker/.inspect.*/</code>: <code>observed-id</code> and
+inspection receipts in a private temporary directory: <code>observed-id</code> and
 <code>diagnostic</code>, each capped at 4096 bytes. Setup or storage failure can leave either
 file absent or incomplete; directory-allocation failure establishes no inspection
 receipt. A wrapper setup failure can also leave a captured cause in the native
 client owner's <code>command.log</code>, described above. These private receipts can survive
-silent cancellation too. From the repository root, when <code>.work/checker</code> exists:</p>
-<pre><code class="language-sh">find .work/checker -mindepth 1 -maxdepth 1 -type d -uid &quot;$(id -u)&quot; \
-    -name '.inspect.*' -print
-</code></pre>
+silent cancellation too. Use the exact retained path printed by the launcher.</p>
 <p>Successful inspection receipts are normally removed during launcher cleanup.
 Failed inspections retain their receipts for review; no automatic lifetime is
 promised. A failed removal can leave partial evidence or no files, so check
@@ -279,7 +285,7 @@ threads. Cross-platform or GPU equality has not been established. Investigate
 differences rather than relaxing tolerances to make a comparison pass.
 <a href="notes/001_contained_upstream_baseline_20261013.html">Note 001</a> records the arithmetic
 rationale, actual errors, scaler-version warning and scientific source review.</p>
-<p>Both baseline commands use the immutable image ID recorded by <code>packages/image</code>.
+<p>Both baseline commands use the immutable image ID recorded by <code>make build PROFILE=worker-cpu</code>.
 Before importing scientific code, they compare the image's embedded
 <code>inference.lock</code> and <code>unicore-source.json</code> against the current declarations in
 <code>requirements/</code>. A mismatch requires rebuilding the image: the package lock
@@ -370,7 +376,7 @@ pinned NMRPeak and Magnet precedents for its organization and source checks.</p>
 <p>For an intentional dependency update, stage a new lock and advisory receipt:</p>
 <pre><code class="language-sh">make packages/lock/stage NETWORK_INTERFACE=YOUR_INTERFACE
 </code></pre>
-<p>Review them, then apply offline with <code>make packages/lock/apply STAGE=lock.ID</code>,
+<p>Review them, then apply offline with <code>make packages/lock/apply STAGE=DATED_RUN</code>,
 using the printed stage ID. Lock resolution also requires the pinned UV image
 declared in <code>tools/packages.sh</code> to be preloaded. The advisory check covers
 exact-version PyPI metadata; it is not a complete security audit.</p>

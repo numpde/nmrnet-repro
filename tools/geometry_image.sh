@@ -40,7 +40,7 @@ build_geometry_image() {
     if "$print_command"; then return; fi
     source "$repository_root/tools/operator_guidance.sh"
     next_actions=$(next_make_command 'Next, build the controller image from the same verified dependency pool:' \
-        provider/image/build "WHEELHOUSE=$wheelhouse_directory")
+        build PROFILE=provider "WHEELHOUSE=$wheelhouse_directory")
 }
 
 require_geometry_image() {

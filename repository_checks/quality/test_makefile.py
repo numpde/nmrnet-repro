@@ -178,7 +178,7 @@ class MakeRecipeOwnershipTests(unittest.TestCase):
             self.assertIn(assignment, makefile)
 
         result = self._dry_run(
-            "packages/image",
+            "build",
             makeflags="SHELL=malicious",
         )
         self.assertEqual(0, result.returncode, msg=result.stderr)

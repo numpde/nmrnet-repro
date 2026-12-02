@@ -1,4 +1,15 @@
-NMRNet deployment workflow port
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NMRNet deployment workflow port</title>
+<link rel="stylesheet" href="../site.css">
+</head>
+<body><a class="skip" href="#main">Skip to content</a><main id="main">
+<h1>NMRNet deployment workflow port</h1>
+<p>This record preserves its original checkpoint; use the <a href="../provider.html">provider guide</a> and <a href="../reproduction.html">reproduction guide</a> for current operation.</p>
+<pre>NMRNet deployment workflow port
 ==============================
 
 Status (2026-12-02): current SDK consumer integration passes255 tests, including
@@ -24,14 +35,14 @@ helpers, original fixtures and native/contribution tests remain.
 
 Authority and ownership
 -----------------------
-* Provider-only grants: one canonical signer file plus the selected provider's
+* Provider-only grants: one canonical signer file plus the selected provider&#x27;s
   ordered endpoint TOMLs and sibling keys. Ordinary up never copies keys. The
   installed SDK owns file format, runtime owner, mode and API binding admission.
 * Prediction, reader and SMILES retain separate SDK runner/IPC/scratch lifetimes.
   Only prediction gets model inputs. Its unchanged contribution verifies the
   mounted lock, Uni-Core declaration, dictionary/checkpoint/scaler identities
   and extraction receipts before executing science.
-* Up/down hold the existing image owner's checkout-directory lease exclusively;
+* Up/down hold the existing image owner&#x27;s checkout-directory lease exclusively;
   maintained builders hold that inode shared. Selected image IDs remain stable
   through preflight and startup without a new lockfile or generated service plan.
 * Selected-image admission precedes incumbent stop. Both mutations stop the
@@ -74,7 +85,7 @@ Deferred legacy duties and prerequisites
 7. Prose-service admission cooldown. The removed provider-local service waited
    before Job discovery/START while a captured interpreter service backed off.
    Installed SDK0.7.7 JobOffering has no readiness callback. Captured ProseService
-   objects still carry retry timing into each Job's interpreter, but the SDK may
+   objects still carry retry timing into each Job&#x27;s interpreter, but the SDK may
    acknowledge that Job before waiting. Do not claim the old pre-START gate or
    rebuild a local dispatcher to reproduce it; adopting an SDK-owned readiness
    mechanism remains deferred. Current callsite tests prove shared service
@@ -161,7 +172,7 @@ removed/deferred, rather than reconstructed around its controller:
   and legacy integration proofs are retained as historical evidence; their old
   factory/config interfaces still need adaptation before the deferred test run.
 
-Up checks the exact selected provider's configuration and all three installed
+Up checks the exact selected provider&#x27;s configuration and all three installed
 native SDK contracts before draining. These are static admissions, not model
 loading, live API authentication, signed Hello acceptance or scientific proof.
 No image builds or tests have been run for this source slice. Existing installed
@@ -190,3 +201,6 @@ checks start no containers and establish no installed-image or scientific proof.
 Tests/builds remain deferred; old integration fixtures still need their named
 controller/factory interface adaptation before running. No credentials, model
 assets, running processes or CUDA inputs changed.
+</pre>
+</main></body>
+</html>
