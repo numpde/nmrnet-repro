@@ -12,19 +12,8 @@ def ca_line(path):
     return "" if path is None else "ca_file = " + json.dumps(str(path)) + "\n"
 
 
-def execution_source_files(root):
-    """Actual source files and explicit names, with no observation handoff files."""
-    root = Path(root) / "execution-sources"
-    (root / "tools").mkdir(parents=True, mode=0o700)
-    (root / "requirements").mkdir(mode=0o700)
-    names = ("requirements/inference.lock", "tools/reader.py", "tools/worker.py")
-    for name, content in zip(names, (b"lock entry\n" * 10000, b"reader source\n", b"worker source\n"), strict=True):
-        (root / name).write_bytes(content)
-    return root, names
-
-
 class ConfigFiles:
-    # silent-defaults: allow-contract -- Author a valid disposable configuration with inert example origins and two live slots; tests replace origins, trust and capacity for their scenario.
+    # silent-defaults: allow-contract -- Author disposable example origins; tests explicitly replace trust and byte capacities for their scenario.
     def __init__(
         self,
         root,
@@ -35,7 +24,6 @@ class ConfigFiles:
         ca_file=None,
         model_ca_file=None,
         store_ca_file=None,
-        maximum_live_attempts=2,
         socket_group_id=None,
     ):
         self.root = Path(root)
@@ -66,9 +54,7 @@ model = "fixture-model"
 key_file = {json.dumps(self.key.name)}
 {model_ca}""")
         self.endpoint.chmod(0o600)
-        self.raw = f"""schema_id = "nmrnet.provider.runtime_config.v4"
-
-[api]
+        self.raw = f"""[api]
 origin = {json.dumps(api_origin)}
 profile = "dev-local"
 topology = "dev-local"
@@ -77,9 +63,6 @@ credential_file = {json.dumps(str(self.credential))}
 exchange_seconds = 2
 retirement_seconds = 1
 {ca}
-[scientific_retry]
-max_retries = 0
-
 [interpreter]
 directory = {json.dumps(str(self.endpoint_directory))}
 timeout_seconds = 6
@@ -104,35 +87,27 @@ seconds = 45
 consumer_id = "lane:fixture"
 generation_id = "generation:stable-fixture"
 lifetime_root = {json.dumps(str(self.state))}
-maximum_live_attempts = {maximum_live_attempts}
 maximum_control_bytes = 262144
 maximum_pending_terminal_bytes = 4194304
-start_replays = 1
-start_seconds = 90
-allowed_job_states = ["open"]
-poll_seconds = 0.2
-task_settle_seconds = 1
-observation_gap_seconds = 30
 
 [delivery]
 socket_path = {json.dumps(str(self.root / "delivery/http.sock"))}
 socket_group_id = {socket_group_id}
-retry_initial_seconds = 0.01
-retry_max_seconds = 0.1
 
 [service]
 display_name = "NMRNet local fixture"
 description = "NMRNet coordinate shifts"
-page_size = 1
-maximum_pages = 2
-idle_seconds = 0.2
-api_backoff_max_seconds = 30
-hello_seconds = 2
-drain_seconds = 1
-settle_seconds = 5
 allocation_seconds = 30
 prediction_seconds = 90
 source_seconds = 10
+
+[service.policy]
+feed_seconds = 0.2
+hello_seconds = 2
+observation_seconds = 0.2
+recovery_seconds = 30
+retry_max_seconds = 30
+settle_seconds = 5
 """.encode()
         self.write(self.raw)
 

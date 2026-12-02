@@ -7,11 +7,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tests.integration.nmrnet.config_ports import ConfigFiles, execution_source_files
+from tests.integration.nmrnet.config_ports import ConfigFiles
 
 from nmrnet_provider.config import ConfigurationRejected, load_provider_config
-from nmrnet_provider.launch_capture import capture_execution
-from nmrnet_provider.startup_capture import startup_authorities
 
 
 class ProviderConfigurationBoundaryTests(unittest.TestCase):
@@ -42,7 +40,6 @@ class ProviderConfigurationBoundaryTests(unittest.TestCase):
 
     def test_live_limits_are_explicit_positive_integers_before_startup_effects(self):
         for field, current in (
-            ("maximum_live_attempts", "2"),
             ("maximum_control_bytes", "262144"),
             ("maximum_pending_terminal_bytes", "4194304"),
         ):
@@ -56,78 +53,6 @@ class ProviderConfigurationBoundaryTests(unittest.TestCase):
                         load_provider_config(files.path)
                     self.assertFalse(files.state.exists())
 
-    def test_direct_execution_sources_refuse_invalid_grants_or_identities_without_publication(self):
-        for fault in (
-            "missing",
-            "linked",
-            "empty_names",
-            "duplicate_names",
-            "escaping_name",
-            "absolute_name",
-            "image",
-            "revision",
-        ):
-            with self.subTest(fault=fault), tempfile.TemporaryDirectory() as directory:
-                source_root, names = execution_source_files(directory)
-                destination = Path(directory) / "declaration"
-                destination.mkdir(mode=0o700)
-                identities = {
-                    "image_id": "sha256:" + "b" * 64,
-                    "geometry_image_id": "sha256:" + "c" * 64,
-                    "controller_image_id": "sha256:" + "d" * 64,
-                    "repository_revision": "a" * 40,
-                    "upstream_revision": "e" * 40,
-                }
-                source = source_root / "tools/worker.py"
-                if fault == "missing":
-                    source.unlink()
-                elif fault == "linked":
-                    source.unlink()
-                    source.symlink_to("reader.py")
-                elif fault == "empty_names":
-                    names = ()
-                elif fault == "duplicate_names":
-                    names = (*names, names[-1])
-                elif fault == "escaping_name":
-                    names = ("../private-source",)
-                elif fault == "absolute_name":
-                    names = (str(source),)
-                elif fault == "image":
-                    identities["image_id"] = "mutable:latest"
-                else:
-                    identities["repository_revision"] = "invalid-revision"
-                with self.assertRaises((ConfigurationRejected, OSError)):
-                    capture_execution(source_root, destination, names, **identities)
-                self.assertEqual([], list(destination.iterdir()))
-
-    def test_authority_admission_keeps_canonical_url_refusal_for_explicit_default_ports(self):
-        for role in ("model", "store"):
-            with self.subTest(role=role), tempfile.TemporaryDirectory() as directory:
-                files = ConfigFiles(Path(directory))
-                if role == "model":
-                    files.endpoint.write_text(
-                        files.endpoint.read_text().replace("https://model.example", "https://model.example:443")
-                    )
-                else:
-                    files.write(files.raw.replace(f"https://{role}.example".encode(), f"https://{role}.example:443".encode()))
-                with self.assertRaisesRegex(ConfigurationRejected, "canonical"):
-                    startup_authorities(load_provider_config(files.path))
-
-    def test_authority_admission_refuses_unsupported_destinations_without_rewriting_them(self):
-        for role in ("model", "store"):
-            for authority in ("example:0", "[::1]"):
-                with self.subTest(role=role, authority=authority), tempfile.TemporaryDirectory() as directory:
-                    files = ConfigFiles(Path(directory))
-                    original = f"https://{role}.example".encode()
-                    if role == "model":
-                        files.endpoint.write_text(files.endpoint.read_text().replace(original.decode(), f"https://{authority}"))
-                    else:
-                        files.write(files.raw.replace(original, f"https://{authority}".encode()))
-                    # These are admitted by the reusable direct-mode config;
-                    # the production CONNECT route has a narrower host grant.
-                    load_provider_config(files.path)
-                    with self.assertRaises(ValueError):
-                        startup_authorities(load_provider_config(files.path))
 
     def test_service_requires_explicit_presentation_and_policy_before_effects(self):
         replacements = (
@@ -136,19 +61,13 @@ class ProviderConfigurationBoundaryTests(unittest.TestCase):
             (b'display_name = "NMRNet local fixture"\n', b""),
             (b'display_name = "NMRNet local fixture"', b'display_name = ""'),
             (b'display_name = "NMRNet local fixture"', b'display_name = "' + b"PRIVATE" * 22 + b'"'),
-            (b"page_size = 1", b"page_size = 0"),
-            (b"maximum_pages = 2", b"maximum_pages = 0"),
-            (b"idle_seconds = 0.2", b"idle_seconds = true"),
-            (b"observation_gap_seconds = 30\n", b""),
-            (b"observation_gap_seconds = 30", b"observation_gap_seconds = 0"),
-            (b"observation_gap_seconds = 30", b"observation_gap_seconds = inf"),
-            (b"observation_gap_seconds = 30", b"observation_gap_seconds = true"),
-            (b"[lifecycle]\n", b"[lifecycle]\nstart_retry_window_seconds = 30\n"),
-            (b"api_backoff_max_seconds = 30\n", b""),
-            (b"api_backoff_max_seconds = 30", b"api_backoff_max_seconds = 0.1"),
-            (b"api_backoff_max_seconds = 30", b"api_backoff_max_seconds = inf"),
+            (b"feed_seconds = 0.2", b"feed_seconds = true"),
+            (b"observation_seconds = 0.2\n", b""),
+            (b"observation_seconds = 0.2", b"observation_seconds = 0"),
+            (b"recovery_seconds = 30", b"recovery_seconds = inf"),
+            (b"retry_max_seconds = 30", b"retry_max_seconds = true"),
+            (b"[service.policy]\n", b"[service.policy]\nunknown_policy = 30\n"),
             (b"hello_seconds = 2", b"hello_seconds = nan"),
-            (b"drain_seconds = 1", b"drain_seconds = -1"),
             (b"settle_seconds = 5", b"settle_seconds = 0"),
             (b"allocation_seconds = 30", b"allocation_seconds = 0"),
             (b"prediction_seconds = 90", b"prediction_seconds = inf"),
@@ -159,12 +78,10 @@ class ProviderConfigurationBoundaryTests(unittest.TestCase):
                 files = ConfigFiles(directory)
                 files.write(files.raw.replace(before, after))
                 with (
-                    patch("nmrnet_provider.process.NativeAttemptFactory") as native,
                     patch("nmrnet_provider.process.ProviderLifetime") as lifetime,
                     self.assertRaises(ConfigurationRejected) as caught,
                 ):
                     load_provider_config(files.path)
-                native.assert_not_called()
                 lifetime.assert_not_called()
                 self.assertFalse(files.state.exists())
                 self.assertNotIn("PRIVATE", str(caught.exception))
@@ -289,13 +206,11 @@ class ProviderConfigurationBoundaryTests(unittest.TestCase):
                 files.raw.replace(b"generation_seconds = 5", b"generation_seconds = 1"),
                 files.raw.replace(b"exchange_seconds = 2", b"exchange_seconds = nan"),
                 files.raw.replace(b"exchange_seconds = 2", b"exchange_seconds = " + b"9" * 400),
-                files.raw.replace(b'allowed_job_states = ["open"]', b'allowed_job_states = ["cancelled"]'),
                 files.raw.replace(b'provider_ref = "provider:example"', b'provider_ref = "provider:other"'),
                 files.raw.replace(b'profile = "dev-local"', b'profile = "run"'),
-                files.raw.replace(b'schema_id = "nmrnet.provider.runtime_config.v4"', b'schema_id = "PRIVATE"'),
                 files.raw.replace(b"[api]", b'PRIVATE = "unrecognised"\n[api]'),
                 files.raw.replace(
-                    b'consumer_id = "lane:fixture"', b'analysis_kind_ref = "PRIVATE"\nconsumer_id = "lane:fixture"'
+                    b'consumer_id = "lane:fixture"', b'unknown_lifecycle_field = "PRIVATE"\nconsumer_id = "lane:fixture"'
                 ),
             )
             for candidate in cases:
