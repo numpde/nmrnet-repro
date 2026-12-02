@@ -42,6 +42,8 @@ class EngineMetadataFixtureTests(unittest.TestCase):
                 ([[*build, "--label", label + "=wrong", "-"]], 97, b""),
                 ([[*build, "--build-arg", label + "=owned", "--label", "wrong", "-"]], 97, b""),
                 ([[*build, "--build-arg", label + "=owned", "-"]], 0, b"owned\n"),
+                ([[*build, "--tag", "nmrnet-repro/" + Path(owner).parent.name + ":local", "--build-arg", label + "=owned", "-"]], 0, b"owned\n"),
+                ([[*build, "--tag", "nmrnet-repro/" + Path(other).parent.name + ":local", "--build-arg", label + "=owned", "-"]], 97, b""),
                 ([["build", "--file", other, "--build-arg", label + "=wrong", "-"]], 97, b""),
                 ([[*build, "--build-arg", label + "=one", "--build-arg", label + "=two", "-"]], 97, b""),
                 ([[*build, "--build-arg", label + "=one", "-"], [*build, "--build-arg", label + "=two", "-"]], 97, b""),

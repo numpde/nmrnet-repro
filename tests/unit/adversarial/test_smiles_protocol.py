@@ -10,18 +10,15 @@ import json
 import unittest
 from dataclasses import replace
 
-from tests.unit.smiles_fakes import SETTINGS, SOURCE, collection
+from tests.unit.smiles_fakes import SETTINGS, SOURCE, collection, typed_result_size
 
 from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.smiles_protocol import (
     ConformerOutputLimit,
     conformer_reply,
     prepared_conformers,
-    read_smiles_request,
-    smiles_request,
 )
-from nmrnet_provider.worker_client import WorkerResultRejected
-from nmrnet_provider.worker_protocol import MAX_FRAME_BYTES, WorkerProtocolError, frame
+from nmrnet_provider.worker_protocol import MAX_PAYLOAD_BYTES, WorkerResultRejected
 
 
 class SmilesProtocolAdversarialTests(unittest.TestCase):
@@ -35,7 +32,7 @@ class SmilesProtocolAdversarialTests(unittest.TestCase):
                 self.rejected(reply)
 
     def reply(self):
-        return conformer_reply(collection(), allocation="fixture")
+        return conformer_reply(collection(), encoded_size=typed_result_size)
 
     def rejected(self, reply):
         with self.assertRaises(WorkerResultRejected) as caught:
@@ -43,15 +40,6 @@ class SmilesProtocolAdversarialTests(unittest.TestCase):
         self.assertEqual(json.loads(caught.exception.diagnostic), reply)
         self.assertNotIn("PRIVATE_NATIVE_DIAGNOSTIC", str(caught.exception))
         self.assertNotIn("PRIVATE_NATIVE_DIAGNOSTIC", repr(caught.exception))
-
-    def test_source_bounds_and_invalid_counts_reject_before_dispatch(self):
-        for source, count in ((b"C", True), (b"C", 129), (b"C\nC", 1), (b"C" * (1024 * 1024 + 1), 1)):
-            with self.subTest(count=count), self.assertRaises(InputRejected):
-                smiles_request(source, count)
-        request = smiles_request(SOURCE, 2)
-        for change in ({"seed": 1}, {"operation": "read_geometry"}, {"smiles_utf8": 42}):
-            with self.subTest(change=change), self.assertRaises(WorkerProtocolError):
-                read_smiles_request(request | change)
 
     def test_source_count_and_settings_must_match_the_controller(self):
         for field, value in (("source_sha256", "0" * 64), ("requested_count", 3), ("requested_count", True)):
@@ -154,18 +142,18 @@ class SmilesProtocolAdversarialTests(unittest.TestCase):
         reply["provenance_utf8"] = json.dumps(metadata)
         self.rejected(reply)
 
-    def test_full_frame_boundary_and_overflow_becomes_an_operational_outcome(self):
+    def test_typed_payload_boundary_and_overflow_becomes_an_operational_outcome(self):
         batch = collection()
-        baseline = conformer_reply(batch, allocation="fixture")
-        padding = MAX_FRAME_BYTES - len(frame(baseline)[4:])
+        baseline = conformer_reply(batch, encoded_size=typed_result_size)
+        padding = MAX_PAYLOAD_BYTES - typed_result_size(baseline)
         # repo-check: allow-tuple-generator -- GeneratedConformers freezes its ordered conformers as a tuple; proof=nmrnet_provider/smiles.py::GeneratedConformers.
         expanded = tuple(
             replace(item, request_bytes=item.request_bytes + b" " * (padding // 2 + (index < padding % 2)))
             for index, item in enumerate(batch.conformers)
         )
         exact = replace(batch, conformers=expanded)
-        self.assertEqual(len(frame(conformer_reply(exact, allocation="fixture"))) - 4, MAX_FRAME_BYTES)
-        # Valid JSON whitespace expands this authored transport fixture; it is
+        self.assertEqual(typed_result_size(conformer_reply(exact, encoded_size=typed_result_size)), MAX_PAYLOAD_BYTES)
+        # Valid JSON whitespace expands this authored result fixture; it is
         # not a claim that native ETKDG emits a request of this size.
         overflow = replace(
             exact,
@@ -174,7 +162,7 @@ class SmilesProtocolAdversarialTests(unittest.TestCase):
                 exact.conformers[1],
             ),
         )
-        reply = conformer_reply(overflow, allocation="fixture")
+        reply = conformer_reply(overflow, encoded_size=typed_result_size)
         self.assertEqual("conformer_output_limit", reply["kind"])
         self.assertFalse(reply["coordinates_available"])
         with self.assertRaises(ConformerOutputLimit) as caught:
@@ -202,7 +190,7 @@ class SmilesProtocolAdversarialTests(unittest.TestCase):
             replace(item, request_bytes=item.request_bytes + b" " * (1024 * 1024 - len(item.request_bytes)))
             for item in batch.conformers
         )
-        reply = conformer_reply(replace(batch, conformers=expanded), allocation="fixture")
+        reply = conformer_reply(replace(batch, conformers=expanded), encoded_size=typed_result_size)
         with self.assertRaises(ConformerOutputLimit) as caught:
             prepared_conformers(reply, SOURCE, 3, **SETTINGS)
         self.assertEqual(3, caught.exception.requested_count)
@@ -215,7 +203,7 @@ class SmilesProtocolAdversarialTests(unittest.TestCase):
             replace(item, request_bytes=item.request_bytes + b" " * (1024 * 1024 - len(item.request_bytes)))
             for item in batch.conformers
         )
-        original = conformer_reply(replace(batch, conformers=expanded), allocation="fixture")
+        original = conformer_reply(replace(batch, conformers=expanded), encoded_size=typed_result_size)
         self.rejected(original | {"coordinates_available": True})
         for change in ({"request_sha256": "bad"}, {"conformer_id": True}, {"request_byte_length": True}):
             reply = copy.deepcopy(original)

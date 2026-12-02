@@ -37,14 +37,17 @@ def modeled_image_label(label, log_path):
         index = 1
         dockerfile = None
         build_inputs = []
+        tags = []
         saw_context = False
         while index < len(arguments):
             option = arguments[index]
-            if option in {"--builder", "--network", "--file", "--build-arg"}:
+            if option in {"--builder", "--network", "--file", "--build-arg", "--tag"}:
                 if index + 1 >= len(arguments):
                     sys.stderr.write("unexpected fake docker invocation: incomplete modeled build option\n")
                     raise SystemExit(97)
                 value = arguments[index + 1]
+                if option == "--tag":
+                    tags.append(value)
                 if option == "--file":
                     if dockerfile is not None:
                         sys.stderr.write("unexpected fake docker invocation: repeated modeled Dockerfile\n")
@@ -64,6 +67,9 @@ def modeled_image_label(label, log_path):
                 raise SystemExit(97)
         if dockerfile not in {"containers/geometry/Dockerfile", "containers/inference/Dockerfile"} or not saw_context:
             sys.stderr.write("unexpected fake docker invocation: expected modeled Dockerfile and terminal context\n")
+            raise SystemExit(97)
+        if tags and tags != ["nmrnet-repro/" + Path(dockerfile).parent.name + ":local"]:
+            sys.stderr.write("unexpected fake docker invocation: image tag differs from its modeled role\n")
             raise SystemExit(97)
         if dockerfile == owner:
             inputs.extend(build_inputs)

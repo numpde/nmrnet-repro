@@ -89,7 +89,7 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("NMRNET_IN_CONTAINER=1", arguments)
         self.assertIn("--init", arguments)
         mounts = [arguments[i + 1] for i, item in enumerate(arguments) if item == "--mount"]
-        self.assertEqual(12, len(mounts))
+        self.assertEqual(13, len(mounts))
         self.assertEqual(
             {
                 "/workspace/tools",
@@ -97,6 +97,7 @@ class LauncherTests(unittest.TestCase):
                 "/workspace/Makefile",
                 "/workspace/host",
                 "/workspace/requirements",
+                "/workspace/containers/packages/Dockerfile.lock",
                 "/workspace/nmrnet_inference",
                 "/workspace/nmrnet_provider",
                 "/consumer/tools",

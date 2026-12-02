@@ -347,10 +347,10 @@ class NativeRenderedAuthorityChecks(unittest.TestCase):
                 "--secret",
                 "--shm-size",
                 "--ssh",
-                "--tag",
                 "--ulimit",
             }
             self.assertFalse(forbidden & values.keys())
+            self.assertEqual(["nmrnet-repro/inference:local"], values["--tag"])
             self.assertEqual(["containers/inference/Dockerfile"], values["--file"])
             self.assertEqual("-", arguments[-1], msg="Inference build must consume its streamed context.")
             self.assertNotIn("--build-context", values)

@@ -686,6 +686,12 @@ case "$1" in
                     command+=(--mount "type=bind,src=$repository_root/Makefile,dst=/workspace/Makefile,readonly")
                 fi
                 unit_tests=(discover -s tests)
+                if [[ "$1" == test ]]; then
+                    command+=(--mount "type=bind,src=$repository_root/containers/packages/Dockerfile.lock,dst=/workspace/containers/packages/Dockerfile.lock,readonly")
+                fi
+                if [[ "$1" == test/unit/smiles-worker ]]; then
+                    unit_tests=(-v tests.test_provider_geometry_worker.SmilesContributionTests)
+                fi
                 if [[ "$1" == test || "$1" == test/unit/provider ]]; then
                     require_source_directory requirements
                     command+=(--mount "type=bind,src=$repository_root/requirements,dst=/workspace/requirements,readonly")
@@ -716,7 +722,7 @@ case "$1" in
                 elif [[ "$1" == test/unit/smiles-protocol ]]; then
                     command+=(-p test_smiles_protocol.py -v)
                 elif [[ "$1" == test/unit/smiles-worker ]]; then
-                    command+=(-p test_smiles_worker.py -v)
+                    : # The typed contribution case is selected above; SDK owns worker transport.
                 elif [[ "$1" == test/unit/provider ]]; then
                     command+=(-p "test_provider_*.py" -v)
                 elif [[ "$1" == test/unit/provider/pdb || "$1" == test/unit/provider/mol2 ]]; then

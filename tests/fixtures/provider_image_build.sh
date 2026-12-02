@@ -49,7 +49,7 @@ PY
         'controller image build')
             build_arguments=("${@:11}")
             expected_build=(fixture build --builder default --progress plain --network none --pull=false
-                --iidfile "$image_input_directory/built-image-id" --build-arg "PROVIDER_INPUTS=$inputs_digest"
+                --iidfile "$image_input_directory/built-image-id" --tag nmrnet-repro/provider:local --build-arg "PROVIDER_INPUTS=$inputs_digest"
                 --build-arg "PROVIDER_WHEELS=$stream_selection" --file containers/provider/Dockerfile -)
             [[ ${#build_arguments[@]} == ${#expected_build[@]} ]] || return 99
             for index in "${!expected_build[@]}"; do [[ ${build_arguments[$index]} == "${expected_build[$index]}" ]] || return 99; done

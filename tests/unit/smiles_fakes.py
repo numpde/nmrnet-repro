@@ -8,6 +8,12 @@ import hashlib
 import json
 
 from nmrnet_provider.smiles import GeneratedConformer, GeneratedConformers
+from nmrnet_provider.source_contribution import ConformerCollection, ConformerResult, _encoded_result
+
+
+def typed_result_size(reply):
+    """Measure the same SDK typed result envelope used by the contribution."""
+    return len(_encoded_result(ConformerResult(outcome=ConformerCollection(document=reply))))
 
 SOURCE = b"C"
 SETTINGS = {"seed": 17, "max_iterations": 200, "timeout_seconds": 1}
