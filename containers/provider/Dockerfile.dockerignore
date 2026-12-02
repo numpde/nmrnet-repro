@@ -10,9 +10,6 @@
 !nmrnet_provider/about/
 !nmrnet_provider/about/*.md
 nmrnet_provider/worker_main.py
-nmrnet_provider/native_child.py
-nmrnet_provider/geometry_worker.py
-nmrnet_provider/smiles_worker.py
 !nmrnet_inference/
 !nmrnet_inference/predict.py
 !nmrnet_inference/model.py

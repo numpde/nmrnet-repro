@@ -1,28 +1,21 @@
-"""Assemble one interpreted NMRNet Attempt from existing lifetime owners.
+"""Compose scientific resources; SDK JobService owns every API Job lifecycle."""
 
-Startup assembly follows SECS 7356c354368f2355d3ab5cef00cf48c67cea9c2c,
-src/secs_inference/provider/main.py:67-105, and NMRPeak
-1697dc84dd1d76ae25b04efc8183fd80614000e5,
-nmrpeak_provider/provider_main.py:71-147. Core's controller already owns the
-start/execute/retire/publish sequence; this module only wires admitted owners.
-No service loop, container engine, recovery journal or alternative JSON binding.
-"""
-
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
-from nmrnet_provider.config import ANALYSIS_KIND_REF, ProviderConfig
+from provider_core.api import ProviderAPI
+from provider_core.chat import ChatEndpointFactory
+from provider_core.interpreter import ProseService
+from provider_core.uploads import JobUploads, UploadRecovery
+
+from nmrnet_inference.prediction_contribution import PredictionContribution, construct_prediction
 from nmrnet_provider.input_preparation import InputPreparation
 from nmrnet_provider.interpreter import InputInterpreter
-from nmrnet_provider.session import NMRNetSession
-from provider_core.api import ProviderAPI
-from provider_core.attempt_record import StartPending
-from provider_core.chat import ChatEndpointFactory
-from provider_core.controller import AttemptController
-from provider_core.interpreter import ProseService
-from provider_core.shared_delivery_client import SharedDeliveryClient
-from provider_core.uploads import JobUploads, UploadRecovery
+from nmrnet_provider.geometry_client import GeometryClient
+from nmrnet_provider.smiles_client import SmilesClient
+from nmrnet_provider.source_call import execution_settings
+from functools import partial
 
 
 def capture_prose_services(config):
@@ -48,63 +41,50 @@ def capture_prose_services(config):
     )
 
 
-async def assemble_attempt(
-    *,
-    config,
-    pending,
-    claims,
-    stopping,
-    admission_stopping,
-    start_policy,
-    execution_identity,
-    selected_artifacts,
-    open_prediction,
-    on_interpreter_failure,
-    on_source_retry,
-    on_source_observation,
-    allocate_reader,
-    allocate_generator,
-    prose_services,
-    observation_recovery,
-    condition_recovery,
-    on_unconfirmed_phase_progress,
-    on_delivery_retry,
-):
-    """Return the existing controller, which must run this same selected pending.
+def open_prediction(config, *, declaration_sha256):
+    """Create the resident model call retained by the enclosing provider scope."""
+    policy = config.service.native
+    settings = execution_settings(policy, policy.prediction_seconds)
+    runner = {
+        "lease_file": "/native/prediction/.owner-session.lock",
+        "socket": "/native/prediction/runner.sock",
+        "role": "prediction",
+        "startup_seconds": policy.phase_seconds,
+        "retirement_seconds": policy.allocation_seconds,
+    }
+    startup = {
+        "declaration_path": "/input/prediction-models.json",
+        "weight_root": "/weight",
+        "checkpoint_root": "/checkpoints",
+        "expected_declaration_sha256": declaration_sha256,
+    }
+    return settings.open_process_call(
+        runner=runner,
+        contribution_type=PredictionContribution,
+        constructor=construct_prediction,
+        startup=startup,
+        method=PredictionContribution.predict,
+        identity_method=PredictionContribution.runtime_identity,
+    )
 
-    The caller obtains pending.input from authenticated ProviderAPI.jobs.
-    This controller receives its own API and delivery exchanges; a held Attempt
-    cannot retire the exchanges of a later unrelated Job. Prediction follows START
-    acknowledgement and successful input preparation. Reader/generator factories
-    keep partial allocations until they return their client/retirement pair.
 
-    Construction allocates no worker and sends no request. The shared controller
-    reserves live capacity and Job/key ownership before sending START.
-    """
-    if type(config) is not ProviderConfig or type(pending) is not StartPending:
-        raise ValueError("Cannot assemble NMRNet Attempt: admitted configuration and selected pending start are required.")
-    if not callable(on_interpreter_failure):
-        raise ValueError("Cannot assemble NMRNet Attempt: interpreter failures require an operator diagnostic recipient.")
-    if pending.scope != config.lifecycle.scope:
-        raise ValueError("Cannot assemble NMRNet Attempt: selection differs from the configured provider scope.")
-    if pending.analysis_kind_ref != ANALYSIS_KIND_REF:
-        raise ValueError("Cannot assemble NMRNet Attempt: the selected Job must request peaks_from_mol.")
-    api = ProviderAPI(config.api.identity, config.api.http.new_transport(), expected_topology=config.api.expected_topology)
+def new_input_preparation(config, job_ref, *, stopping, prose_services, on_notice):
+    """Construct one acknowledged Job's source owners without starting I/O."""
     source_api_transport = config.api.http.new_transport()
     source_store_transport = config.uploads.http.new_transport()
     source_api = ProviderAPI(config.api.identity, source_api_transport, expected_topology=config.api.expected_topology)
     uploads = JobUploads(
-        pending.input.job_ref,
+        job_ref,
         api=source_api,
         store=source_store_transport,
         store_origin=config.uploads.store_origin,
         limits=config.uploads.limits,
         recovery=UploadRecovery(
             maximum_attempts=3,
-            initial_seconds=config.service.policy.idle_seconds,
-            maximum_seconds=config.service.policy.api_backoff_max_seconds,
+            initial_seconds=config.service.policy.feed_seconds,
+            maximum_seconds=config.service.policy.retry_max_seconds,
             stopping=stopping,
-            on_retry=on_source_retry,
+            on_retry=lambda failure, seconds: on_notice(failure, {"event": "source_retry", "job_ref": job_ref, "retry_seconds": seconds}),
         ),
     )
     # The scientific owner gets a fresh Interpreter for this Attempt, but the
@@ -117,51 +97,20 @@ async def assemble_attempt(
         context_bytes=min(service.context_bytes for service in prose_services),
         # repo-check: allow-tuple-generator -- SDK Interpreter requires credentials as a tuple whose members are nonempty strings; proof=tests/integration/provider_core/normative/test_nmrnet_runtime.py::ConfiguredRuntimeTests.test_three_routes_consume_discovered_identity_and_publish_a_complete_result
         secrets=tuple(settings.spec.api_key for settings in config.interpreter.endpoints),
-        on_endpoint_failure=on_interpreter_failure,
+        on_endpoint_failure=lambda index, failure: on_notice(failure, {"event": "interpreter_endpoint_failed", "job_ref": job_ref, "endpoint_index": index}),
     )
     settings = config.preparation
     preparation = InputPreparation(
         uploads=uploads,
-        on_source_observation=on_source_observation,
+        on_source_observation=lambda failure: on_notice(failure, {"event": "source_observation", "job_ref": job_ref}),
         source_api_transport=source_api_transport,
         source_store_transport=source_store_transport,
-        allocate_reader=allocate_reader,
-        allocate_generator=allocate_generator,
+        allocate_reader=partial(GeometryClient, policy=config.service.native),
+        allocate_generator=partial(SmilesClient, policy=config.service.native),
         generation_settings=settings.generation_settings,
         generation_seconds=settings.generation_seconds,
         chooser=chooser,
         max_worker_calls=settings.max_worker_calls,
         seconds=settings.seconds,
     )
-    session = NMRNetSession(
-        prediction=open_prediction(),
-        execution_identity=execution_identity,
-        selected_artifacts=selected_artifacts,
-        input_preparation=preparation,
-    )
-    settings = config.lifecycle
-    return AttemptController.live(
-        api,
-        claims,
-        session,
-        scope=settings.scope,
-        stopping=stopping,
-        admission_stopping=admission_stopping,
-        start_policy=start_policy,
-        allow_active_start_replay=True,
-        delivery=SharedDeliveryClient(
-            config.delivery.endpoint,
-            config.publication,
-            exchange_seconds=config.api.http.exchange_seconds,
-            retirement_seconds=config.api.http.retirement_seconds,
-        ),
-        on_delivery_retry=on_delivery_retry,
-        delivery_retry_initial_seconds=config.delivery.retry_initial_seconds,
-        delivery_retry_max_seconds=config.delivery.retry_max_seconds,
-        allowed_job_states=settings.allowed_job_states,
-        poll_seconds=settings.poll_seconds,
-        task_settle_seconds=settings.task_settle_seconds,
-        observation_recovery=observation_recovery,
-        condition_recovery=condition_recovery,
-        on_unconfirmed_phase_progress=on_unconfirmed_phase_progress,
-    )
+    return preparation

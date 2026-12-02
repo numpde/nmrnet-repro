@@ -49,7 +49,7 @@ Run its focused, offline container tests with
 selected API proxy/outbox volumes, signer file and ordered interpreter directory.
 Keys stay in the common host directory; ordinary deployment never copies them.
 The provider admits those exact mounted inputs using its installed SDK.</p>
-<p>The runtime file requires <code>schema_id = "nmrnet.provider.runtime_config.v4"</code> and these
+<p>The runtime file contains these
 closed tables; unknown fields fail startup:</p>
 <table>
 <thead>
@@ -87,44 +87,26 @@ closed tables; unknown fields fail startup:</p>
 </tr>
 <tr>
 <td><code>lifecycle</code></td>
-<td><code>consumer_id</code>, <code>generation_id</code>, <code>lifetime_root</code>, <code>maximum_live_attempts</code>, <code>maximum_control_bytes</code>, <code>maximum_pending_terminal_bytes</code>, <code>start_replays</code>, <code>start_seconds</code>, <code>allowed_job_states</code>, <code>poll_seconds</code>, <code>task_settle_seconds</code>, <code>observation_gap_seconds</code></td>
+<td><code>consumer_id</code>, <code>generation_id</code>, <code>lifetime_root</code>, <code>maximum_control_bytes</code>, <code>maximum_pending_terminal_bytes</code></td>
 <td>none</td>
 </tr>
 <tr>
 <td><code>delivery</code></td>
-<td><code>socket_path</code>, <code>socket_group_id</code>, <code>retry_initial_seconds</code>, <code>retry_max_seconds</code></td>
-<td>none</td>
-</tr>
-<tr>
-<td><code>scientific_retry</code></td>
-<td><code>max_retries</code></td>
+<td><code>socket_path</code>, <code>socket_group_id</code></td>
 <td>none</td>
 </tr>
 <tr>
 <td><code>service</code></td>
-<td><code>display_name</code>, <code>description</code>, <code>page_size</code>, <code>maximum_pages</code>, <code>idle_seconds</code>, <code>api_backoff_max_seconds</code>, <code>hello_seconds</code>, <code>drain_seconds</code>, <code>settle_seconds</code>, <code>allocation_seconds</code>, <code>prediction_seconds</code>, <code>source_seconds</code></td>
+<td><code>display_name</code>, <code>description</code>, <code>policy</code>, <code>allocation_seconds</code>, <code>prediction_seconds</code>, <code>source_seconds</code></td>
 <td>none</td>
 </tr>
 </tbody>
 </table>
 <p>Delivery handoff exchanges use the API exchange and retirement time limits.</p>
-<p><code>scientific_retry.max_retries</code> is <code>0</code> or <code>1</code>.
-The supplied configuration uses <code>0</code>. With <code>1</code>, a model call
-that raises before returning may be retried once with a fresh worker and the same
-prepared batch, after the original worker has been retired. Earlier calculations
-in the batch may have completed and will be repeated; the failed call may also
-have performed work before raising. A lost reply, a worker crash,
-or a failure after the model call returned does not trigger a retry. The retry
-shares the original execution time budget. This setting does not change API or
-delivery retries.</p>
-<p>The supplied definitions reserve two live Attempt slots, 256 KiB for control
-records and 4 MiB for pending terminal reports. Each slot reserves 128 KiB of
-control capacity and a 2 MiB encoded-report allowance before START. These are
-bookkeeping and report allowances, not limits on total process memory. A full
-registry pauses new START requests and keeps unresolved obligations. The live
-START policy allows the initial request and at most one permitted replay within
-90 seconds of the first send; the API contract and stop request still govern
-whether a replay is allowed.</p>
+<p>Prediction and source calls do not replay science. The service admits one live
+Attempt; configured control/report byte limits are bookkeeping allowances, not
+process-memory reservations. SDK JobServicePolicy owns feed, observation, recovery,
+Hello and settlement timing through the explicit service.policy table.</p>
 <p>Paths are absolute container paths. Startup inputs must be regular files without
 a final-component symlink. Secrets must belong to the container user and have
 mode <code>0400</code> or <code>0600</code>; configuration and CA files must belong to root or that user,
@@ -163,38 +145,22 @@ TLS rules follow the pinned runtime's
 <a href="https://github.com/python/cpython/blob/v3.12.12/Lib/ssl.py">CPython 3.12.12 SSL implementation</a>.</p>
 <h2 id="launching-the-provider">Launching the provider</h2>
 <p>The contained foreground entrypoint is <code>python -m nmrnet_provider.process</code> with
-required <code>--config</code>, <code>--execution</code>, <code>--models</code> and <code>--diagnostics</code> paths, plus
+required <code>--config</code> and <code>--models</code> paths, plus
 <code>--api-proxy-socket</code>, <code>--interpreter-proxy-socket</code> and <code>--store-proxy-socket</code>.
 Every foreground HTTP role uses its explicit Unix route; omission or an invalid
-socket path refuses startup before retained storage or network acquisition. Its
-installed image is built and checked through the lanes below. Execution and model declarations
-are bounded to 64 KiB each and admitted before storage, HTTP or native allocation.
-Execution requires exactly <code>image_id</code> (prediction), <code>geometry_image_id</code>,
-<code>controller_image_id</code>, <code>repository_revision</code>, <code>upstream_revision</code>,
-<code>runtime_identity_source = "caller"</code> and nonempty <code>tool_sources</code>. Image IDs use
-<code>sha256:</code> plus 64 lowercase hexadecimal characters; revisions use 40. Source
-names are canonical repository-relative paths with exactly integer <code>size</code> and
-lowercase <code>sha256</code>; empty source files are permitted. These are caller-declared
-identities, not independently observed image or source-closure attestations.
-The process adds observed <code>execution_declaration_sha256</code>,
-<code>prediction_declaration_sha256</code> and <code>startup_configuration_sha256</code>; callers cannot
-override them. Model declarations use <a href="https://github.com/numpde/nmrnet-repro/blob/main/artifacts/prediction-models.json">the released selection</a>.
-Results contain only dictionary and H/C checkpoint/scaler member names, positive
-sizes, SHA-256 and their archive SHA-256. Archive acquisition metadata is excluded;
-other unknown fields are refused. Scientific model-byte verification stays with
-the native owner.</p>
+socket path refuses startup before retained storage or network acquisition. The selected image admits startup TOML and the released model declaration before
+resource acquisition. Results record hashes of those actual bytes and native
+runtime/model observations. No execution.json or caller image/revision claims
+are accepted. A schema or hash establishes neither image attestation nor model
+accuracy. Model-byte verification remains in the original released loader.</p>
 <h2 id="persistent-user-service">Persistent deployment</h2>
 <p>The source port follows the Chef/Mol workflow: checked-in Compose defines the
 provider, three independent native runners and one bounded OpenAI proxy. Shared
 API/outbox services remain separately owned. Same-origin Upload requests use the
 shared API proxy. Other stores require an explicitly admitted route.</p>
-<p>Before rendering or starting a deployment, install its qualified public
-execution declaration at <code>deployments/&lt;name&gt;/execution.json</code>.
-The matching host's retained legacy declaration describes its existing images,
-not this unbuilt source. A new build needs a newly qualified declaration of
-actual image and source bytes; never relabel old hashes. This host-local file
-is ignored by Git. Automatic capture remains deferred, and stale image IDs
-refuse before the incumbent is stopped.</p>
+<p>Configure the named provider TOML and prepare model access. Canonical signer
+and ordered interpreter TOMLs/sibling keys remain host-owned inputs; ordinary
+up never copies them. No caller execution manifest is required.</p>
 <pre><code class="language-sh">make config DEPLOYMENT=nmr-localhost DOCKER_CONTEXT=science
 make up DEPLOYMENT=nmr-localhost DOCKER_CONTEXT=science
 make status DEPLOYMENT=nmr-localhost DOCKER_CONTEXT=science
@@ -202,7 +168,7 @@ make logs DEPLOYMENT=nmr-localhost DOCKER_CONTEXT=science
 make down DEPLOYMENT=nmr-localhost DOCKER_CONTEXT=science</code></pre>
 <p>Up takes the existing image-owner lease exclusively, inspects the selected
 images, and has the selected provider image admit configuration, credentials and
-model/execution declarations before stopping the incumbent. Only clean SDK
+model declarations before stopping the incumbent. Only clean SDK
 retirement permits worker replacement. The image lease prevents maintained
 builders from retagging images between admission and startup. Up never builds or
 pulls; down preserves named volumes. A failed start does not imply rollback:</p>
@@ -210,11 +176,12 @@ pulls; down preserves named volumes. A failed start does not imply rollback:</p>
 deployment/context. Preserve state and diagnose the reported failure before
 retrying. Never bypass an unconfirmed provider retirement by stopping its workers.</p>
 <h2 id="update-and-redeploy">Update and redeploy</h2>
-<p>Build images separately using the maintained offline image commands. Update
-the deployment's explicit <code>execution.json</code> to describe those image IDs
-and source bytes; stale or missing declarations refuse before drain. The selected
-model declaration remains <code>artifacts/prediction-models.json</code>; its native
-owner still verifies the selected dictionary, checkpoints, scalers and receipts.</p>
+<p>Build images separately using the maintained offline image commands. The
+selected model declaration remains <code>artifacts/prediction-models.json</code>;
+its native owner verifies dictionary, checkpoints, scalers and receipts. Up runs
+the selected provider's static admission and compiles each installed native
+role's SDK contract before draining. No model loads in those probes. Image
+builds and runtime qualification of this port remain deferred.</p>
 <p>For credential rotation, the API owner first registers a new credential
 reference. Run down and require clean retirement, explicitly install the new key
 atomically with the mapped runtime owner and private mode, then run up. Because
@@ -308,26 +275,16 @@ controller. Scientific comparison helpers, original fixtures and actual native
 contribution tests remain in the repository. Qualification of the new Compose
 lane is deferred; no current command is claimed to prove its API deployment.</p>
 <h2 id="diagnostics-and-shutdown">Diagnostics and shutdown</h2>
-<p>Diagnostics require an absolute directory, mode <code>0700</code>, owned by the
-container user. Process readiness uses expiring status observations tied to the
-current process identity. Causal error reports go to stderr/Docker logs without
-a file fallback.
-SIGINT/TERM stops new work and requests bounded settlement.
-If an original borrower remains active, the process reports
-<code>requires_host_retirement = true</code>, keeps its original owners alive and waits for
-the host to retire it; a normal stop signal does not cancel the same work again.
-Ordinary deployment down preserves that held process rather than imposing a
-forced-stop deadline. Emergency termination can lose a report that shared
-delivery has not acknowledged; it does not establish successful drain.
-An unadmitted diagnostics directory receives no files; safe reasons or OS errno
-still reach Docker's stderr logging. Neither diagnostics nor the
-readiness observations establish successful science. Run the focused subprocess proof
-with <code>make test/integration/provider-core/process</code>.</p>
-<p>Execution failures include the acknowledged Job and Attempt references in the
-protected report. Native setup can fail before an Attempt exists; when a Job was
-already selected, that setup failure reports its Job reference alone. Source-only
-setup without Job context leaves those references absent. These fields identify
-affected work; they do not establish dispatch or acceptance of a result.</p>
+<p>Causal error graphs go to Docker stderr through the SDK diagnostic owner,
+with NMRNet's bounded scientific summaries and interpreter-secret redaction.
+There is no status-file readiness or diagnostic-file fallback. SIGINT/TERM asks
+the SDK service to stop; the outer scope closes the original prediction call
+only after Job sessions settle. SDK Attempt drain retains native borrowers through settlement. If API retirement
+or Hello withdrawal still fails, the provider exits nonzero; the OS then releases
+its lifetime lock. This does not keep a failed process alive. Maintained up/down
+refuse worker replacement after a failed exit and preserve control volumes.
+Ordinary down waits for the exact provider to exit cleanly before removing
+workers and preserves named volumes; forced termination establishes no drain.</p>
 <h2 id="images-and-network-isolation">Images and network isolation</h2>
 <p>To acquire the provider dependencies and model files and build its three images
 in one invocation:</p>
@@ -371,267 +328,31 @@ startup, diagnostics and actual loopback TLS. The host launcher must still bind
 those components to the intended networks and confirm exact container retirement;
 these component tests establish neither deployment nor external model access.</p>
 <h2 id="attempt-and-service-ownership">Attempt and service ownership</h2>
-<p><code>nmrnet_provider.runtime.assemble_attempt</code> connects these settings to the
-existing input interpreter, source acquisition, NMRNet session and core controller.
-The caller selects a never-attempted Job from signed <code>ProviderAPI.jobs</code>
-and supplies the live claims, stop event and scientific allocation factories.
-The controller reserves bounded live capacity before START. An acknowledged START
-precedes the Job input read, interpretation and scientific allocation. The returned
-controller runs that same pending start and owns its session's cleanup. Each
-Attempt has separate lifecycle and source HTTP exchanges. The provider holds its
-lifetime lock until the actual owners are ready for shutdown.</p>
-<p>The controller selects the final request before handoff. Native retirement
-and delivery are independent: a cleanup failure holds worker reuse, while the
-approved request can still be delivered. Every session receives an explicit
-preparation owner; production supplies the configured interpreter and source
-readers before the shared scientific execution and delivery path.</p>
-<p><code>nmrnet_provider.service.ProviderService</code> coordinates one Attempt at a time:
-retained-work/capacity and live-inventory checks precede Hello, fresh discovery
-and allocation. Verified relay-owned Attempts do not block unrelated Jobs, and
-those Jobs are excluded from new computation. It refreshes the current announcement through independent I/O,
-drains admitted work on stop, and retains unsettled tasks/controllers.
-Startup acceptance does not establish scientific readiness.</p>
-<p>Startup admission and idle discovery automatically retry reviewed GET failures
-after the original API I/O retires. Each retry repeats complete admission and
-discovery from the first page, before allocating work. Initial and periodic Hello
-announcements also recover from reviewed availability failures: each send rebuilds
-the latest complete announcement, including changed or withdrawn offerings. The
-first accepted Hello still gates discovery and allocation; a periodic Hello outage
-does not cancel an active prediction. The initial delay is
-<code>service.idle_seconds</code>; it doubles after each failed cycle, capped by the required
-<code>service.api_backoff_max_seconds</code>, which must be at least <code>idle_seconds</code>. Each
-local wait is randomly selected between half and all of that delay. A valid API
-<code>Retry-After</code> delay is added to it and can exceed the local cap. A complete
-successful read cycle or accepted Hello resets its own backoff. Requests keep their
-configured deadlines; an outage may wait until recovery or stop, and stop interrupts
-the backoff wait. A startup
-request already in flight still has its exchange/retirement deadlines.</p>
-<p>During Upload selection and acquisition, eligible temporary failures can be
-retried within the same Attempt. Each source operation allows at most three
-attempts, including the first. The provider retires the previous exchange and
-checks that the Job's Upload membership is unchanged before requesting another
-read grant. All attempts share the original request, byte and time limits; stop
-interrupts the wait. Docker diagnostics report the original failure and any
-uncertain earlier grant. Recovery does not repeat interpretation or prediction.
-Source: <a href="https://github.com/numpde/nmr-provider-tools/blob/main/packages/provider-core/src/provider_core/uploads.py">shared Upload owner</a>.</p>
-<p>Safe reads and fresh complete Hello announcements can recover after rate limits
-and HTTP 500, 502, 503 or 504, without treating an unverified error body as API authority.
-The verified API refusals <code>request_body_timeout</code> (HTTP 408),
-<code>authentication_window_closed</code> and <code>signature_expired</code> confirm that
-this request did not run; earlier unanswered requests remain unresolved.
-Existing operation owners may retry with a fresh signature
-after transport retirement: service reads and Hello keep their paced, stop-responsive
-retry loops; retained writes keep their own route, command and recovery-window checks.
-These read and Hello permissions exclude invalid credentials, future-dated signatures
-and reused nonces. Explicit wrong environment, malformed success, storage/ownership
-errors and admission holds still stop. Sources:
-<a href="https://github.com/numpde/nmr-api-v1/blob/e7790cf6a922c39261fe736d5a23d17a9a5ea322/nmr_api/security/problems.py#L826-L847">API timing-refusal contract</a>,
-<a href="https://github.com/numpde/nmr-api-v1/blob/e7790cf6a922c39261fe736d5a23d17a9a5ea322/nmr_api/security/problems.py#L860-L868">body-timeout refusal</a>,
-<a href="https://github.com/numpde/nmr-api-v1/blob/e7790cf6a922c39261fe736d5a23d17a9a5ea322/nmr_api/security/problems.py#L231-L240">this-send effect policy</a> and
-<a href="https://github.com/numpde/nmr-provider-tools/blob/c2b02c6aa3de41c5410fcd3d86f1f8bcfb724dbc/packages/provider-core/src/provider_core/api.py">operation-specific retry permissions</a>.
-</p>
-<p>Shared delivery retries retained completion and failure requests after rate limits
-and recognised API authentication or authorization refusals, as well as network and
-gateway failures covered by its retry policy. Each attempt preserves the request body
-and uses a fresh signature. Capped exponential backoff includes jitter; a valid
-<code>Retry-After</code> adds a minimum wait before that jitter. Stop interrupts the wait.
-Repeated refusals remain visible in Docker logs: check the reported credentials,
-clock or API permissions. A matching API receipt clears the queued body; durable local
-acceptance alone does not establish API publication. Conflicting outcomes remain held;
-trust, storage and ownership failures require operator attention. Sources:
-<a href="https://github.com/numpde/nmr-provider-tools/blob/a30ec2ff8f5cf60a464408309781b7996baae3ad/packages/provider-core/src/provider_core/api.py">terminal replay permissions</a>,
-<a href="https://github.com/numpde/nmr-provider-tools/blob/a30ec2ff8f5cf60a464408309781b7996baae3ad/packages/provider-core/src/provider_core/delivery_worker.py">delivery pacing and receipts</a> and
-<a href="https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3">HTTP Retry-After</a>.</p>
-<p>Active Attempt observations also recover within the required finite
-<code>lifecycle.observation_gap_seconds</code> window. Each fresh-observation wait includes
-exchange-lock acquisition, reads, transport retirement and backoff. Its initial
-delay is the smaller of <code>lifecycle.poll_seconds</code> and <code>service.api_backoff_max_seconds</code>,
-then doubles with the same half-to-full jitter and cap, clipped by remaining time.
-The original interpretation or prediction may continue during that window; another
-phase or an accepted result still requires a fresh allowed observation. A reply
-that arrives after the window cannot grant that permission.</p>
-<p>Window expiry starts scientific retirement independently of HTTP cleanup. The
-original read remains owned until it settles; neither elapsed time nor requested
-cancellation proves that work stopped. Expiry, observed server stop and other
-active Attempt failures still stop the service;
-preserve unresolved control identities and settle their original owners before
-restart. No allocation, Attempt
-mutation or science is retried by the read loop. A Hello receipt confirms the new
-announcement, without resolving whether an earlier send was accepted. Between
-settled Jobs, the provider clears handed-off control metadata after cleanup.
-Unresolved producer control blocks fresh work; delivery-owned requests stay in
-the shared queue until publication or explicit operator disposition.</p>
-<p>The foreground process emits bounded, redacted <code>api_read_retry</code> and
-<code>api_read_recovered</code> notices to stderr/Docker logs; Hello uses <code>api_hello_retry</code> and
-<code>api_hello_recovered</code>. Their <code>latest_hello_send_confirmed</code> flag describes the last
-sent snapshot's receipt; it does not attest to later supplier or directory state.
-Their failure evidence describes the preceding failed send. Shutdown reports
-unconfirmed Hello acceptance through <code>provider_shutdown_observation</code> log records,
-including stop during initial backoff or a later interrupted send. Pipe notices
-fit the atomic-write limit; an oversized notice never leaves partial JSON.
-Notice writes and final error reports do not wait for pipe capacity. The latest
-failed notice and its output cause remain in memory for shutdown reporting; there
-is no file fallback. A notice-output failure alone does not terminate the service
-or change science's outcome. A failed final error write retains original, cleanup
-and output causes in the owned exception; unresolved work stays held.</p>
-<p>Active-read recovery uses <code>api_observation_retry</code> and <code>api_observation_recovered</code>,
-with the acknowledged Job and Attempt references. Recovery confirms a fresh API
-observation, not completion or publication; observed server stop still wins.
-If reporting fails, these notices use the same bounded in-memory diagnostic owner.
-This observation recovery does not retry mutations. Final request delivery belongs
-to the shared service after durable handoff. It follows the existing API owner's
-exact-request replay policy, freshly signing the same body and retiring each
-original exchange before a permitted retry. Reviewed authentication/rate-limit
-responses remain in paced retry with fresh signatures; repeated refusals require
-credential, clock or permission investigation. Explicit environment/identity
-mismatches and unusable original publication inputs pause publication for that
-provider. Inspect the retained work and reconcile its original identity and trust;
-do not silently substitute another credential. An item-specific conflict holds
-its request. These facts remain
-visible in Docker logs, without repeating interpretation, geometry generation
-or prediction. The replay authority is the
-<a href="provider-core/fixtures.html">API contract fixture</a> and
-its terminal POST <code>x-nmr-recovery</code>/HTTP 500 descriptions, identified in that manifest.</p>
-<p>For the fixed <code>preparing</code> and <code>running</code> labels, a reviewed delivery failure can
-leave progress unconfirmed while this Job proceeds. The service first confirms
-original API exchange retirement, emits the protected <code>api_progress_unconfirmed</code>
-notice, and obtains a fresh allowed Attempt/Job observation before dependent work.
-The notice includes the phase, <code>progress_delivery_confirmed=false</code>, real Job and
-Attempt references, and safe cause/correlation facts. It does not mean work has
-continued yet. That read does not confirm progress delivery; no failed label is
-resent. Authentication, wrong environment, conflicts, malformed received receipts,
-cancellation and unconfirmed cleanup still stop this path. Session condition
-reports keep their acknowledgement requirement. Failed notice output uses the
-existing protected final-report fallback. No extra deadline or retry setting is
-needed: the fresh read uses <code>lifecycle.observation_gap_seconds</code> and the configured
-API I/O bounds. The pinned progress PUT's <code>x-nmr-recovery</code> describes why stale
-progress must not be replayed; see the <a href="provider-core/fixtures.html">contract fixture manifest</a>.</p>
-<p>An awaited condition update can retry a reviewed temporary delivery failure while
-that same sequential report is still current. It settles the original exchange
-before retrying the same body with fresh signing, and dependent work waits for
-the matching receipt. The retry-admission window starts at the first failed send
-and uses <code>lifecycle.observation_gap_seconds</code>, including retirement, notices,
-lock waits and backoff. An admitted exchange still owns its I/O until settled.
-The existing lifecycle monitor can stop work during backoff. Protected
-<code>api_condition_retry</code> and <code>api_condition_recovered</code> notices identify the phase,
-condition and Attempt; only the latter reports <code>condition_receipt_received=true</code>.
-This recovery does not retry a model call or scientific calculation. Authentication, conflicting state, malformed
-receipts, cancellation and unsettled cleanup remain operational failures.
-Configure only one progress writer for an Attempt: local lifetime/claim locks do not
-fence an independently deployed provider. Source:
-<a href="https://github.com/numpde/nmr-provider-tools/blob/a30ec2ff8f5cf60a464408309781b7996baae3ad/packages/provider-core/src/provider_core/execution.py"><code>ConditionRecovery</code> and <code>AttemptExecutor</code></a>,
-<a href="https://github.com/numpde/nmr-provider-tools/blob/a30ec2ff8f5cf60a464408309781b7996baae3ad/packages/provider-core/src/provider_core/api.py"><code>can_retry_condition</code></a>, and
-the same pinned progress PUT recovery contract above.</p>
-<p>When a reader or conformer-generation worker exits during input preparation, a positive
-observation made before local stop and within the Attempt's execution permission
-produces a <code>worker_crashed</code> failure for that exact acknowledged Attempt.
-The provider does not repeat its calculation. The public failure gives the phase
-and verified exit status or signal. The provider attempts to log the underlying
-diagnostic for the operator. A signal alone does not establish an out-of-memory diagnosis. Local stop
-requests, channel loss and missing records do not establish a crash. An already
-selected completion or failure keeps its own delivery responsibility.</p>
-<p>A prediction error without a complete result remains an unresolved Attempt with
-its protected SDK cause. Channel loss and prediction-worker exit do not establish
-a reviewed public scientific failure and do not permit whole-batch replay.</p>
-<p>With <code>scientific_retry.max_retries = 0</code>, an Attempt dispatches
-prediction at most once. The SDK owns prediction-worker retirement after a failure;
-if retirement cannot be confirmed, its process-call owner retains that responsibility.
-It writes bounded diagnostics to Docker logs on a best-effort basis. If the log
-sink cannot accept a notice, the provider keeps the latest failed notice in memory
-and tries to report it during shutdown; that report can also fail. A process
-restart loses the in-memory notice.</p>
-<p>The prediction path is implemented by
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/nmrnet_provider/session.py"><code>NMRNetSession</code></a>,
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/nmrnet_provider/native_factory.py"><code>NativeAttemptFactory</code></a> and
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/nmrnet_inference/prediction_contribution.py"><code>PredictionContribution</code></a>.
-The provider retains ordered coordinate-request bytes and the SDK owns process
-startup, scientific invocation, eligible replacement and worker retirement.
-Reader and SMILES workers retain their existing source-specific lifecycle.</p>
-<p>Prediction has a ten-second stop grace after the first stop request, including
-caller cancellation. If model execution remains unfinished, the SDK starts worker
-retirement using its separate cleanup allowances; grace expiry does not prove
-the worker is already dead and never permits replay. The configured prediction
-allowance and scientific retry count remain unchanged.</p>
-<p>The Job's own <code>preparation.seconds</code> limit is different. Once its original model,
-source and native resources have retired, expiry produces the public failure
-<code>input_selection_time_limit</code>. Protected evidence retains the configured limit,
-received model response facts and any uncertainty about a cancelled model POST.
-Durable relay acceptance of that FAIL and confirmed native cleanup permit the
-service to accept a later Job; API delivery proceeds independently. A foreign
-timeout, independently observed operation failure or unconfirmed cleanup remains
-operational and stops the service. In particular, an Upload session's cumulative
-deadline is not reclassified as this Job limit. No model request or scientific
-operation is repeated to recover from selection expiry.</p>
-<p>After a reviewed START availability failure, HTTP 500 or unverified pre-head protocol response,
-the same starter can resend the exact retained Job/key/body with fresh signing.
-It first settles the original exchange and checks the API-owned replay permission.
-The live policy allows at most <code>lifecycle.start_replays</code> replays within
-<code>lifecycle.start_seconds</code> of the first START: one replay within 90 seconds
-in the supplied configurations. Capped jittered waits respect that limit and stop.
-Each exchange and its cleanup remain bounded; no prediction child is allocated
-while START or input interpretation is still pending.
-Authentication/topology faults, malformed success, cancellation and cleanup failure
-stop automatic START replay. An unresolved START remains owned in memory and
-does not authorize science. A terminal
-replay admission retires the session without starting science.</p>
-<p>Protected <code>api_start_retry</code> notices identify only the known Job. Once an
-acknowledgement is verified, <code>api_start_recovered</code> also identifies its actual
-Attempt. Notices use the bounded stderr channel collected by Docker. The focused signed
-local TLS service witness loses its first accepted START reply, returns the same
-admission on exact replay, and performs one interpretation and prediction. Its
-scientific/model peers are authored fixtures; this is local lifecycle evidence.
-START replay authority is the same pinned API fixture's START POST <code>x-nmr-recovery</code>
-and HTTP 500 description, not a blanket permission to repeat mutations.</p>
-<p><code>preparation.max_worker_calls</code> limits each Job's attempts to read or generate
-molecular coordinates. Once exhausted, no additional source grant or worker
-allocation begins. That Attempt receives <code>input_worker_call_limit</code> with the limit
-and safe next steps; protected evidence retains actual call counts and prior
-interpreter diagnostics. After the relay durably accepts that FAIL and original
-resources retire, the service can accept another Job within available capacity.
-The limit is separate from an invalid input diagnosis. Unsettled producer cleanup,
-a full live registry or unresolved lifecycle I/O can block fresh work. A shared publisher
-outage can leave outcomes queued while other Jobs proceed within the queue limits.</p>
-<p>If an Upload remains unavailable, observation of an active Attempt is lost for
-too long, or a prediction returns no usable confirmed result, the provider may
-retain that Attempt without reporting a result or repeating the calculation.
-After the original work and its resources have settled, it can accept another Job
-if capacity remains. The provider attempts to write an <code>attempt_held</code>
-notice to Docker logs with the affected Job and available failure details. Not every failure permits
-continuation: an independent cleanup or control failure still stops the service.
-Held Attempts occupy live capacity. A provider restart loses these in-memory holds;
-it does not reconstruct those Attempts, resume their calculations or report a guessed outcome.
-Results already accepted by the delivery service continue through that service.</p>
-<p>The focused service lane also verifies the actual signed failure request: a
-model-reported input problem reaches the local API recipient with unverified
-attribution and owned guidance for unclear units, conformer count or Upload record
-selection. Its freeform explanation stays in protected evidence. An operational
-science error keeps its original cause and sends neither a failure nor a completion.
-This does not qualify GUI presentation or an operator diagnostic renderer.</p>
-<p>Numerical qualification evidence uses the production factory and installed
-serial runners. It includes supplied chloromethane with explicit nm units,
-RDKit-generated CCl geometries, 137 decoded predictions and the original 64
-reference positions, plus an H128/C128 capacity case. Source/image identities,
-result hashes and scope limits are recorded in
-<a href="notes/021_compose_runner_architecture_20261023.html">note 021</a> and its
-linked evidence. Capacity is distinct from chemical accuracy, and scripted
-interpretation or local API peers do not establish live external-model behavior.
-Further delivery-refactor testing is tracked separately in
-<a href="notes/022_shared_delivery_deferred_20261024.txt">note 022</a>.</p>
-<p>Prediction, supplied-geometry reading and SMILES generation each have a persistent
-serial runner. Each operation gets a fresh child and private scratch. The native
-supervisor owns child termination, reaping and scratch cleanup. A stable lease and
-correlated generation/operation identify that ownership; a socket closing or a
-container becoming ready alone does not prove it retired.</p>
-<p>The native factory owns source/operation handoff and interrupted setup;
-the runner owns its connection, cancellation and retirement. Producer control
-metadata and the delivery queue have the separate storage responsibilities
-described <a href="#result-delivery-and-storage">above</a>.</p>
-<p>These checks ran actual RDKit and released NMRNet CPU inference. Interpreter
-replies were scripted and the signed API peer was local; live LLM interpretation,
-external API delivery requires separate evidence. GUI behavior is outside this repository's system under test.
-The source/image identities, unchanged scientific inputs, result hashes and limits
-are recorded in <a href="notes/021_compose_runner_architecture_20261023.html">note 021</a>
-and its linked evidence packets.</p>
+<p>The pinned SDK JobService owns discovery, START, claims, controllers, Hello,
+observation and terminal delivery. One live Attempt preserves the original serial
+input pipeline. The provider starts one SDK prediction process and verified
+dictionary before Hello; each session borrows it. The original released model
+loader still loads/releases hydrogen/carbon heads per geometry. There is no new
+resident weight cache or scientific replay.</p>
+<p>Each acknowledged Job gets its own Uploads, interpreter and preparation owner.
+The source reader and SMILES generator use separate one-operation SDK process
+calls, retained before startup and closed before another read or candidate use.
+Their exact bytes, format/unit/selection, ZIP member, conformer order, native
+shortfall and output-limit evidence retain the original scientific checks.
+Correctable input refusals are typed outcomes; operational errors stay failures.</p>
+<p>Prediction and source calls allow one attempt. Remote errors and runner exits
+do not prove this source method was admitted, so the old public worker_crashed
+conversion is deferred. Original failures and independent cleanup causes remain
+protected. Explicit lifetime release follows confirmed SDK service and prediction
+settlement. A hard cleanup failure instead exits nonzero; process exit releases
+the OS lock and leaves the maintained replacement gate refused.</p>
+<p>Earlier CPU/RDKit numerical and signed-delivery evidence is retained in
+<a href="notes/021_compose_runner_architecture_20261023.html">note 021</a>; it
+qualifies its recorded revisions, not this source port. Tests and image builds
+are explicitly deferred. The removed legacy policies and remaining installed
+qualification are listed in
+<a href="notes/028_deployment_workflow_port.txt">note 028</a>. Compose readiness
+is not accepted Hello, live interpreter authentication or scientific success.</p>
 <h2 id="check-the-interpreters-file-format-choices">Check the interpreter's file-format choices</h2>
 <p>The retired interpreter-format coordinator sent three fixed requests to the selected
 real model: one MOL structure, PDB models 2 then 1, and MOL2 records 2 then 1.

@@ -2,7 +2,7 @@
 # own IPC volume and private scratch; no worker receives provider credentials.
 services:
   prediction:
-    extends: {file: base.yaml, service: worker}
+    extends: {file: compose/base.yaml, service: worker}
     image: nmrnet-repro/inference:local
     entrypoint: [/usr/local/bin/python, -I, -B, -m, nmrnet_provider.worker_main]
     command: [prediction, --socket, /native/prediction/runner.sock, --scratch, /scratch, --operation-seconds, '670', --startup-seconds, '6', --terminate-seconds, '6', --kill-seconds, '6', --cleanup-seconds, '6']
@@ -27,14 +27,14 @@ services:
     healthcheck:
       test: [CMD, /usr/local/bin/python, -I, -B, -m, provider_core.process_status, /run/status.json, prediction]
   reader:
-    extends: {file: base.yaml, service: worker}
-    command: [reader, --socket, /native/reader/runner.sock, --scratch, /scratch, --operation-seconds, '40', --io-seconds, '10', --startup-seconds, '6', --terminate-seconds, '6', --kill-seconds, '6', --cleanup-seconds, '6']
+    extends: {file: compose/base.yaml, service: worker}
+    command: [reader, --socket, /native/reader/runner.sock, --scratch, /scratch, --operation-seconds, '40', --startup-seconds, '6', --terminate-seconds, '6', --kill-seconds, '6', --cleanup-seconds, '6']
     volumes: [reader:/native/reader]
     healthcheck:
       test: [CMD, /opt/rdkit/environment/bin/python, -I, -B, -m, provider_core.process_status, /run/status.json, reader]
   smiles:
-    extends: {file: base.yaml, service: worker}
-    command: [smiles, --socket, /native/smiles/runner.sock, --scratch, /scratch, --operation-seconds, '35', --io-seconds, '5', --startup-seconds, '6', --terminate-seconds, '6', --kill-seconds, '6', --cleanup-seconds, '6', --seed, '17', --max-iterations, '200', --embedding-seconds, '1']
+    extends: {file: compose/base.yaml, service: worker}
+    command: [smiles, --socket, /native/smiles/runner.sock, --scratch, /scratch, --operation-seconds, '35', --startup-seconds, '6', --terminate-seconds, '6', --kill-seconds, '6', --cleanup-seconds, '6']
     volumes: [smiles:/native/smiles]
     healthcheck:
       test: [CMD, /opt/rdkit/environment/bin/python, -I, -B, -m, provider_core.process_status, /run/status.json, smiles]

@@ -16,7 +16,7 @@ provider_image_inputs=(containers/provider/Dockerfile containers/provider/Docker
 # Capture controller bindings; shared runtime code enters only as a locked wheel.
 for provider_input in "$repository_root"/nmrnet_provider/*.py; do
     case "$provider_input" in
-        */nmrnet_provider/worker_main.py|*/nmrnet_provider/native_child.py|*/nmrnet_provider/geometry_worker.py|*/nmrnet_provider/smiles_worker.py) continue ;;
+        */nmrnet_provider/worker_main.py) continue ;;
     esac
     provider_image_inputs+=("${provider_input#"$repository_root"/}")
 done
@@ -37,7 +37,7 @@ build_provider_image() {
     next_actions=$(
         next_make_command 'If the model archives are not prepared yet:' weights/download ARCHIVE=weight.zip "${acquisition_interface[@]}"
         printf '%s\n' 'Starting the provider requires controller, prediction, geometry and delivery images and both prepared model archives.' \
-            'Choose deployments/<name> and configure its provider.toml, Compose bindings and execution.json. Credentials stay in the common host directory.'
+            'Choose deployments/<name> and configure its provider.toml, Compose bindings. Credentials stay in the common host directory.'
         next_make_command 'Inspect the named deployment:' config 'DEPLOYMENT=<name>'
         printf '%s\n' 'Start the shared proxy and outbox through their SDK owner. Review notes/028_deployment_workflow_port.txt before enabling this source port.'
         next_make_command 'Then start the provider:' up 'DEPLOYMENT=<name>'

@@ -20,15 +20,12 @@ from enum import Enum, auto
 
 from nmrnet_inference.prediction_contribution import PredictionBatch
 from nmrnet_provider.input_geometry import InputRejected
-from nmrnet_provider.input_preparation import PreparationRetirementFailed
-from nmrnet_provider.native_session import NativeWorkerExited
 from nmrnet_provider.prepared_input import GeneratedJobInput, PreparedJobInput
 from nmrnet_provider.result import RESULT_SCHEMA_ID, ResultCapacityExceeded, ResultPlan
 from provider_core.analysis import (
     AnalysisFailure,
     AnalysisOutcomeUnresolved,
     AnalysisSuccess,
-    ObservedWorkerCrash,
     PreparedAnalysis,
 )
 from provider_core.attempt_record import AcknowledgedAttempt, LocalExecutionPhase, ProtectedEvidence
@@ -158,8 +155,9 @@ class _PreparedExecution:
 class NMRNetSession:
     """A single-use session created before preparation acquires worker resources.
 
-    Composition supplies an unstarted SDK prediction owner, started only after
-    input succeeds. Its runtime evidence is captured at startup. Metadata is copied
+    Composition lends an already-started SDK prediction owner and retains it
+    until the job service settles. This session owns Job-specific input resources.
+    Native runtime evidence is captured by the SDK. Metadata is copied
     so later caller mutation cannot alter result planning. This object has no API
     credentials or publication authority.
     """
@@ -170,10 +168,11 @@ class NMRNetSession:
         prediction,
         execution_identity,
         selected_artifacts,
-        input_preparation,
+        new_input_preparation,
     ):
         self._prediction = prediction
-        self._input_preparation = input_preparation
+        self._new_input_preparation = new_input_preparation
+        self._input_preparation = None
         self._acknowledged = None
         self._facts = copy.deepcopy(
             {
@@ -198,15 +197,9 @@ class NMRNetSession:
         ):
             raise ValueError("Scientific preparation requires the active unexecuted Attempt and its exact verified input.")
         self._acknowledged = acknowledged
+        self._input_preparation = self._new_input_preparation(instructions.job_ref)
         try:
             prepared = await self._input_preparation.prepare(instructions, require_execution=report_condition.require_execution)
-        except (NativeWorkerExited, PreparationRetirementFailed) as cause:
-            original = cause
-            while type(original) is PreparationRetirementFailed:
-                original = original.operation_failure
-            if type(original) is not NativeWorkerExited:
-                raise
-            raise self._worker_crash(original, cause=cause) from None
         # silent-defaults: allow-exception-outcome -- Route invalid user input through _failed_preparation; evidence failures still propagate.
         except InputRejected as cause:
             return self._failed_preparation(cause, instructions)
@@ -215,7 +208,6 @@ class NMRNetSession:
         if type(prepared) not in (PreparedJobInput, GeneratedJobInput):
             raise TypeError("Scientific preparation requires the input owner's frozen supplied or generated geometry collection.")
         report_condition.require_execution()
-        await self._prediction.start()
         if self._phase is not _Phase.PREPARING:
             raise ValueError("Scientific startup finished after retirement began; prediction dispatch is blocked.")
         runtime = self._prediction.runtime_identity
@@ -274,7 +266,7 @@ class NMRNetSession:
         return AnalysisFailure(code, str(cause), evidence)
 
     async def execute(self, handle, *, report_condition):
-        """Run the prepared batch with configured retry and preserve operator failures."""
+        """Run the prepared batch once and preserve original operational failures."""
         if self._phase is not _Phase.PREPARED or handle is not self._prepared.handle:
             raise ValueError("Scientific execution requires this session's current prepared handle.")
         prepared = self._prepared
@@ -308,42 +300,18 @@ class NMRNetSession:
         self._phase = _Phase.FINISHED
         return AnalysisSuccess(RESULT_SCHEMA_ID, content, evidence)
 
-    def _worker_crash(self, failure, *, cause):
-        if self._phase is not _Phase.PREPARING:
-            raise ValueError("Native source exit arrived outside active input preparation.") from failure
-        runner = failure.runner
-        return ObservedWorkerCrash.from_session(
-            self._acknowledged,
-            phase="preparing",
-            owner=self,
-            runner=runner,
-            evidence=_evidence(
-                {
-                    "native_operation": {
-                        "role": runner.role,
-                        "generation": runner.generation,
-                        "operation": runner.operation,
-                    }
-                }
-            ),
-            cause=cause,
-        )
-
     async def retire(self):
-        """Retire input resources and the SDK-owned prediction process independently."""
+        """Retire this Job's inputs; the enclosing SDK scope owns the resident model."""
         if self._phase is _Phase.RETIRED:
             return
         self._phase = _Phase.RETIRING
         self._prepared = None
         failures = []
-        try:
-            await self._input_preparation.retire()
-        except (Exception, asyncio.CancelledError, BaseExceptionGroup) as cause:
-            failures.append(("input_retirement", cause))
-        try:
-            await self._prediction.close()
-        except (Exception, asyncio.CancelledError, BaseExceptionGroup) as cause:
-            failures.append(("prediction_retirement", cause))
+        if self._input_preparation is not None:
+            try:
+                await self._input_preparation.retire()
+            except (Exception, asyncio.CancelledError, BaseExceptionGroup) as cause:
+                failures.append(("input_retirement", cause))
         if failures:
             self._raise_retirement_failure(failures)
         self._phase = _Phase.RETIRED

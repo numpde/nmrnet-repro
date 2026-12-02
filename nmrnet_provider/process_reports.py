@@ -20,9 +20,7 @@ from nmrnet_provider.config import ConfigurationRejected
 from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.input_preparation import InputSelectionTimeLimit, InputWorkerCallLimit, PreparationRetirementFailed
 from nmrnet_provider.interpreter import ModelReportedInputProblem
-from nmrnet_provider.native_factory import NativeSetupFailed
 from nmrnet_provider.result import ResultRejected
-from nmrnet_provider.service import ServiceFailed, ServiceRefused
 from nmrnet_provider.session import (
     PreparationEvidenceFailed,
     ResultAssemblyFailed,
@@ -30,11 +28,7 @@ from nmrnet_provider.session import (
 )
 from nmrnet_provider.smiles import ConformerShortfall
 from nmrnet_provider.smiles_protocol import ConformerOutputLimit
-from nmrnet_provider.worker_client import (
-    WorkerExchangeTimedOut,
-    WorkerReportedFailure,
-    WorkerResultRejected,
-)
+from nmrnet_provider.worker_protocol import WorkerResultRejected
 from nmrnet_provider.worker_protocol import WorkerProtocolError
 from provider_core.attempt_record import ProtectedEvidence
 from provider_core.diagnostics import DiagnosticOutputRefused
@@ -47,38 +41,19 @@ from provider_core.failure_projection import owned_relationships as core_owned_r
 _MAX_FAILURE_NODES = 64
 
 
-class ProviderProcessFailed(RuntimeError):
-    """Process-owned failures and current need for enclosing container retirement."""
-
-    def __init__(self, failures, *, requires_host_retirement):
-        # silent-defaults: allow-contract -- The operator's next action depends on whether original owners remain held or the process has released its dependencies.
-        super().__init__(
-            "Provider cleanup remains held; preserve retained state and diagnostics. "
-            "Use make status and make logs with the selected DEPLOYMENT and DOCKER_CONTEXT. "
-            "If make down cannot confirm provider retirement, preserve its workers and state; "
-            "resolve the held operation before replacement."
-            if requires_host_retirement
-            else "Provider stopped after failure; inspect its protected causes and retained work before restart."
-        )
-        self.failures = tuple(failures)
-        self.requires_host_retirement = requires_host_retirement
-
-
 def _owned_relationships(error):
     """Combine protected core edges with NMRNet's scientific/resource owners."""
     yield from core_owned_relationships(error)
     kind = type(error)
-    if kind in (ProviderProcessFailed, ServiceFailed, SessionRetirementFailed, PreparationRetirementFailed):
+    if kind in (SessionRetirementFailed, PreparationRetirementFailed):
         for operation, cause in error.failures:
             yield operation, cause
-    if kind in (ConfigurationRejected, PreparationRetirementFailed, NativeSetupFailed, InputSelectionTimeLimit):
+    if kind in (ConfigurationRejected, PreparationRetirementFailed, InputSelectionTimeLimit):
         yield "owned cause", error.cause
     if kind is ConfigurationRejected:
         for cause in error.cleanup_failures:
             yield "independent cleanup", cause
-    if kind is NativeSetupFailed:
-        yield from error.cleanup_failures
-    if kind in (NativeSetupFailed, PreparationRetirementFailed, SessionRetirementFailed):
+    if kind in (PreparationRetirementFailed, SessionRetirementFailed):
         yield "interruption cause", error.interruption_cause
     if kind is PreparationEvidenceFailed:
         yield "preparation failure", error.preparation_failure
@@ -91,12 +66,8 @@ def _safe_owner_details(error):
     if core_details:
         return core_details
     if type(error) not in (
-        ProviderProcessFailed,
         DiagnosticOutputRefused,
         ConfigurationRejected,
-        ServiceFailed,
-        ServiceRefused,
-        NativeSetupFailed,
         PreparationRetirementFailed,
         SessionRetirementFailed,
         PreparationEvidenceFailed,
@@ -105,9 +76,7 @@ def _safe_owner_details(error):
         ConformerShortfall,
         ConformerOutputLimit,
         ModelReportedInputProblem,
-        WorkerReportedFailure,
         WorkerResultRejected,
-        WorkerExchangeTimedOut,
         WorkerProtocolError,
         InputRejected,
         InputWorkerCallLimit,
@@ -115,12 +84,6 @@ def _safe_owner_details(error):
     ):
         return {}
     details = {"message": str(error)}
-    if type(error) is WorkerExchangeTimedOut:
-        details["send_started"] = error.send_started
-    if type(error) is ProviderProcessFailed:
-        details["requires_host_retirement"] = error.requires_host_retirement
-    if type(error) is NativeSetupFailed and type(error.job_ref) is str:
-        details["job_ref"] = error.job_ref
     if type(error) is InputWorkerCallLimit:
         details.update(maximum_calls=error.maximum_calls, calls_started=error.calls_started)
     if type(error) is InputSelectionTimeLimit:
@@ -236,8 +199,6 @@ def _describe_scientific_owner(current, text, diagnostic_window):
             "diagnostic_sha256": hashlib.sha256(encoded).hexdigest(),
             "diagnostic_utf8_bytes": len(encoded),
         }
-    if type(current) is WorkerReportedFailure:
-        evidence["native_worker_reported_diagnostic"] = diagnostic_window(current.diagnostic)
     if type(current) is InputRejected and current.diagnostic is not None:
         evidence["input_rejection_diagnostic"] = diagnostic_window(current.diagnostic)
     if type(current) is ConformerShortfall:

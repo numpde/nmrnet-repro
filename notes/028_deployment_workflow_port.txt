@@ -35,14 +35,14 @@ Deferred legacy duties and prerequisites
 1. Automatic generation creation, selection, sealing, rollback, RETAIN_PRIOR,
    garbage collection and retirement of old routes. Retained generations and
    live resources stay intact; their eventual cleanup needs borrower evidence.
-2. Automatic execution.json capture. ResultPlan genuinely publishes this caller
-   provenance. It is not scientific model-byte verification or an attestation.
-   Each host needs a qualified public declaration in deployments/<name>/execution.json
-   (ignored by Git), with actual image IDs/revisions/tool-source hashes. Up checks
-   image IDs against the selected Engine images before drain. Never relabel old
-   hashes after a new build. The fw local file retains its selected legacy
-   generation's original declaration; it describes those existing images, not
-   this unbuilt source. New-image/source qualification remains outstanding.
+2. Image/source attestation. Removed the hand-maintained execution.json and its
+   caller-authored image/revision/tool-source claims rather than replacing the
+   old capture generator with manual paperwork. Public execution metadata now
+   contains only the observed startup_configuration_sha256 and
+   prediction_declaration_sha256. The native SDK identity still supplies Python,
+   installed distributions and dictionary identity; original model-byte checks
+   and selected artifact records remain. This changes metadata, not predictions.
+   No independently observed image or source-closure attestation is claimed.
 3. Automatic model traversal ACL grants. Existing prepared assets remain; the
    actual runtime UID must already have access. No new download is required or
    authorized by this port.
@@ -88,6 +88,77 @@ and test fixture inputs that still represented the old endpoint layout. Rotation
 uses new-reference issuance, clean down, explicit atomic installation, recreated
 up, signed acceptance and pending-outbox review; ordinary up is not hot rotation.
 
-Remaining deductions concern caller provenance input/workload and deferred
-installed/runtime qualification. The panel has NOT reached the requested bar.
+Those ratings evaluated the pre-SDK port. The current source removes the caller
+provenance manifest and custom runtime described below; installed/runtime
+qualification remains deferred. A final independent panel has not assessed this
+new revision, so the requested bar has NOT been established.
 No source score is runtime proof; no tests/builds/activation are claimed.
+
+SDK lifecycle port (current source; execution unqualified)
+--------------------------------------------------------
+JobService owns discovery, START, live claims, controllers, observation, Hello,
+terminal handoff and drain. One live Attempt keeps the original serial source
+pipeline; one preparation at a time. This replaces the old two-slot control
+allowance. SDK delivery backoff begins at feed_seconds (2s in these targets),
+instead of the old independent 1s initial delay. Prediction is a prestarted ProcessCall
+borrowed by each session. Each source operation retains an unopened ProcessCall
+before startup and closes that same owner before another read or candidate use.
+Source API/store transports and interpreter retirement remain Job-local owners.
+No custom socket frames, allocation IDs, native startup registries, process
+controller or caller execution manifest remains in the production path.
+
+The following legacy policies are not naturally exposed by SDK0.7.7 and are
+removed/deferred, rather than reconstructed around its controller:
+* Configurable discovery page size/page cap, START replay/state policy and
+  per-operation read retry classification. SDK policies now govern those calls.
+* Custom initial/periodic Hello retry/reset, prose-cooldown discovery gating,
+  provider status-file readiness and bounded drain timer. No replacement loop or
+  readiness claim is added. Compose process startup is not offering acceptance.
+* The legacy process-held failure wait. SDK drain_attempts retains original
+  Attempt/native borrowers until settlement, but failed API retirement or Hello
+  withdrawal can still leave service.shutdown_ready false. The provider then
+  skips explicit model/lifetime release and exits nonzero; process exit releases
+  its OS lock. It does not retain a live failed process or promise an ongoing
+  lifetime lock. Maintained up/down refuse replacing workers after that failed
+  exit and preserve control volumes. Investigate and settle the original SDK
+  exchange/publication duties before operator-authorized replacement. No local
+  wait/recovery controller is rebuilt around the SDK.
+* Continuing after a held-failure owner, and automatic scientific retries.
+  Prediction and source max_attempts are one. Service host failure stops admission.
+* Source-worker-crashed public FAIL mapping. RemoteScienceError can arise before
+  this method was admitted; the public SDK boundary cannot distinguish that from
+  failed admitted source work. Preserve the original unresolved failure instead
+  of inferring a crash from a coincident runner exit or private SDK fields.
+* SDK-only controller/transport tests are obsolete. Existing scientific fixtures
+  and legacy integration proofs are retained as historical evidence; their old
+  factory/config interfaces still need adaptation before the deferred test run.
+
+Up checks the exact selected provider's configuration and all three installed
+native SDK contracts before draining. These are static admissions, not model
+loading, live API authentication, signed Hello acceptance or scientific proof.
+No image builds or tests have been run for this source slice. Existing installed
+images and live generations have not been changed.
+
+The source result dataclasses expose the outer SDK ports and outcome choices;
+nested scientific records remain admitted by the existing scientific validators.
+Compiled schemas are not an independent proof of those semantic constraints.
+One shared MAX_PAYLOAD_BYTES sets both SDK host/operation limits and exact-codec
+preflight; no independent frame-size policy remains.
+
+Current source-slice audit and validation
+----------------------------------------
+Independent SDK/runtime and scientific-schema audits inspected the actual dirty
+source against pinned tag0.7.7. Accepted corrections: check SDK shutdown_ready
+before retiring prediction; use one payload-byte limit for SDK configuration and
+exact encoder preflight. Explicit adjudications: the nested record schema stays
+with existing scientific validators; changed startup/readiness/crash-report and
+hard failed-process duties are deferred above rather than recreated locally.
+
+Python AST and all three TOML policy files parse; changed shell source passes
+bash -n; git diff --check passes. Both maintained make config targets render
+through actual Compose. The render exposed an inherited base.yaml path resolved
+at project root; the two recipes now name compose/base.yaml explicitly. These
+checks start no containers and establish no installed-image or scientific proof.
+Tests/builds remain deferred; old integration fixtures still need their named
+controller/factory interface adaptation before running. No credentials, model
+assets, running processes or CUDA inputs changed.

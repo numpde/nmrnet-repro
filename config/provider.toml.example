@@ -1,5 +1,3 @@
-schema_id = "nmrnet.provider.runtime_config.v4"
-
 # Copy to deployments/<name>/provider.toml. Credentials remain in the common
 # host directory and are mounted directly by that deployment's provider.yaml.
 
@@ -12,9 +10,6 @@ credential_file = "/srv/nmrnet/input/credential.json"
 ca_file = "/config/api-ca.crt"
 exchange_seconds = 10
 retirement_seconds = 5
-
-[scientific_retry]
-max_retries = 0
 
 [interpreter]
 directory = "/srv/nmrnet/interpreter"
@@ -42,27 +37,12 @@ seconds = 240
 consumer_id = "lane:nmrnet-local"
 generation_id = "generation:local"
 lifetime_root = "/srv/nmrnet/attempts"
-maximum_live_attempts = 2
 maximum_control_bytes = 262144
 maximum_pending_terminal_bytes = 4194304
-start_replays = 1
-start_seconds = 90
-allowed_job_states = ["open"]
-poll_seconds = 2
-task_settle_seconds = 10
-observation_gap_seconds = 60
 
 [service]
 display_name = "NMRNet++"
 description = "NMRNet++ predicts per-atom ¹H and ¹³C chemical shifts (ppm) from 3D molecular coordinates using released models. Supply coordinates or generate conformers from SMILES. [Scientific guide](https://numpde.github.io/nmrnet-repro/)"
-page_size = 100
-maximum_pages = 10
-idle_seconds = 2
-api_backoff_max_seconds = 30
-hello_seconds = 60
-# Log when shutdown is still waiting for an admitted Attempt after this time.
-drain_seconds = 120
-settle_seconds = 10
 allocation_seconds = 30
 prediction_seconds = 90
 source_seconds = 10
@@ -70,5 +50,11 @@ source_seconds = 10
 [delivery]
 socket_path = "/run/nmr-api-outbox/http.sock"
 socket_group_id = 1000
-retry_initial_seconds = 1
+
+[service.policy]
+feed_seconds = 2
+hello_seconds = 60
+observation_seconds = 2
+recovery_seconds = 60
 retry_max_seconds = 30
+settle_seconds = 10

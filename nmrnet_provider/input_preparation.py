@@ -21,7 +21,6 @@ from enum import Enum, auto
 
 from nmrnet_provider.geometry_protocol import require_read_options
 from nmrnet_provider.input_geometry import InputRejected, UploadMemberSource, UploadSource
-from nmrnet_provider.native_session import NativeWorkerExited
 from nmrnet_provider.prepared_input import (
     DEFAULT_OUTPUT,
     GeneratedJobInput,
@@ -147,13 +146,11 @@ class InputPreparation:
         self._busy = False
         self._source = None
         self._source_task = None
-        self._worker_task = None
+        self._input_worker = None
         self._instructions = None
         self._require_execution = None
         self._candidate = None
         self.last_retirement_failure = None
-        self.allocation_failure = None
-        self._allocation_failure_task = None
         self.source_failure = None
         self._source_failure_task = None
         self._source_started_task = None
@@ -226,7 +223,6 @@ class InputPreparation:
                 observed
                 for observed in (
                     self.source_failure,
-                    self.allocation_failure,
                     self.last_retirement_failure,
                 )
                 if observed is not None and not isinstance(observed, asyncio.CancelledError)
@@ -258,15 +254,14 @@ class InputPreparation:
             raise
         finally:
             try:
-                if type(operation_failure) is not NativeWorkerExited:
-                    try:
-                        await self._retire_chooser()
-                    except PreparationRetirementFailed as cleanup_failure:
-                        self._raise_retirement_failure(cleanup_failure.failures, operation_failure=operation_failure)
-                    except (Exception, asyncio.CancelledError, BaseExceptionGroup) as cleanup_failure:
-                        self._raise_retirement_failure(
-                            (("interpreter_retirement", cleanup_failure),), operation_failure=operation_failure
-                        )
+                try:
+                    await self._retire_chooser()
+                except PreparationRetirementFailed as cleanup_failure:
+                    self._raise_retirement_failure(cleanup_failure.failures, operation_failure=operation_failure)
+                except (Exception, asyncio.CancelledError, BaseExceptionGroup) as cleanup_failure:
+                    self._raise_retirement_failure(
+                        (("interpreter_retirement", cleanup_failure),), operation_failure=operation_failure
+                    )
             finally:
                 self._retain_chooser_interruption(operation_failure)
 
@@ -331,7 +326,7 @@ class InputPreparation:
         self._require_execution()
         if self._busy:
             raise ValueError("Cannot choose input while another source operation is active.")
-        if self._worker_task is not None:
+        if self._input_worker is not None:
             raise RuntimeError("Cannot choose input: the previous worker's retirement is unconfirmed.")
         if self._source_task is not None:
             raise RuntimeError(
@@ -535,30 +530,16 @@ class InputPreparation:
 
     @asynccontextmanager
     async def _worker(self, allocator, **configuration):
-        """Own one allocation through its operation and confirmed retirement."""
+        """Retain the unopened SDK client before its first startup await."""
         self._require_choosing()
         self._require_execution()
         self._worker_calls += 1
-        self._worker_task = asyncio.create_task(contain_task_exit(self._start_worker, allocator, **configuration))
-        self._worker_task.add_done_callback(self._record_allocation_failure)
+        self._input_worker = allocator(require_execution=self._require_execution, **configuration)
         try:
-            client, _ = await asyncio.shield(self._worker_task)
-            self._require_choosing()
-            self._require_execution()
-            yield client
-        except NativeWorkerExited:
-            # This allocation task still owns the original grant. Session.retire
-            # performs cleanup after core can admit the proved crash.
-            raise
+            yield self._input_worker
         except BaseException as operation_failure:
-            # Even cancellation must observe the retained allocation. Cleanup
-            # uncertainty remains operational and keeps the original cause.
             try:
-                await self._retire_worker(observed_failure=operation_failure)
-            except NativeWorkerExited:
-                raise
-            except PreparationRetirementFailed as cleanup_failure:
-                self._raise_retirement_failure(cleanup_failure.failures, operation_failure=operation_failure)
+                await self._retire_worker()
             except (Exception, asyncio.CancelledError, BaseExceptionGroup) as cleanup_failure:
                 self._raise_retirement_failure(
                     (("input_worker_retirement", cleanup_failure),), operation_failure=operation_failure
@@ -567,69 +548,10 @@ class InputPreparation:
         else:
             await self._retire_worker()
 
-    async def _start_worker(self, allocator, **configuration):
-        self._require_choosing()
-        self._require_execution()
-        return await allocator(**configuration)
-
-    def _record_allocation_failure(self, task):
-        if self._allocation_failure_task is task:
-            return
-        self._allocation_failure_task = task
-        try:
-            self.allocation_failure = task.exception()
-        except asyncio.CancelledError as cause:
-            self.allocation_failure = cause
-
-    async def _retire_worker(self, *, observed_failure=None):
-        if self._worker_task is None:
-            return
-        cancellations = asyncio.current_task().cancelling()
-        try:
-            async with asyncio.timeout(self._seconds):
-                client, host = await asyncio.shield(self._worker_task)
-        except NativeWorkerExited as failure:
-            if isinstance(observed_failure, asyncio.CancelledError):
-                raise
-            await failure.native_operation.retire()
-            self._worker_task = None
-            return
-        except asyncio.CancelledError:
-            if (
-                not self._worker_task.done()
-                or not self._worker_task.cancelled()
-                or asyncio.current_task().cancelling() > cancellations
-            ):
-                raise
-            if self.allocation_failure is None:
-                self._record_allocation_failure(self._worker_task)
-            self._worker_task = None
-            child = self.allocation_failure
-            if child is not None and child.__cause__ is not None:
-                if isinstance(observed_failure, asyncio.CancelledError):
-                    previous = observed_failure.__cause__
-                    if previous is None:
-                        observed_failure.__cause__ = child
-                    elif previous is not child:
-                        observed_failure.__cause__ = BaseExceptionGroup("Allocation interruption observations", (previous, child))
-                else:
-                    # Explicit chaining would overwrite the retained child's cause
-                    # or suppress its context, losing allocation failure evidence.
-                    raise child  # noqa: B904
-            return
-        except (Exception, BaseExceptionGroup) as failure:
-            if not self._worker_task.done() or self._worker_task.cancelled():
-                raise
-            # A failed allocator transferred no client. Its factory retains any
-            # partial allocation; this task remains evidence, not a second owner.
-            self._worker_task = None
-            if failure is not observed_failure:
-                raise
-            return
-        failures = await host.retire_channel(client)
-        if failures:
-            self._raise_retirement_failure(failures)
-        self._worker_task = None
+    async def _retire_worker(self):
+        if self._input_worker is not None:
+            await self._input_worker.retire()
+            self._input_worker = None
 
     async def _settle_source(self):
         """Stop the whole acquisition before closing its reusable HTTP transports."""
@@ -643,24 +565,12 @@ class InputPreparation:
     async def settle_interrupted_inspection(self):
         """Settle the interrupted inspection's owners and return retained source failure."""
         source_task = self._source_task
-        worker_task = self._worker_task
         if source_task is not None and source_task.done() and self._source_failure_task is not source_task:
             self._record_source_failure(source_task)
         await self._settle_source()
-        if worker_task is not None and worker_task.done() and self._allocation_failure_task is not worker_task:
-            self._record_allocation_failure(worker_task)
         await self._retire_worker()
-        if worker_task is not None and self._allocation_failure_task is not worker_task:
-            self._record_allocation_failure(worker_task)
-        worker_failure = None
-        if worker_task is not None:
-            worker_failure = self.allocation_failure
-        if isinstance(worker_failure, NativeWorkerExited):
-            raise worker_failure
-        if isinstance(worker_failure, asyncio.CancelledError) and worker_failure.__cause__ is None:
-            worker_failure = None
         if source_task is None:
-            return worker_failure
+            return None
         if self._source_failure_task is not source_task:
             self._record_source_failure(source_task)
         failure = self.source_failure
@@ -670,7 +580,7 @@ class InputPreparation:
         if self._source_started_task is source_task:
             upload_failure = self._uploads.last_failure
         failures = []
-        for item in (worker_failure, failure, upload_failure):
+        for item in (failure, upload_failure):
             if item is not None and all(item is not prior for prior in failures):
                 failures.append(item)
         if not failures:

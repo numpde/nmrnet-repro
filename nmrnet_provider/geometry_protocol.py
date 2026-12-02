@@ -1,9 +1,9 @@
 """Carry source bytes into the reader and frozen geometry back, without model I/O.
 
-The frame and lifecycle owners are shared with prediction. Source identity and
-unit provenance come from the caller's exact bytes/options, not worker-supplied
-copies. Prepared bytes, source locations and protected reader diagnostics return
-over the wire. The existing whole-frame limit includes those diagnostics.
+The SDK owns native calls and their payload bounds. Source identity and unit
+provenance come from the caller's exact bytes/options, not worker-supplied copies.
+Prepared bytes, source locations and protected reader diagnostics return as typed
+scientific outcomes.
 MOL/SDF and pure PDB/MOL2 reading stay in the isolated reader; controller admission
 never invokes RDKit or reparses their sources. Other native formats and conformer
 generation require separate qualification.
@@ -83,38 +83,13 @@ def decode_source_bytes(encoded):
     return source
 
 
-def source_request(source, *, source_format, source_unit, selection, alternate_location=None):
-    """Admit explicit reading options and the source-byte bound before dispatch."""
+def encode_source_bytes(source):
+    """Admit immutable source bytes before SDK startup or base64 expansion."""
     if type(source) is not bytes:
         raise TypeError("Cannot read structure: source must be immutable bytes.")
     if len(source) > MAX_INPUT_BYTES:
         raise InputRejected("Cannot read structure: source exceeds the 1 MiB byte limit.")
-    require_read_options(source_format, source_unit, selection, alternate_location)
-    request = {
-        "operation": "read_geometry",
-        "source_base64": base64.b64encode(source).decode("ascii"),
-        "source_format": source_format,
-        "source_unit": source_unit,
-        "selection": list(selection) if type(selection) is tuple else selection,
-    }
-    if source_format == "pdb":
-        request["alternate_location"] = alternate_location
-    return request
-
-
-def upload_inspection_request(source):
-    """Bound an acquired immutable snapshot before allocating its wire frame."""
-    if type(source) is not bytes:
-        raise TypeError("Cannot inspect Upload: source must be immutable bytes.")
-    if len(source) > MAX_INPUT_BYTES:
-        raise InputRejected("Cannot inspect Upload: source exceeds the 1 MiB byte limit.")
-    return {"operation": "inspect_upload", "source_base64": base64.b64encode(source).decode("ascii")}
-
-
-def inspect_upload_request(request):
-    if set(request) != {"operation", "source_base64"} or request["operation"] != "inspect_upload":
-        raise WorkerProtocolError("Upload inspection accepts only its exact operation and source bytes.")
-    return inspect_upload(decode_source_bytes(request["source_base64"]))
+    return base64.b64encode(source).decode("ascii")
 
 
 def admit_upload_inventory(inventory):
@@ -140,41 +115,7 @@ def admit_upload_inventory(inventory):
     return inventory
 
 
-def read_member_source(request):
-    """Decode exactly one logical member, then use the existing format reader."""
-    if request.get("operation") != "read_upload_member" or type(request.get("member")) is not str:
-        raise WorkerProtocolError("ZIP preparation requires its exact operation and a member name.")
-    reading = request.copy()
-    del reading["member"]
-    reading["operation"] = "read_geometry"
-    options = _read_options(reading)
-    selected = select_member(decode_source_bytes(request["source_base64"]), request["member"])
-    records = _read_records(selected, *options)
-    return selected, records
-
-
-def read_source(request):
-    """Invoke one existing reader; the complete selected batch precedes any reply."""
-    options = _read_options(request)
-    return _read_records(decode_source_bytes(request["source_base64"]), *options)
-
-
-def _read_options(request):
-    """Admit the closed request and options before decoding any archive member."""
-    fields = {"operation", "source_base64", "source_format", "source_unit", "selection"}
-    if request.get("source_format") == "pdb":
-        fields.add("alternate_location")
-    if set(request) != fields or request["operation"] != "read_geometry":
-        raise WorkerProtocolError("Structure worker accepts only read_geometry with its exact source and option fields.")
-    selection = tuple(request["selection"]) if type(request["selection"]) is list else request["selection"]
-    source_format, source_unit = request["source_format"], request["source_unit"]
-    # silent-defaults: allow-contract -- Exact request fields require alternate_location only for PDB; None marks that option inapplicable to every other admitted format.
-    alternate_location = request["alternate_location"] if source_format == "pdb" else None
-    require_read_options(source_format, source_unit, selection, alternate_location)
-    return source_format, source_unit, selection, alternate_location
-
-
-def _read_records(source, source_format, source_unit, selection, alternate_location):
+def read_records(source, source_format, source_unit, selection, alternate_location):
     if is_archive(source):
         raise InputRejected("Cannot read a ZIP as molecular coordinates: call inspect_upload and select an exact member name.")
     if source_format == "json":
@@ -203,7 +144,7 @@ def _read_records(source, source_format, source_unit, selection, alternate_locat
     ]
 
 
-def prepared_reply(reply, source, *, source_format, source_unit, selection):
+def prepared_reply(records, source, *, source_format, source_unit, selection):
     """Validate the cross-process result before reconstructing immutable geometry.
 
     The qualified reader owns parsing and atom correspondence. This boundary
@@ -217,9 +158,6 @@ def prepared_reply(reply, source, *, source_format, source_unit, selection):
     Explicit selections have a caller-known
     record count and order to check independently.
     """
-    if set(reply) != {"kind", "allocation", "records"} or reply["kind"] != "geometries":
-        raise WorkerProtocolError("Structure worker returned no complete geometry collection.")
-    records = reply["records"]
     if type(records) is not list or not 1 <= len(records) <= MAX_RECORDS:
         raise WorkerProtocolError("Structure worker must return between 1 and 128 geometry records.")
     expected_numbers = tuple(range(1, len(records) + 1)) if selection == "all" else selection

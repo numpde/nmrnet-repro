@@ -48,6 +48,17 @@ class Runtime:
     def config(self):
         return json.loads(self.run(self.compose() + ['config', '--format', 'json'], capture_output=True, text=True).stdout)
 
+    def containers(self, plan):
+        identifiers = self.run(self.compose() + ['ps', '--all', '--quiet'], capture_output=True, text=True).stdout.split()
+        if not identifiers:
+            return []
+        containers = json.loads(self.run(self.docker + ['container', 'inspect', *identifiers], capture_output=True, text=True).stdout)
+        for container in containers:
+            labels = container['Config']['Labels']
+            if labels.get('com.docker.compose.project.working_dir') != str(ROOT) or labels.get('com.docker.compose.project') != plan['name']:
+                raise ValueError(f'Cannot change {plan["name"]!r}: container {container["Id"]} belongs to another checkout or project')
+        return containers
+
     @contextmanager
     def lifecycle(self):
         # Share the existing image owner's directory lease. Builders take it
@@ -69,17 +80,19 @@ class Runtime:
     def _up(self):
         plan = self.config()
         command = self.compose()
+        containers = self.containers(plan)
         # The selected image admits the exact config, signer, endpoints and model
         # declarations before the incumbent provider receives a stop request.
         roles = ('provider', 'prediction', 'reader', 'smiles')
         images = [plan['services'][role]['image'] for role in roles]
         inspected = json.loads(self.run(self.docker + ['image', 'inspect', *images], capture_output=True, text=True).stdout)
-        controller, prediction, reader, smiles = [image['Id'] for image in inspected]
+        reader, smiles = [image['Id'] for image in inspected[2:]]
         if reader != smiles:
             raise ValueError('Cannot start NMRNet: reader and SMILES must use the same declared geometry image')
-        self.run(command + ['run', '--rm', '--no-deps', '-T', 'provider', *plan['services']['provider']['command'], '--check-config',
-                            '--expected-controller-image', controller, '--expected-prediction-image', prediction, '--expected-geometry-image', reader])
-        providers = self.run(command + ['ps', '--all', '--quiet', 'provider'], capture_output=True, text=True).stdout.split()
+        self.run(command + ['run', '--rm', '--no-deps', '-T', 'provider', *plan['services']['provider']['command'], '--check-config'])
+        for role in ('prediction', 'reader', 'smiles'):
+            self.run(command + ['run', '--rm', '--no-deps', '-T', role, *plan['services'][role]['command'], '--check-config'])
+        providers = [container['Id'] for container in containers if container['Config']['Labels'].get('com.docker.compose.service') == 'provider']
         if len(providers) > 1:
             raise ValueError('Cannot replace the workers: more than one provider owns the selected deployment')
         if providers:
@@ -100,10 +113,11 @@ class Runtime:
 
     def _down(self):
         command = self.compose()
-        providers = self.run(command + ['ps', '--all', '--quiet', 'provider'], capture_output=True, text=True).stdout.split()
+        containers = self.containers(self.config())
+        providers = [container['Id'] for container in containers if container['Config']['Labels'].get('com.docker.compose.service') == 'provider']
         if len(providers) > 1:
             raise ValueError('Cannot stop NMRNet: more than one provider owns the selected deployment')
-        if not providers and self.run(command + ['ps', '--all', '--quiet'], capture_output=True, text=True).stdout.split():
+        if not providers and containers:
             raise RuntimeError('Cannot stop NMRNet workers: the provider is absent, so SDK retirement is unconfirmed; inspect the retained services')
         for provider in providers:
             self.run(self.docker + ['stop', '--signal', 'SIGTERM', '--timeout', '-1', provider])

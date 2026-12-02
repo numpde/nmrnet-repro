@@ -3,7 +3,7 @@
 # Keep generic TOML examples tracked; named deployment inputs stay local.
 /config/deployments/
 /secrets/
-# Caller provenance belongs to the selected host/image qualification, not Git.
+# Retain historical caller-declaration receipts; the runtime no longer reads them.
 /deployments/*/execution.json
 __pycache__/
 *.py[cod]

@@ -1,4 +1,4 @@
-"""Receive one generated collection; channel closure never proves retirement."""
+"""Bind one generated collection to the original source and trusted settings."""
 
 from tools.container_guard import require_container
 
@@ -6,46 +6,25 @@ require_container()
 
 from dataclasses import asdict
 
-from nmrnet_provider.input_geometry import InputRejected
-from nmrnet_provider.smiles_protocol import prepared_conformers, require_generation_deadline, smiles_request
-from nmrnet_provider.worker_client import WorkerClient
-from nmrnet_provider.worker_protocol import WorkerProtocolError
+from nmrnet_provider.smiles_protocol import prepared_conformers, require_generation_deadline
+from nmrnet_provider.smiles import require_smiles_source
+from nmrnet_provider.source_call import SourceCall
+from nmrnet_provider.source_contribution import SmilesContribution, SmilesInput, construct_smiles
 
 
-class SmilesClient(WorkerClient):
-    """One generation attempt with operator budgets, never interpreter work knobs.
-
-    After any attempt, retain the client for close observation and the separate
-    host allocation for confirmed retirement before replacement or submission.
-    """
-
-    def __init__(self, reader, writer, *, allocation, settings, operation_seconds, native=None):
+class SmilesClient(SourceCall):
+    def __init__(self, *, policy, settings, operation_seconds, require_execution):
         require_generation_deadline(settings, operation_seconds)
-        super().__init__(reader, writer, allocation=allocation, operation_seconds=operation_seconds, native=native)
-        self._settings = settings
-        self._used = False
+        super().__init__(
+            policy=policy, role="smiles", contribution_type=SmilesContribution,
+            constructor=construct_smiles, startup=asdict(settings), seconds=operation_seconds,
+            require_execution=require_execution,
+        )
+        self.generation_settings = settings
 
     async def generate(self, source, requested_count):
-        """Return the whole frozen collection or a truthful failure; never retry."""
-        if self._used:
-            raise ValueError("Conformer generation accepts one attempt per worker allocation; retire it before replacement.")
-        self._used = True
-        failure = None
-        try:
-            reply = await self._exchange(smiles_request(source, requested_count))
-            if reply.get("kind") == "rejected":
-                if (
-                    set(reply) != {"kind", "allocation", "message", "diagnostic"}
-                    or type(reply["message"]) is not str
-                    or (reply["diagnostic"] is not None and type(reply["diagnostic"]) is not str)
-                ):
-                    raise WorkerProtocolError(
-                        "Conformer worker rejection must retain its explanation and optional private diagnostic."
-                    )
-                raise InputRejected(reply["message"], diagnostic=reply["diagnostic"])
-            return prepared_conformers(reply, source, requested_count, **asdict(self._settings))
-        except BaseException as cause:
-            failure = cause
-            raise
-        finally:
-            self._close_after_failure(failure)
+        text = require_smiles_source(source, requested_count)
+        result = await self.invoke(SmilesContribution.generate, SmilesInput(
+            smiles_utf8=text, requested_count=requested_count,
+        ))
+        return prepared_conformers(result.document, source, requested_count, **asdict(self.generation_settings))

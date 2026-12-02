@@ -24,17 +24,14 @@ The current source port uses the same checked-in Compose and operator workflow
 as Chef/Mol. Run `make config DEPLOYMENT=nmr-localhost DOCKER_CONTEXT=science`
 to inspect it, then `make up`, `make status`, `make logs` or `make down` with the
 same explicit inputs. `up` first admits startup files in the selected provider
-image, then requires the incumbent provider's clean SDK retirement before
+image, compiles each installed native role's SDK contract without loading models,
+then requires the incumbent provider's clean SDK retirement before
 replacing workers. `down` preserves named state volumes.
 
-Before these commands, install that host's qualified public execution
-declaration at `deployments/<name>/execution.json`. The local port retains the
-existing declaration from the selected legacy generation; it describes those
-images, not this unbuilt source. New image builds require a matching newly
-qualified declaration, including actual source hashes. Do not relabel an old
-declaration with new image IDs. The file is ignored by Git and contains no key
-material. Automatic capture is deferred; `up` refuses stale image IDs before
-stopping the incumbent.
+The process records only hashes of the startup TOML and model declaration it
+actually reads. There is no hand-maintained `execution.json` or caller-authored
+image/source attestation. Native runtime and model-byte observations remain
+owned by the original prediction contribution and released model loader.
 
 Provider policy is in `deployments/<name>/provider.toml`. The signer and ordered
 interpreter TOMLs/sibling keys are mounted directly from the common host tree;
@@ -43,8 +40,8 @@ issued API credential and actual provider recreation, followed by a signed
 check and review of pending outbox deliveries before retiring the old key.
 
 This source port is not deployment approval. Images and tests are deliberately
-deferred; each deployment also needs an accurate `execution.json`, prepared
-model access, and installed-image qualification. See
+deferred; each deployment needs prepared model access and installed-image
+qualification of the new source port. See
 [the deferred responsibilities](notes/028_deployment_workflow_port.txt). Retained
 legacy generations and live deployments are preserved; the old generation
 install/update commands are no longer part of the operator interface.

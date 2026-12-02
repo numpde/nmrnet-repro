@@ -114,10 +114,7 @@ def _public_envelope(envelope):
         return envelope
     if verbosity not in ("low", "medium"):
         raise ResultRejected("Cannot select scientific output: this binding does not implement the requested verbosity.")
-    public = {
-        **envelope,
-        "execution": {key: value for key, value in envelope["execution"].items() if key != "tool_sources"},
-    }
+    public = dict(envelope)
     if verbosity == "low":
         public["geometries"] = [
             {key: value for key, value in geometry.items() if key not in ("prepared_request", "float32_coordinates")}

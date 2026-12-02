@@ -1,0 +1,197 @@
+"""Expose the existing source readers and conformer generator to SDK calls.
+
+Scientific refusals are values so the interpreter can correct an input. Native
+exceptions remain SDK failures; this module owns neither transport nor replay.
+The outer dataclasses describe SDK ports and scientific outcome alternatives.
+Nested scientific records retain their existing closed admission in
+prepared_reply, admit_upload_inventory and prepared_conformers; the exported
+schema alone is not scientific admission.
+"""
+
+from __future__ import annotations
+
+from tools.container_guard import require_container
+
+require_container()
+
+import base64
+from dataclasses import asdict, dataclass
+
+from provider_core.payload import JsonDataclassCodec
+from provider_core.scientific import Contribution, operation
+
+from nmrnet_provider.geometry_protocol import (
+    read_records,
+    decode_source_bytes,
+    diagnostic_text,
+    require_read_options,
+)
+from nmrnet_provider.input_geometry import InputRejected
+from nmrnet_provider.smiles import ConformerShortfall, GenerationSettings, generate_conformers
+from nmrnet_provider.smiles_protocol import conformer_reply
+from nmrnet_provider.upload_archive import inspect_upload, select_member
+from nmrnet_provider.worker_protocol import MAX_PAYLOAD_BYTES
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SourceBytes:
+    source_base64: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GeometryInput(SourceBytes):
+    source_format: str
+    source_unit: str | None
+    selection: tuple[int, ...] | str | None
+    alternate_location: str | None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MemberInput(GeometryInput):
+    member: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SmilesInput:
+    smiles_utf8: str
+    requested_count: int
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class SourceRejected:
+    message: str
+    diagnostic: str | None
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GeometryRecords:
+    records: list[dict[str, object]]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MemberRecords(GeometryRecords):
+    source_base64: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class UploadInventory:
+    inventory: dict[str, object]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ConformerCollection:
+    document: dict[str, object]
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GeometryResult:
+    outcome: GeometryRecords | SourceRejected
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MemberResult:
+    outcome: MemberRecords | SourceRejected
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class InventoryResult:
+    outcome: UploadInventory | SourceRejected
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ConformerResult:
+    outcome: ConformerCollection | SourceRejected
+
+
+def _encoded_result(value):
+    """Use the SDK's actual encoder, including the typed outcome envelope."""
+    value_type = type(value)
+    return JsonDataclassCodec(
+        format=f"python-json.v1:{value_type.__module__}.{value_type.__qualname__}",
+        value_type=value_type,
+    ).encode(value)
+
+
+def _rejection(cause):
+    return SourceRejected(message=str(cause), diagnostic=diagnostic_text(cause.diagnostic))
+
+
+def _records(source, options):
+    require_read_options(options.source_format, options.source_unit, options.selection, options.alternate_location)
+    return read_records(source, options.source_format, options.source_unit, options.selection, options.alternate_location)
+
+
+def _bounded_geometry(result):
+    if len(_encoded_result(result)) > MAX_PAYLOAD_BYTES:
+        records = result.outcome.records
+        sections = [f"Record {record['source_record_number']}:\n{record['diagnostic']}" for record in records if record["diagnostic"]]
+        diagnostic = "\n".join(sections)
+        if len(diagnostic) > 8192:
+            diagnostic = diagnostic[:8192] + "\n[Batch reader diagnostics truncated]"
+        raise InputRejected(
+            "Cannot return selected structures: their complete output exceeds 2 MiB; select fewer records or a smaller member.",
+            diagnostic=diagnostic or None,
+        )
+    return result
+
+
+class GeometryContribution(Contribution):
+    @operation()
+    def inspect_upload(self, *, scientific_input: SourceBytes) -> InventoryResult:
+        try:
+            inventory = inspect_upload(decode_source_bytes(scientific_input.source_base64))
+        except InputRejected as cause:
+            return InventoryResult(outcome=_rejection(cause))
+        return InventoryResult(outcome=UploadInventory(inventory=inventory))
+
+    @operation()
+    def read_geometry(self, *, scientific_input: GeometryInput) -> GeometryResult:
+        try:
+            records = _records(decode_source_bytes(scientific_input.source_base64), scientific_input)
+            return _bounded_geometry(GeometryResult(outcome=GeometryRecords(records=records)))
+        except InputRejected as cause:
+            return GeometryResult(outcome=_rejection(cause))
+
+    @operation()
+    def read_upload_member(self, *, scientific_input: MemberInput) -> MemberResult:
+        try:
+            source = select_member(decode_source_bytes(scientific_input.source_base64), scientific_input.member)
+            records = _records(source, scientific_input)
+            return _bounded_geometry(MemberResult(outcome=MemberRecords(
+                records=records, source_base64=base64.b64encode(source).decode("ascii"),
+            )))
+        except InputRejected as cause:
+            return MemberResult(outcome=_rejection(cause))
+
+
+class SmilesContribution(Contribution):
+    def __init__(self, *, startup):
+        super().__init__()
+        self.settings = GenerationSettings(**startup)
+
+    @operation()
+    def generate(self, *, scientific_input: SmilesInput) -> ConformerResult:
+        try:
+            try:
+                batch = generate_conformers(
+                    scientific_input.smiles_utf8.encode("utf-8"), scientific_input.requested_count,
+                    **asdict(self.settings),
+                )
+            except ConformerShortfall as shortfall:
+                batch = shortfall.partial
+            document = conformer_reply(
+                batch, encoded_size=lambda reply: len(_encoded_result(
+                    ConformerResult(outcome=ConformerCollection(document=reply)),
+                )),
+            )
+            return ConformerResult(outcome=ConformerCollection(document=document))
+        except InputRejected as cause:
+            return ConformerResult(outcome=_rejection(cause))
+
+
+def construct_geometry(*, startup):
+    return GeometryContribution()
+
+
+def construct_smiles(*, startup):
+    return SmilesContribution(startup=startup)

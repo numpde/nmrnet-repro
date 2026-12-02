@@ -25,13 +25,11 @@ from nmrnet_provider.smiles import (
     embedding_settings,
     require_smiles_source,
 )
-from nmrnet_provider.worker_client import WorkerResultRejected
+from nmrnet_provider.worker_protocol import WorkerResultRejected
 from nmrnet_provider.worker_protocol import (
-    MAX_FRAME_BYTES,
+    MAX_PAYLOAD_BYTES,
     WorkerProtocolError,
     document,
-    frame,
-    require_allocation,
     require_seconds,
 )
 
@@ -67,44 +65,20 @@ class ConformerOutputLimit(RuntimeError):
         self.diagnostic = json.dumps(reply, ensure_ascii=True, allow_nan=False, sort_keys=True)
 
 
-def smiles_request(source, requested_count):
-    """Admit source/count before allocation; interpreter-selected budgets are absent."""
-    text = require_smiles_source(source, requested_count)
-    return {"operation": "generate_conformers", "smiles_utf8": text, "requested_count": requested_count}
-
-
-def read_smiles_request(request):
-    """Decode only the generation operation, never arbitrary worker settings."""
-    if (
-        set(request) != {"operation", "smiles_utf8", "requested_count"}
-        or request["operation"] != "generate_conformers"
-        or type(request["smiles_utf8"]) is not str
-    ):
-        raise WorkerProtocolError("Conformer request must contain only plain SMILES and the requested count.")
-    try:
-        source = request["smiles_utf8"].encode("utf-8")
-    except UnicodeEncodeError as cause:
-        raise WorkerProtocolError("Conformer request does not contain encodable UTF-8 SMILES.") from cause
-    require_smiles_source(source, request["requested_count"])
-    return source, request["requested_count"]
-
-
-def conformer_reply(batch, *, allocation):
+def conformer_reply(batch, *, encoded_size):
     """Preflight the whole reply; overflow returns bounded failure evidence.
 
-    Frame admission is authoritative, including escaping and envelope overhead.
+    The SDK result encoder determines size, including the typed outcome envelope.
     Failed Attempts retain causes and identities, not an archive of coordinates
     (note 003, retention contract). Output-limit evidence preserves native context
     and ordered payload digests; it explicitly offers no coordinates or replay.
     """
-    require_allocation(allocation)
     requested = document(batch.provenance).get("requested_count")
     if not (type(requested) is int and 1 <= requested <= MAX_GEOMETRIES and len(batch.conformers) <= requested):
         raise ValueError("Cannot encode conformers: the collection contradicts its requested count.")
     reply = {
         # silent-defaults: allow-contract -- The requested and returned counts select complete output or native shortfall; both are explicit outcomes.
         "kind": "conformer_shortfall" if len(batch.conformers) < requested else "conformers",
-        "allocation": allocation,
         "provenance_utf8": batch.provenance.decode("utf-8"),
         "diagnostic": batch.diagnostic,
         "conformers": [
@@ -116,18 +90,16 @@ def conformer_reply(batch, *, allocation):
             for item in batch.conformers
         ],
     }
-    try:
-        frame(reply)
-    except WorkerProtocolError:
-        reply = _output_limit_reply(batch, allocation)
-        frame(reply)
+    if encoded_size(reply) > MAX_PAYLOAD_BYTES:
+        reply = _output_limit_reply(batch)
+        if encoded_size(reply) > MAX_PAYLOAD_BYTES:
+            raise WorkerProtocolError("Conformer failure evidence exceeds the 2 MiB result limit.")
     return reply
 
 
-def _output_limit_reply(batch, allocation):
+def _output_limit_reply(batch):
     return {
         "kind": "conformer_output_limit",
-        "allocation": allocation,
         "coordinates_available": False,
         **conformer_evidence(batch),
     }
@@ -156,7 +128,7 @@ def conformer_evidence(batch):
 
 
 def prepared_conformers(reply, source, requested_count, *, seed, max_iterations, timeout_seconds):
-    """Check a decoded reply from the allocation admitted by WorkerClient.
+    """Check the SDK-decoded collection against its exact source and settings.
 
     No graph parsing, embedding, hydrogen addition or stereo reassignment occurs
     in the controller. Unexpected replies remain private, including their exact
@@ -182,7 +154,7 @@ def _json_text(text):
 
 def _prepared_batch(reply, source_sha256, requested_count, settings):
     output_limit = reply.get("kind") == "conformer_output_limit"
-    fields = {"kind", "allocation", "provenance_utf8", "diagnostic", "conformers"}
+    fields = {"kind", "provenance_utf8", "diagnostic", "conformers"}
     if output_limit:
         fields.add("coordinates_available")
     if set(reply) != fields or reply["kind"] not in (
@@ -257,7 +229,7 @@ def _output_limit_records(reply):
         if type(identifier) is not int or identifier < 0 or identifier in seen:
             raise WorkerProtocolError("Conformer output-limit IDs must be unique nonnegative native identifiers.")
         seen.add(identifier)
-        for name, limit in (("request", MAX_INPUT_BYTES), ("stereochemistry", MAX_FRAME_BYTES)):
+        for name, limit in (("request", MAX_INPUT_BYTES), ("stereochemistry", MAX_PAYLOAD_BYTES)):
             digest, size = record[f"{name}_sha256"], record[f"{name}_byte_length"]
             if (
                 type(digest) is not str
