@@ -39,6 +39,16 @@ ordinary deployment never copies keys. Credential rotation requires a newly
 issued API credential and actual provider recreation, followed by a signed
 check and review of pending outbox deliveries before retiring the old key.
 
+The prediction worker needs `.work/prepared/weight/` and
+`.work/prepared/checkpoints/`, including their `provenance.json` extraction
+receipts. The existing `weights/download` and `weights/extract` targets for
+`weight.zip` and `checkpoints.zip` prepare those read-only binds; deployment
+does not extract or grant access to model files. The selected dictionary,
+checkpoint and scaler members are declared in `artifacts/prediction-models.json`
+and verified by the native released-model loader. See the existing
+[model preparation instructions](https://numpde.github.io/nmrnet-repro/reproduction.html)
+for archive acquisition and extraction.
+
 This source port is not deployment approval. Images and tests are deliberately
 deferred; each deployment needs prepared model access and installed-image
 qualification of the new source port. See
