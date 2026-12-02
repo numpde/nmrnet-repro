@@ -13,8 +13,7 @@ import time
 from pathlib import Path
 from unittest.mock import patch
 
-from nmrnet_inference import model
-from nmrnet_inference import prediction_contribution
+from nmrnet_inference import model, prediction_contribution
 from nmrnet_inference.prediction_contribution import PredictionContribution, construct_prediction
 from nmrnet_inference.release import ReleasedPredictionSession
 from provider_core.process_worker import main
@@ -138,6 +137,33 @@ def construct_prediction_from_files_fixture(*, startup):
 
     with patch.object(Path, "read_bytes", read_mounted):
         return construct_prediction(startup=startup)
+
+
+def open_fixture_prediction(root):
+    """Return an unstarted real SDK call and its fixture-owned runner."""
+    from tests.fakes.runner import RunningSupervisor
+
+    from nmrnet_provider.source_call import NativePolicy, execution_settings
+
+    runner = RunningSupervisor(
+        operation_seconds=None, role="prediction", worker_argv=(sys.executable, "-I", "-B", str(Path(__file__).resolve()))
+    )
+    settings = execution_settings(NativePolicy(5, 5, 5), 5)
+    call = settings.open_process_call(
+        runner={
+            "socket": str(runner.socket_path),
+            "lease_file": str(runner.endpoint / ".owner-session.lock"),
+            "role": "prediction",
+            "startup_seconds": 5,
+            "retirement_seconds": 5,
+        },
+        contribution_type=PredictionContribution,
+        constructor=construct_prediction_fixture,
+        startup={"root": str(root), "scenario": "success", "expected_declaration_sha256": "a" * 64},
+        method=PredictionContribution.predict,
+        identity_method=PredictionContribution.runtime_identity,
+    )
+    return call, runner
 
 
 def compose(request, _dictionary, element):

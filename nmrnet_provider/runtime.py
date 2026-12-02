@@ -4,28 +4,28 @@ from provider_core.container_guard import require_container
 
 require_container()
 
+from functools import partial
+
+from nmrnet_inference.prediction_contribution import PredictionContribution, construct_prediction
+from nmrnet_provider.geometry_client import GeometryClient
+from nmrnet_provider.input_preparation import InputPreparation
+from nmrnet_provider.interpreter import InputInterpreter
+from nmrnet_provider.smiles_client import SmilesClient
+from nmrnet_provider.source_call import execution_settings
 from provider_core.api import ProviderAPI
 from provider_core.chat import ChatEndpointFactory
 from provider_core.interpreter import ProseService
 from provider_core.uploads import JobUploads, UploadRecovery
-
-from nmrnet_inference.prediction_contribution import PredictionContribution, construct_prediction
-from nmrnet_provider.input_preparation import InputPreparation
-from nmrnet_provider.interpreter import InputInterpreter
-from nmrnet_provider.geometry_client import GeometryClient
-from nmrnet_provider.smiles_client import SmilesClient
-from nmrnet_provider.source_call import execution_settings
-from functools import partial
 
 
 def capture_prose_services(config):
     """Capture each configured HTTPS interpreter binding once per provider life.
 
     A new Job receives its own interpreter and HTTP carrier. Only the service's
-    retry timing survives, so an unavailable model does not consume successive
-    Jobs' budgets before another request is allowed.
+    retry timing survives across Jobs; the interpreter can wait within an
+    acknowledged Job. This does not postpone Job START while a model backs off.
     """
-    # repo-check: allow-tuple-generator -- SDK Interpreter requires a nonempty tuple of factories; captured services preserve retry state across Jobs; proof=tests/integration/provider_core/adversarial/test_nmrnet_service_prose_outage.py::NmrnetProseServiceOutageTests.test_captured_http_service_postpones_admission_and_recovers_without_rebinding
+    # repo-check: allow-tuple-generator -- SDK Interpreter requires a nonempty tuple of factories; captured services preserve retry state across Jobs; proof=tests/integration/provider_core/normative/test_nmrnet_runtime.py::ConfiguredRuntimeTests.test_each_job_reuses_captured_services_with_its_own_input_owners
     return tuple(
         ProseService(
             ChatEndpointFactory(
@@ -84,7 +84,9 @@ def new_input_preparation(config, job_ref, *, stopping, prose_services, on_notic
             initial_seconds=config.service.policy.feed_seconds,
             maximum_seconds=config.service.policy.retry_max_seconds,
             stopping=stopping,
-            on_retry=lambda failure, seconds: on_notice(failure, {"event": "source_retry", "job_ref": job_ref, "retry_seconds": seconds}),
+            on_retry=lambda failure, seconds: on_notice(
+                failure, {"event": "source_retry", "job_ref": job_ref, "retry_seconds": seconds}
+            ),
         ),
     )
     # The scientific owner gets a fresh Interpreter for this Attempt, but the
@@ -95,9 +97,11 @@ def new_input_preparation(config, job_ref, *, stopping, prose_services, on_notic
         prose_services,
         timeout_seconds=config.interpreter.timeout_seconds,
         context_bytes=min(service.context_bytes for service in prose_services),
-        # repo-check: allow-tuple-generator -- SDK Interpreter requires credentials as a tuple whose members are nonempty strings; proof=tests/integration/provider_core/normative/test_nmrnet_runtime.py::ConfiguredRuntimeTests.test_three_routes_consume_discovered_identity_and_publish_a_complete_result
+        # repo-check: allow-tuple-generator -- SDK Interpreter requires credentials as a tuple whose members are nonempty strings; proof=tests/integration/provider_core/normative/test_nmrnet_runtime.py::ConfiguredRuntimeTests.test_each_job_reuses_captured_services_with_its_own_input_owners
         secrets=tuple(settings.spec.api_key for settings in config.interpreter.endpoints),
-        on_endpoint_failure=lambda index, failure: on_notice(failure, {"event": "interpreter_endpoint_failed", "job_ref": job_ref, "endpoint_index": index}),
+        on_endpoint_failure=lambda index, failure: on_notice(
+            failure, {"event": "interpreter_endpoint_failed", "job_ref": job_ref, "endpoint_index": index}
+        ),
     )
     settings = config.preparation
     preparation = InputPreparation(

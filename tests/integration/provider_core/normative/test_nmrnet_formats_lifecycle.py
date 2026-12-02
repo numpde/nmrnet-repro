@@ -7,7 +7,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
 from tests.fakes.job_input import facts, response
 from tests.fakes.tls_peer import TlsPeer
@@ -16,7 +16,6 @@ from tests.integration.nmrnet.config_ports import ConfigFiles
 from tests.integration.nmrnet.formats_service import FORMAT_CASES, FormatFixture
 from tests.integration.nmrnet.interpreter_ports import chat_endpoint, fixture_interpreter
 from tests.integration.nmrnet.smiles_ports import InputPorts
-from tests.integration.nmrnet.test_nmrnet_session import HostOwner
 
 from nmrnet_provider.config import load_provider_config
 from nmrnet_provider.input_geometry import InputRejected
@@ -53,24 +52,21 @@ class FormatPreparationBudgetTests(unittest.IsolatedAsyncioTestCase):
         readers = [
             SimpleNamespace(
                 read=AsyncMock(side_effect=InputRejected("Cannot prepare SDF record 4: no M  END terminator.")),
-                close=Mock(),
-                wait_closed=AsyncMock(),
+                retire=AsyncMock(),
             ),
             SimpleNamespace(
                 read=AsyncMock(
                     return_value=(replace(geometry, source_record_number=3), replace(geometry, source_record_number=1))
                 ),
-                close=Mock(),
-                wait_closed=AsyncMock(),
+                retire=AsyncMock(),
             ),
         ]
-        hosts = [HostOwner(), HostOwner()]
 
-        async def allocate():
-            index = len(fixture.source_clients)
-            pair = readers[index], hosts[index]
-            fixture.source_clients.append(pair)
-            return pair
+        def allocate(*, require_execution):
+            require_execution()
+            reader = readers[len(fixture.source_clients)]
+            fixture.source_clients.append(reader)
+            return reader
 
         ports.allocate_reader.side_effect = allocate
         identifiers = []
@@ -94,10 +90,11 @@ class FormatPreparationBudgetTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("all", readers[0].read.call_args.kwargs["selection"])
         self.assertEqual((3, 1), readers[1].read.call_args.kwargs["selection"])
         self.assertEqual([item.source_record_number for item in prepared.geometries], [3, 1])
-        self.assertTrue(all(host.confirmed for host in hosts))
+        for reader in readers:
+            reader.retire.assert_awaited_once()
         ports.uploads.acquire.assert_awaited_once_with(UPLOAD_REF)
-        ports.allocate_reader.assert_awaited()
-        self.assertEqual(2, ports.allocate_reader.await_count)
+        ports.allocate_reader.assert_called()
+        self.assertEqual(2, ports.allocate_reader.call_count)
 
     async def test_actual_config_keeps_one_call_normally_and_two_for_correction_cases(self):
         for name, expected in (("json", 1), ("sdf-correction", 2), ("pdb-alternate", 2)):
@@ -131,21 +128,16 @@ class FormatPreparationBudgetTests(unittest.IsolatedAsyncioTestCase):
                             alternate_location=options["alternate_location"],
                         )
 
-                    readers = [
-                        SimpleNamespace(read=AsyncMock(side_effect=read), close=Mock(), wait_closed=AsyncMock()) for _ in range(2)
-                    ]
-                    hosts = [HostOwner(), HostOwner()]
-                    for host in hosts:
-                        host.retire = AsyncMock(wraps=host.retire)
-                    ports.allocate_reader.side_effect = list(zip(readers, hosts, strict=True))
+                    readers = [SimpleNamespace(read=AsyncMock(side_effect=read), retire=AsyncMock()) for _ in range(2)]
+                    ports.allocate_reader.side_effect = readers
 
                     # silent-defaults: allow-contract -- Bind the two recording retirement ports for this fixed correction case.
-                    async def choose(_instructions, capability, *, hosts=hosts):
+                    async def choose(_instructions, capability, *, readers=readers):
                         with self.assertRaisesRegex(InputRejected, "alternate"):
                             await capability.prepare_upload(
                                 UPLOAD_REF, source_format="pdb", source_unit="angstrom", selection=(1,)
                             )
-                        hosts[0].retire.assert_awaited_once()
+                        readers[0].retire.assert_awaited_once()
                         await capability.prepare_upload(
                             UPLOAD_REF, source_format="pdb", source_unit="angstrom", selection=(1,), alternate_location="B"
                         )
@@ -154,12 +146,11 @@ class FormatPreparationBudgetTests(unittest.IsolatedAsyncioTestCase):
                     self.addAsyncCleanup(owner.retire)
                     prepared = await owner.prepare(ports.instructions, require_execution=lambda: None)
                     self.assertEqual(1, len(prepared.geometries))
-                    self.assertEqual(2, ports.allocate_reader.await_count)
+                    self.assertEqual(2, ports.allocate_reader.call_count)
                     ports.uploads.acquire.assert_awaited_once()
-                    for reader, host in zip(readers, hosts, strict=True):
+                    for reader in readers:
                         reader.read.assert_awaited_once()
-                        reader.close.assert_called_once()
-                        host.retire.assert_awaited_once()
+                        reader.retire.assert_awaited_once()
 
 
 class SuppliedFormatFixtureTests(unittest.TestCase):

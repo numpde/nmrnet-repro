@@ -11,10 +11,11 @@ from unittest.mock import patch
 from interpreter_ambiguity import _run_signalled, admit_selection, batch_budget, load_cases, run_batch
 from tests.integration.nmrnet.ambiguity_ports import format_carrier, scripted_carrier, selected_files, settings
 
+from provider_core.transport import HttpTransport
+
 
 class InterpreterAmbiguityProbeTests(unittest.IsolatedAsyncioTestCase):
     async def test_first_signal_cancels_original_operation_and_repeated_signal_preserves_cleanup(self):
-        loop = asyncio.get_running_loop()
         entered, cleaning, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
         callbacks = {}
         previous = {number: signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)}
@@ -27,38 +28,40 @@ class InterpreterAmbiguityProbeTests(unittest.IsolatedAsyncioTestCase):
                 cleaning.set()
                 await release.wait()
 
+        def install(number, handler):
+            callbacks[number] = handler
+            return previous[number]
+
         with (
-            patch.object(loop, "add_signal_handler", side_effect=callbacks.__setitem__),
-            patch.object(loop, "remove_signal_handler") as remove,
-            patch("interpreter_ambiguity.signal.signal") as restore,
+            patch("provider_core.process_signals.signal.signal", side_effect=install) as restore,
         ):
             task = asyncio.create_task(_run_signalled(operation()))
             await entered.wait()
-            callbacks[signal.SIGTERM]()
+            callbacks[signal.SIGTERM](signal.SIGTERM, None)
             await cleaning.wait()
-            callbacks[signal.SIGINT]()
+            callbacks[signal.SIGINT](signal.SIGINT, None)
             self.assertEqual(1, task.cancelling())
             self.assertFalse(task.done())
             release.set()
             with self.assertRaises(asyncio.CancelledError):
                 await task
-            self.assertEqual({call.args[0] for call in remove.call_args_list}, set(previous))
-            self.assertEqual({call.args for call in restore.call_args_list}, set(previous.items()))
+            self.assertEqual({call.args for call in restore.call_args_list[-2:]}, set(previous.items()))
 
-    def test_fragment_admission_reuses_exact_selected_files_and_original_clock_policies(self):
+    def test_configuration_admission_uses_the_provider_endpoint_and_clock_policies(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            fragment, key, selection = selected_files(root)
-            selected, profile = admit_selection(fragment, selection=selection, key_file=key, probe="ambiguity")
+            files = selected_files(root)
+            selected, profile = admit_selection(files.path, proxy_socket="/fixture/interpreter.sock", probe="ambiguity")
             self.assertEqual(
                 (selected.timeout_seconds, selected.endpoints[0].retirement_seconds),
-                (240, 5),
+                (45, 5),
             )
             self.assertEqual("PRIVATE_PROBE_KEY", selected.endpoints[0].spec.api_key)
-            self.assertEqual("model.example:443", profile["authority"])
-            self.assertEqual(1040, profile["process_seconds"])
-            self.assertEqual(1060, profile["host_seconds"])
-            self.assertEqual(profile["configuration_sha256"], json.loads(selection.read_bytes())["configuration_sha256"])
+            self.assertEqual("/fixture/interpreter.sock", selected.endpoints[0].proxy_socket)
+            self.assertEqual("https://model.example/chat", selected.endpoints[0].spec.url)
+            self.assertEqual(260, profile["process_seconds"])
+            self.assertEqual(280, profile["host_seconds"])
+            self.assertEqual(64, len(profile["configuration_sha256"]))
             self.assertNotIn("PRIVATE_PROBE_KEY", json.dumps(profile))
             self.assertFalse((root / "unmounted/model.key").exists())
 
@@ -74,8 +77,13 @@ class InterpreterAmbiguityProbeTests(unittest.IsolatedAsyncioTestCase):
             root = Path(directory)
             output = root / "output"
             output.mkdir(mode=0o700)
-            with patch("interpreter_ambiguity.ChatEndpoint", side_effect=carriers):
+            with (
+                patch("interpreter_ambiguity.ChatEndpoint", side_effect=carriers),
+                patch("interpreter_ambiguity.HttpTransport", wraps=HttpTransport) as transport,
+            ):
                 result = await run_batch(settings(root), cases, output=output, configuration_sha256="a" * 64, probe="ambiguity")
+            self.assertEqual(4, transport.call_count)
+            self.assertEqual({"/fixture/interpreter.sock"}, {call.kwargs["proxy_socket"] for call in transport.call_args_list})
             self.assertEqual(result, 0)
             summary = json.loads((output / "result.json").read_bytes())
             self.assertFalse(summary["authenticated_api_jobs"])
@@ -147,8 +155,8 @@ class InterpreterFormatChoiceProbeTests(unittest.IsolatedAsyncioTestCase):
     def test_three_case_budget_and_admission_profile_cannot_be_mistaken_for_ambiguity(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            fragment, key, selection = selected_files(root)
-            selected, profile = admit_selection(fragment, selection=selection, key_file=key, probe="formats")
-            self.assertEqual({"process_seconds": 795, "host_seconds": 815}, batch_budget(selected, probe="formats"))
+            files = selected_files(root)
+            selected, profile = admit_selection(files.path, proxy_socket="/fixture/interpreter.sock", probe="formats")
+            self.assertEqual({"process_seconds": 210, "host_seconds": 230}, batch_budget(selected, probe="formats"))
             self.assertEqual("formats", profile["probe"])
             self.assertEqual(3, profile["case_count"])

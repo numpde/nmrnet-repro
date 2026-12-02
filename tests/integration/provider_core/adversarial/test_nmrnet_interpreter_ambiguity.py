@@ -113,6 +113,7 @@ class InterpreterAmbiguityProbeRefusalTests(unittest.IsolatedAsyncioTestCase):
                 task = asyncio.create_task(
                     run_batch(settings(root), cases, output=output, configuration_sha256="a" * 64, probe="ambiguity")
                 )
+                self.addCleanup(release.set)
                 await asyncio.wait_for(started.wait(), 2)
                 task.cancel()
                 await asyncio.sleep(0)
@@ -123,16 +124,28 @@ class InterpreterAmbiguityProbeRefusalTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await asyncio.wait_for(task, 2), 1)
             self.assertFalse((output / (cases[1]["id"] + ".json")).exists())
 
-    def test_changed_fragment_refuses_before_reading_the_granted_key(self):
+    def test_non_sibling_endpoint_key_refuses_before_reading_the_key(self):
         with tempfile.TemporaryDirectory() as directory:
-            fragment, key, selection = selected_files(Path(directory))
-            fragment.write_text(fragment.read_text() + "\n# changed after exact grants selected\n")
+            files = selected_files(Path(directory))
+            files.endpoint.write_text(files.endpoint.read_text().replace("interpreter.key", "../interpreter.key"))
             with (
-                patch("interpreter_ambiguity.read_startup_file", wraps=read_startup_file) as read_key,
-                self.assertRaisesRegex(ValueError, "changed"),
+                patch("nmrnet_provider.config.read_startup_file", wraps=read_startup_file) as read_key,
+                self.assertRaisesRegex(ValueError, "sibling"),
             ):
-                admit_selection(fragment, selection=selection, key_file=key, probe="ambiguity")
-            self.assertFalse(any(call.args[0] == key for call in read_key.call_args_list))
+                admit_selection(files.path, proxy_socket="/fixture/interpreter.sock", probe="ambiguity")
+            self.assertFalse(any(call.args[0] == files.key for call in read_key.call_args_list))
+
+    def test_missing_or_non_unix_proxy_refuses_before_a_conversation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            files = selected_files(Path(directory))
+            for socket in (None, "", "relative.sock", "https://model.example"):
+                with (
+                    self.subTest(socket=socket),
+                    patch("nmrnet_provider.config.read_startup_file", wraps=read_startup_file) as read_file,
+                ):
+                    with self.assertRaises((TypeError, ValueError)):
+                        admit_selection(files.path, proxy_socket=socket, probe="ambiguity")
+                    read_file.assert_not_called()
 
     async def test_wrong_category_or_attempted_preparation_stops_before_the_next_case(self):
         cases = load_cases(Path("/fixture/interpreter_ambiguity.json"), probe="ambiguity")

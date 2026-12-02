@@ -1,29 +1,18 @@
 """Scripted model decisions for offline probe mechanics, never semantic evidence."""
 
-import hashlib
-import json
+from dataclasses import replace
 from types import SimpleNamespace
 
-from stage_api_config import inspect_interpreter
 from tests.fakes.conversation import call, endpoint
+from tests.integration.nmrnet.config_ports import ConfigFiles
 
-from nmrnet_provider.config import _interpreter
+from nmrnet_provider.config import load_provider_config
 
 
 def settings(root):
-    key = root / "model.key"
-    key.write_bytes(b"PRIVATE_PROBE_KEY\n")
-    key.chmod(0o600)
-    endpoint_directory = root / "interpreter.d"
-    endpoint_directory.mkdir(mode=0o700, exist_ok=True)
-    endpoint_path = endpoint_directory / "authored.toml"
-    endpoint_path.write_text(
-        'url = "https://model.example/chat"\nmodel = "authored-model"\n' + f"key_file = {json.dumps(str(key))}\n"
-    )
-    endpoint_path.chmod(0o600)
-    from nmrnet_provider.config import read_startup_file  # noqa: PLC0415 -- This fixture uses the real key admission.
-
-    return _interpreter({"timeout_seconds": 45}, endpoint_directory, read_startup_file, hashlib.sha256())
+    files = selected_files(root)
+    interpreter = load_provider_config(files.path).interpreter
+    return replace(interpreter, endpoints=(replace(interpreter.endpoints[0], proxy_socket="/fixture/interpreter.sock"),))
 
 
 # silent-defaults: allow-contract -- The baseline reports a problem without preparation; opted-in preparation uses SMILES unless the scenario selects another tool.
@@ -73,15 +62,8 @@ def format_carrier(case, *, changes=None):
 
 
 def selected_files(root):
-    """An unmounted declared key path is bound to one explicit synthetic grant."""
-    fragment, key, selection = root / "interpreter.toml", root / "granted.key", root / "selection"
-    selection.mkdir(mode=0o700)
-    fragment.write_text(
-        'url = "https://model.example/chat"\nmodel = "authored-model"\n'
-        f"key_file = {json.dumps(str(root / 'unmounted/model.key'))}\n"
-    )
-    fragment.chmod(0o600)
-    key.write_bytes(b"PRIVATE_PROBE_KEY\n")
-    key.chmod(0o600)
-    inspect_interpreter(fragment, selection)
-    return fragment, key, selection / "interpreter-inputs.json"
+    """Use the same closed configuration and sibling keys as the provider."""
+    files = ConfigFiles(root)
+    files.key.write_bytes(b"PRIVATE_PROBE_KEY\n")
+    files.write(files.raw.replace(b"timeout_seconds = 6", b"timeout_seconds = 45"))
+    return files

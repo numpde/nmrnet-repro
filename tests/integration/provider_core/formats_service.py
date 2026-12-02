@@ -132,7 +132,7 @@ class FormatFixture:
             feedback = messages[-2]["content"]
             if not feedback.startswith("{"):
                 self.assertEqual(1, len(self.source_clients))
-                self.assertTrue(self.source_clients[0][1].confirmed)
+                self.source_clients[0].retire.assert_awaited_once()
                 self.assertEqual((self.worker.preparations, self.worker.executions), (0, 0))
                 self.assertIn(self.correction_feedback, feedback.lower())
             else:

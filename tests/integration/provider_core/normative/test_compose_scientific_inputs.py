@@ -1,74 +1,19 @@
 """Historical producer identity remains separate from current scientific execution."""
 
-import asyncio
-import base64
 import copy
-import json
 import math
-import runpy
 import subprocess
 import sys
 import unittest
-from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
-from tests.fakes.job_input import facts, response
 from tests.fakes.uploads import UPLOAD_REF, grant
 from tests.integration.nmrnet.reference_fixtures import PRODUCTION_SHA256, pinned_packet
 from tests.integration.nmrnet.runtime_ports import require_download_credentials
-from tests.integration.nmrnet.scientific_inputs import load_scientific_inputs
-
-from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
+from tests.integration.nmrnet.scientific_inputs import load_scientific_inputs, require_exported_result
 
 
 class ScientificInputTests(unittest.TestCase):
-    def test_unknown_compose_case_is_rejected_before_peer_setup(self):
-        serve = runpy.run_path("/consumer/compose_peer_runtime.py")["serve"]
-        with self.assertRaises(KeyError):
-            asyncio.run(serve(None, 1, "unknown", "fixture"))
-
-    def test_successive_fixture_keeps_distinct_job_attempt_and_result_identities(self):
-        reply = runpy.run_path("/consumer/compose_peer_runtime.py")["successive_api_reply"]
-        inputs = [
-            verify_job_input(response(b"same science", job_ref=job), feed=replace(facts(b"same science"), job_ref=job))
-            for job in ("job:first", "job:second")
-        ]
-        peer = SimpleNamespace(result=None)
-        results = []
-        for index, (item, attempt_suffix, result_suffix) in enumerate(zip(inputs, ("a", "c"), ("b", "d"), strict=True)):
-            job = item.identity.job_ref
-            offered = json.loads(reply(peer, "/provider/v1/jobs", None, index, inputs))
-            self.assertEqual([entry["job_ref"] for entry in offered["jobs"]], [job])
-            loaded = json.loads(reply(peer, f"/provider/v1/jobs/{job}/input", None, index, inputs))
-            self.assertEqual(loaded["job_ref"], job)
-            started = json.loads(
-                reply(peer, "/provider/v1/execution-attempts/start", json.dumps({"job_ref": job}).encode(), index, inputs)
-            )
-            attempt = started["execution_attempt_ref"]
-            self.assertEqual("execution_attempt:sha256:" + attempt_suffix * 64, attempt)
-            self.assertEqual(started["job_ref"], job)
-            observed = json.loads(reply(peer, f"/provider/v1/execution-attempts/{attempt}", None, index, inputs))
-            self.assertEqual((observed["job_ref"], observed["execution_attempt_ref"]), (job, attempt))
-            result = {"schema_id": "fixture-result", "job_ref": job, "execution_attempt_ref": attempt}
-            body = json.dumps(
-                {
-                    "execution_attempt_ref": attempt,
-                    "canonical_result_base64": base64.b64encode(json.dumps(result).encode()).decode(),
-                }
-            ).encode()
-            completed = json.loads(reply(peer, "/provider/v1/execution-attempts/complete", body, index, inputs))
-            self.assertEqual(peer.result, result)
-            self.assertEqual(completed["execution_attempt_ref"], attempt)
-            self.assertEqual("analysis_result:sha256:" + result_suffix * 64, completed["analysis_result_ref"])
-            results.append(completed["analysis_result_ref"])
-            with self.assertRaises(AssertionError):
-                reply(peer, f"/provider/v1/jobs/{inputs[1 - index].identity.job_ref}/input", None, index, inputs)
-        self.assertEqual(2, len(set(results)))
-        # The enclosing authenticated peer, not this active-Job helper, owns the idle feed.
-        with self.assertRaisesRegex(AssertionError, "outside its active two-Job sequence"):
-            reply(peer, "/provider/v1/jobs", None, 2, inputs)
-
     def test_connected_fixture_ports_load_without_the_displaced_native_launch_harness(self):
         program = """
 import sys
@@ -132,7 +77,7 @@ assert not forbidden.intersection(sys.modules), forbidden.intersection(sys.modul
                 for record, fixture in zip(manifest["records"], fixtures, strict=True)
             ]
         }
-        check = runpy.run_path("/consumer/compose_peer_runtime.py")["require_exported_result"]
+        check = require_exported_result
         proof = check(result, "references", manifest)
         self.assertEqual((proof["complete_predictions"], proof["historical_positions"]), (137, 64))
         changed = copy.deepcopy(result)

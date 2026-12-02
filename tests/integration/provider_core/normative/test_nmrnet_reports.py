@@ -1,25 +1,22 @@
-"""Owned diagnostics reach the single stderr logging sink with causal context.
+"""NMRNet projections retain causal facts without private scientific payloads.
 
-Foreground process tests separately exercise the actual nonblocking descriptor.
+The SDK owns diagnostic traversal; these tests cover the binding's additional
+scientific summaries and redaction. Foreground logging is tested separately.
 """
 
 import asyncio
 import errno
 import hashlib
-import io
 import itertools
 import json
-import os
-import sys
 import unittest
-from contextlib import redirect_stderr
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 import httpcore
-from tests.fakes.acquisition import file_sources, private_source_directory, snapshot_source, store_headers
+from tests.fakes.acquisition import file_sources, private_source_directory, store_headers
 from tests.fakes.api import Transport, api, reply
 from tests.fakes.attempt_store import admission, record, scope
 from tests.fakes.attempts import ATTEMPT_REF, observation, progress_response, start_response
@@ -37,14 +34,12 @@ from nmrnet_inference.model import ModelCallFailed
 from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.input_preparation import PreparationRetirementFailed
 from nmrnet_provider.interpreter import ModelReportedInputProblem, _InputProblemReport
-from nmrnet_provider.native_factory import NativeAttemptFactory, NativePolicy, NativeSetupFailed
-from nmrnet_provider.process import _failure_report
-from nmrnet_provider.process_reports import ProviderProcessFailed, failure_evidence
+from nmrnet_provider.process_reports import failure_evidence
 from nmrnet_provider.result import ResultRejected
 from nmrnet_provider.session import PreparationEvidenceFailed, ResultAssemblyFailed
 from nmrnet_provider.smiles import ConformerShortfall, GeneratedConformer, GeneratedConformers
 from nmrnet_provider.smiles_protocol import ConformerOutputLimit, prepared_conformers
-from nmrnet_provider.worker_client import WorkerResultRejected
+from nmrnet_provider.worker_protocol import WorkerResultRejected
 from provider_core.adapters.nmr.v1.attempt_request import fail_body
 from provider_core.analysis import AnalysisSuccess
 from provider_core.api import ApiFailure
@@ -61,13 +56,12 @@ from provider_core.execution import (
     ExecutionFailed,
     ExecutionRefused,
     ExecutionStopped,
-    ObservationRecovery,
 )
 from provider_core.ownership import AttemptClaims, OwnershipRefused
 from provider_core.process_wire import pack, unpack
 from provider_core.starting import StartFailed, StartRefused
 from provider_core.transport import ExchangeFailed, HttpResponse, HttpResponseHead
-from provider_core.uploads import UploadFailed, UploadFileReadFailed, UploadInputRejected, read_upload_file
+from provider_core.uploads import UploadFailed, UploadInputRejected
 from provider_core.validation.upstream.nmr.v1.attempt_response import AttemptObservation
 from provider_core.validation.upstream.nmr.v1.credential import CredentialRejected
 
@@ -157,22 +151,15 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         return controller, claims
 
     # silent-defaults: allow-contract -- Omission supplies no known secret spellings; canary cases provide the values the report must redact.
-    def receive(self, failure, *, secrets=()):
-        output = io.StringIO()
-        with (
-            redirect_stderr(output),
-            patch("nmrnet_provider.process._write_stderr", side_effect=lambda raw: sys.stderr.write(raw.decode("ascii"))),
-        ):
-            _failure_report((("operation", failure),), secrets=secrets, held=False)
-        return json.loads(output.getvalue())
 
     async def test_connect_rejection_reaches_operator_as_proxy_status_without_private_reason_or_api_status(self):
-        report = self.receive(
+        report = failure_evidence(
             ExchangeFailed(
                 "The CONNECT proxy refused the tunnel",
                 primary=httpcore.ProxyError("PRIVATE_PROXY_REASON"),
                 proxy_connect_status=502,
-            )
+            ),
+            secrets=(),
         )
         rendered = json.dumps(report)
         self.assertIn('"proxy_connect_status": 502', rendered)
@@ -214,7 +201,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         )
         with self.assertRaises(ChatFailed) as caught:
             await endpoint.complete([{"role": "user", "content": prompt}], [])
-        rendered = json.dumps(self.receive(caught.exception, secrets=(key, other_key)))
+        rendered = json.dumps(failure_evidence(caught.exception, secrets=(key, other_key)))
         for useful in (
             "Unsupported tool_choice",
             "unsupported_parameter",
@@ -244,7 +231,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(type(failure), ExecutionFailed)
         self.assertIs(type(failure.cause), ConditionRecoveryExpired)
         self.assertIs(failure.outcome, session.outcome)
-        rendered = json.dumps(self.receive(failure))
+        rendered = json.dumps(failure_evidence(failure, secrets=()))
         for fact in (
             "ConditionRecoveryExpired",
             "request:condition-first",
@@ -276,7 +263,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
             api_failure=outage,
             settlement_failures=(),
         )
-        report = self.receive(start_failure, secrets=(pending.input.job_ref,))
+        report = failure_evidence(start_failure, secrets=(pending.input.job_ref,))
         rendered = json.dumps(report)
         for fact in (
             "Attempt start lacks a verified owned acknowledgement",
@@ -288,50 +275,6 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("execution_attempt_ref", rendered)
         self.assertNotIn("PRIVATE_SERVER_BODY", rendered)
         self.assertNotIn(pending.input.job_ref, rendered)
-
-    async def test_native_allocation_failure_identifies_selected_job_at_factory_boundary(self):
-        factory = NativeAttemptFactory(
-            admission_stopping=asyncio.Event(),
-            config=SimpleNamespace(),
-            prose_services=(),
-            claims=AttemptClaims.live(),
-            execution_identity={},
-            selected_artifacts={},
-            policy=NativePolicy(allocation_seconds=1, prediction_seconds=1, source_seconds=1),
-            observation_recovery=ObservationRecovery(1, 1, Mock(), Mock()),
-            condition_recovery=ConditionRecovery(1, 1, Mock(), Mock()),
-            on_operator_notice=Mock(),
-            on_unconfirmed_phase_progress=Mock(),
-            on_delivery_retry=Mock(),
-            start_policy=LiveStartPolicy(1, Mock(), Mock()),
-        )
-        allocation = Mock(
-            start=AsyncMock(side_effect=PermissionError(errno.EACCES, "PRIVATE_PATH")), retire=AsyncMock(), settle=AsyncMock()
-        )
-        allocation.retirement = allocation
-        with (
-            patch("nmrnet_provider.native_factory.assemble_attempt", new=AsyncMock(side_effect=allocation.start.side_effect)),
-            self.assertRaises(NativeSetupFailed) as caught,
-        ):
-            await factory(record(), stopping=asyncio.Event())
-        report = self.receive(caught.exception)
-        rendered = json.dumps(report)
-        self.assertIn('"job_ref": "job:example"', rendered)
-        self.assertIn('"errno": 13', rendered)
-        self.assertNotIn("execution_attempt_ref", rendered)
-        self.assertNotIn("PRIVATE", rendered)
-        self.assertEqual([], factory.allocations)
-        self.assertIsNone(factory.last_failure)
-        with (
-            patch("nmrnet_provider.native_factory.NativeOperation", return_value=allocation),
-            self.assertRaises(NativeSetupFailed) as source,
-        ):
-            await factory.allocate_reader()
-        report = self.receive(source.exception)
-        self.assertNotIn("job_ref", json.dumps(report))
-        self.assertNotIn("execution_attempt_ref", json.dumps(report))
-        self.assertEqual("job:example", caught.exception.job_ref)
-        allocation.retire.assert_awaited_once()
 
     async def test_returned_outcome_in_memory_does_not_claim_durable_retention_or_publication(self):
         session = _DiagnosticSession()
@@ -353,7 +296,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(type(failure), ExecutionFailed)
         self.assertIs(failure.outcome, session.outcome)
         self.assertEqual(8, len(transport.calls))
-        rendered = json.dumps(self.receive(failure))
+        rendered = json.dumps(failure_evidence(failure, secrets=()))
         self.assertIn('"outcome_in_memory": true', rendered)
         self.assertNotIn("outcome_retained", rendered)
         self.assertNotIn("PRIVATE", rendered)
@@ -384,7 +327,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         failure = caught.exception.cause
         self.assertIs(type(failure), ExecutionFailed)
         self.assertIs(failure.cause, session.report_failure)
-        rendered = json.dumps(self.receive(failure, secrets=("PRIVATE_BINDING_SECRET",)))
+        rendered = json.dumps(failure_evidence(failure, secrets=("PRIVATE_BINDING_SECRET",)))
         for fact in (
             "ApiFailure",
             "ResultRejected",
@@ -414,6 +357,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         )
         interruption = asyncio.CancelledError()
         interruption.__cause__ = previous
+        await ports.session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
         with (
             patch.object(ports.preparation, "retire", side_effect=interruption),
             self.assertRaises(asyncio.CancelledError) as caught,
@@ -421,7 +365,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
             await ports.session.retire()
         self.assertIs(caught.exception, interruption)
         self.assertIs(ports.session.last_retirement_failure.interruption_cause, previous)
-        received = self.receive(caught.exception)
+        received = failure_evidence(caught.exception, secrets=())
         rendered = json.dumps(received)
         self.assertIn("model could not identify the source unit", rendered)
         self.assertIn('"independently_verified": false', rendered)
@@ -449,7 +393,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ConversationFailed) as caught:
                 await conversation.run([{"role": "user", "content": "PRIVATE_JOB"}], [], dispatch)
             await conversation.retire()
-            report = self.receive(caught.exception, secrets=("PRIVATE_MODEL_KEY",))
+            report = failure_evidence(caught.exception, secrets=("PRIVATE_MODEL_KEY",))
             rendered = json.dumps(report)
             for fact in (
                 "endpoint_index = 0 failure",
@@ -473,7 +417,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         )
         chat = ChatFailed("exchange_failed", "Cannot complete interpreter request", cause=exchange)
         chat.add_note("api_key=PRIVATE_NOTE")
-        report = self.receive(chat)
+        report = failure_evidence(chat, secrets=())
         rendered = json.dumps(report)
         self.assertIn('"reason": "exchange_failed"', rendered)
         self.assertIn('"status": 429', rendered)
@@ -489,7 +433,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
                 503, ((b"x-request-id", b"request:model-complete"), (b"x-private", b"PRIVATE_HEADER")), b"PRIVATE_BODY"
             ),
         )
-        report = self.receive(chat)
+        report = failure_evidence(chat, secrets=())
         rendered = json.dumps(report)
         self.assertIn('"reason": "http_status"', rendered)
         self.assertIn('"status": 503', rendered)
@@ -506,13 +450,13 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
             (((b"x-request-id", b"x" * 129),), None),
         ):
             exchange.response_head = HttpResponseHead(429, headers)
-            report = self.receive(chat)
+            report = failure_evidence(chat, secrets=())
             rendered = json.dumps(report)
             self.assertIn('"status": 429', rendered)
             if expected is not None:
                 self.assertIn(expected, rendered)
             else:
-                self.assertIsNone(report["relationships"][0]["failure"]["request_id"])
+                self.assertIsNone(report["request_id"])
             self.assertNotIn("PRIVATE", rendered)
 
     def test_exhausted_correction_keeps_turn_reason_and_private_parser_diagnostic_through_cleanup(self):
@@ -524,7 +468,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         failure = PreparationRetirementFailed(
             (("reader retirement", OSError(errno.EIO, "PRIVATE_CLEANUP")),), operation_failure=exhausted
         )
-        report = self.receive(failure)
+        report = failure_evidence(failure, secrets=())
         rendered = json.dumps(report)
         self.assertIn("turn_index = 2 correction failure", rendered)
         self.assertIn("correct its atom records", rendered)
@@ -541,9 +485,9 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         }
         with self.assertRaises(WorkerResultRejected) as caught:
             prepared_conformers(reply, b"CCl", 1, seed=17, max_iterations=80, timeout_seconds=1)
-        report = self.receive(caught.exception)
+        report = failure_evidence(caught.exception, secrets=())
         encoded = caught.exception.diagnostic.encode("utf-8")
-        rejected_reply = report["relationships"][0]["failure"]["worker_reply"]
+        rejected_reply = report["worker_reply"]
         self.assertEqual(hashlib.sha256(encoded).hexdigest(), rejected_reply["diagnostic_sha256"])
         self.assertEqual(len(encoded), rejected_reply["diagnostic_utf8_bytes"])
         self.assertNotIn("PRIVATE", json.dumps(report))
@@ -558,7 +502,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         failed = PreparationRetirementFailed(
             (("reader retirement", OSError(errno.EIO, "PRIVATE_CLEANUP")),), operation_failure=rejected
         )
-        report = self.receive(failed, secrets=(secret,))
+        report = failure_evidence(failed, secrets=(secret,))
         rendered = json.dumps(report)
         self.assertIn("valence rejected", rendered)
         self.assertIn("final valence detail", rendered)
@@ -568,24 +512,6 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('"errno": 5', rendered)
         for private in ("configured-key", "REMOTE_SECRET", "PRIVATE_CLEANUP"):
             self.assertNotIn(private, rendered)
-
-    def test_upload_file_operation_cleanup_and_interruption_reach_stderr(self):
-        failure = UploadFailed(
-            "downloaded SHA-256 differs from the grant",
-            cause=OSError(errno.ENOSPC, "PRIVATE_DISK_PATH api_key=PRIVATE_KEY"),
-            cleanup_failures=(OSError(errno.EIO, "PRIVATE_CLEANUP"),),
-            interruption=asyncio.CancelledError("PRIVATE_CANCEL"),
-        )
-        failure.grant_issued = True
-        report = self.receive(failure, secrets=("PRIVATE_KEY",))
-        rendered = json.dumps(report)
-        self.assertIn("SHA-256 differs", rendered)
-        self.assertIn('"errno": 28', rendered)
-        self.assertIn('"errno": 5', rendered)
-        self.assertIn("acquisition interruption", rendered)
-        self.assertIn("CancelledError", rendered)
-        self.assertIn('"grant_issued": true', rendered)
-        self.assertNotIn("PRIVATE", rendered)
 
     async def test_store_response_refusals_reach_renderer_through_transport_cause(self):
         for file_output in (False, True):
@@ -616,7 +542,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
                                 await owner.acquire(api.member.upload_ref)
                         self.assertEqual([], list(Path(root).iterdir()))
                     failure = caught.exception
-                    rendered = json.dumps(self.receive(failure))
+                    rendered = json.dumps(failure_evidence(failure, secrets=()))
                     self.assertIsInstance(failure.cause, ExchangeFailed)
                     self.assertEqual(failure.cause.response_head.status, status)
                     self.assertTrue(failure.grant_issued)
@@ -632,85 +558,6 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn(expected, rendered)
                     self.assertNotIn("PRIVATE", rendered)
 
-    async def test_actual_private_directory_refusal_reaches_the_operator_with_no_grant(self):
-        owner, api, _, _ = file_sources()
-        await owner.inspect()
-        with private_source_directory() as (root, directory):
-            os.fchmod(directory, 0o755)
-            with self.assertRaises(UploadFailed) as caught:
-                await owner.acquire_file("upload:sha256:" + "a" * 64, directory_fd=directory, retirement_seconds=0.1)
-            report = self.receive(caught.exception)
-            rendered = json.dumps(report)
-            self.assertIn("directory_permissions=755", rendered)
-            self.assertIn("expected_directory_permissions=700", rendered)
-            self.assertNotIn(root, rendered)
-            self.assertEqual(["membership"], api.calls)
-
-    def test_actual_snapshot_read_and_close_failures_reach_stderr_without_acquisition_facts(self):
-        interruption = asyncio.CancelledError("PRIVATE_INTERRUPTION")
-        interruption.__cause__ = OSError(errno.ENOSPC, "PRIVATE_PREVIOUS_PATH")
-        cases = ((OSError(errno.ENOSPC, "PRIVATE_SOURCE_PATH"), UploadFileReadFailed), (interruption, asyncio.CancelledError))
-        for operation, expected in cases:
-            with self.subTest(operation=type(operation).__name__):
-                self.check_snapshot_read_failure(operation, expected)
-
-    def check_snapshot_read_failure(self, operation, expected):
-        with private_source_directory() as (root, directory):
-            receipt = snapshot_source(root, b"original")
-            close = os.close
-
-            def close_then_fail(descriptor):
-                close(descriptor)
-                raise OSError(errno.EIO, "PRIVATE_CLOSE_PATH")
-
-            with (
-                patch("provider_core.uploads.os.read", side_effect=operation),
-                patch("provider_core.uploads.os.close", side_effect=close_then_fail),
-                self.assertRaises(expected) as caught,
-            ):
-                read_upload_file(receipt, directory_fd=directory, maximum_bytes=8)
-            report = self.receive(caught.exception)
-            rendered = json.dumps(report)
-            self.assertIn("Cannot read verified Upload file", rendered)
-            self.assertIn("retire its reader before releasing the source", rendered)
-            self.assertIn('"errno": 28', rendered)
-            self.assertIn('"errno": 5', rendered)
-            self.assertNotIn("grant_issued", rendered)
-            self.assertNotIn("PRIVATE", rendered)
-
-    def test_actual_snapshot_hash_refusal_names_reading_without_a_grant_claim(self):
-        with private_source_directory() as (root, directory):
-            receipt = snapshot_source(root, b"original")
-            Path(root, receipt.name).write_bytes(b"replaced")
-            with self.assertRaises(UploadFileReadFailed) as caught:
-                read_upload_file(receipt, directory_fd=directory, maximum_bytes=8)
-            report = self.receive(caught.exception)
-            rendered = json.dumps(report)
-            self.assertIn("Cannot read verified Upload file", rendered)
-            self.assertIn("data_content_hash", rendered)
-            self.assertIn("self.content_hash", rendered)
-            self.assertNotIn("grant_issued", rendered)
-
-    def test_failed_stderr_retains_original_cleanup_and_output_causes_without_file_fallback(self):
-        for output_failure in (BrokenPipeError(errno.EPIPE, "PRIVATE_STDERR"), ValueError("closed stream")):
-            with self.subTest(output=type(output_failure).__name__):
-                primary = InputRejected("Cannot read selected input")
-                cleanup = OSError(errno.EIO, "PRIVATE_CLEANUP")
-                with (
-                    patch("nmrnet_provider.process._write_stderr", side_effect=output_failure) as write,
-                    patch("nmrnet_provider.process._publish") as publish,
-                    self.assertRaises(ProviderProcessFailed) as caught,
-                ):
-                    _failure_report((("operation", primary), ("cleanup", cleanup)), secrets=(), held=True)
-                write.assert_called_once()
-                publish.assert_not_called()
-                self.assertTrue(caught.exception.requires_host_retirement)
-                self.assertEqual([primary, cleanup, output_failure], [cause for _, cause in caught.exception.failures])
-                rendered = json.dumps(failure_evidence(caught.exception, secrets=()))
-                self.assertIn("Cannot read selected input", rendered)
-                self.assertIn("stderr diagnostic output", rendered)
-                self.assertNotIn("PRIVATE", rendered)
-
     def test_exact_owned_refusal_reasons_remain_distinct_through_receiving_renderer(self):
         for failure in (
             OwnershipRefused("Attempt claim still owns an operation; settle it before another effect"),
@@ -720,12 +567,12 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
             UploadInputRejected("inspect attached Uploads before selecting a source"),
         ):
             with self.subTest(owner=type(failure).__name__):
-                report = self.receive(failure)
+                report = failure_evidence(failure, secrets=())
                 self.assertIn(str(failure), json.dumps(report))
 
     def test_observed_server_stop_is_not_an_internal_execution_refusal(self):
         stopped = ExecutionStopped(AttemptObservation(ATTEMPT_REF, "job:example", "expired", "closed"))
-        report = self.receive(stopped)
+        report = failure_evidence(stopped, secrets=())
         rendered = json.dumps(report)
         self.assertIn("attempt_state='expired'", rendered)
         self.assertIn("job_state='closed'", rendered)
@@ -739,8 +586,9 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         ):
             failure = ResultAssemblyFailed({"PRIVATE_RESULT": [1, 2, 3]}, b"PRIVATE_PREPARED_IDENTITY")
             failure.__cause__ = ResultRejected(reason)
-            report = self.receive(
-                PreparationRetirementFailed((("native cleanup", OSError(errno.EIO, "PRIVATE")),), operation_failure=failure)
+            report = failure_evidence(
+                PreparationRetirementFailed((("native cleanup", OSError(errno.EIO, "PRIVATE")),), operation_failure=failure),
+                secrets=(),
             )
             rendered = json.dumps(report)
             self.assertIn(reason, rendered)
@@ -761,7 +609,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
             failure = PreparationRetirementFailed(
                 (("worker cleanup", OSError(errno.EIO, "PRIVATE_CLEANUP")),), operation_failure=caught.exception
             )
-            report = self.receive(failure)
+            report = failure_evidence(failure, secrets=())
             rendered = json.dumps(report)
             for fact in (
                 '"complete_payload_in_report": false',
@@ -789,7 +637,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         ports.generator.generate.return_value = replace(ports.batch, diagnostic=diagnostic)
         with self.assertRaises(PreparationEvidenceFailed) as caught:
             await ports.session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
-        report = self.receive(caught.exception, secrets=(secret,))
+        report = failure_evidence(caught.exception, secrets=(secret,))
         rendered = json.dumps(report)
         self.assertIn('"complete_payload_in_report": false', rendered)
         self.assertIn("native preparation detail", rendered)
@@ -812,7 +660,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
             }
             for _ in range(129)
         )
-        report = self.receive(ResultAssemblyFailed(result, b"PRIVATE_IDENTITY"))
+        report = failure_evidence(ResultAssemblyFailed(result, b"PRIVATE_IDENTITY"), secrets=())
         rendered = json.dumps(report)
         self.assertIn('"received_geometry_count": 129', rendered)
         self.assertIn('"omitted_geometry_count": 1', rendered)
@@ -837,7 +685,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         }
         outcome = {"request_sha256": secret, "prediction": {"unit": "ppm", "predictions": []}}
         for failure in (PreparationEvidenceFailed(document), ResultAssemblyFailed((outcome,), None)):
-            report = self.receive(failure, secrets=(secret,))
+            report = failure_evidence(failure, secrets=(secret,))
             rendered = json.dumps(report)
             self.assertIn("[redacted]", rendered)
             self.assertNotIn(secret, rendered)
@@ -867,7 +715,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         }
         failure = PreparationEvidenceFailed(document)
         failure.__cause__ = OSError(errno.EIO, "PRIVATE_CAUSE")
-        report = self.receive(failure)
+        report = failure_evidence(failure, secrets=())
         rendered = json.dumps(report)
         self.assertIn('"preparation_diagnostics_count": 129', rendered)
         self.assertIn('"preparation_diagnostics_omitted_count": 1', rendered)
@@ -910,7 +758,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
             wrapped = PreparationRetirementFailed(
                 (("cleanup", OSError(errno.EIO, "PRIVATE_CLEANUP")),), operation_failure=failure
             )
-            report = self.receive(wrapped, secrets=(secret,))
+            report = failure_evidence(wrapped, secrets=(secret,))
             rendered = json.dumps(report)
             self.assertIn(expected, rendered)
             self.assertIn(diagnostic, rendered)
@@ -933,7 +781,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
 
     def test_credential_parser_cause_is_traversed_without_rendering_its_private_text(self):
         failure = CredentialRejected("use the original API-issued document", cause=ValueError("PRIVATE_KEY_PARSER"))
-        report = self.receive(failure)
+        report = failure_evidence(failure, secrets=())
         rendered = json.dumps(report)
         self.assertIn("original API-issued document", rendered)
         self.assertIn("ValueError", rendered)
@@ -957,8 +805,8 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
                 api_failure=None,
                 settlement_failures=(),
             )
-            report = self.receive(failure)
-            owner = report["relationships"][0]["failure"]
+            report = failure_evidence(failure, secrets=())
+            owner = report
             self.assertEqual(owner["acknowledgement_received"], acknowledgement is active)
             if acknowledgement is active:
                 self.assertEqual("in_progress", owner["observed_attempt_state"])
@@ -972,8 +820,8 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
                 attempt=active,
             )
             failure.delivery_acceptance = acceptance
-            report = self.receive(failure)
-            owner = report["relationships"][0]["failure"]
+            report = failure_evidence(failure, secrets=())
+            owner = report
             self.assertEqual(owner["delivery_acceptance_received"], acceptance is not None)
             self.assertNotIn("api_receipt_received", owner)
             self.assertNotIn("retirement_confirmed", owner)
@@ -985,8 +833,8 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
                 cleanup_failures=(OSError(errno.EPIPE, "PRIVATE_CLEANUP"),),
                 api_receipt_received=received,
             )
-            report = self.receive(failure)
-            owner = report["relationships"][0]["failure"]
+            report = failure_evidence(failure, secrets=())
+            owner = report
             self.assertIs(owner["api_receipt_received"], received)
             rendered = json.dumps(report)
             self.assertIn('"errno": 5', rendered)

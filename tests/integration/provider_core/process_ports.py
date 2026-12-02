@@ -1,282 +1,158 @@
-"""Actual contained foreground subprocess against disposable signed local TLS.
+"""Run the real foreground entrypoint through one disposable signed TLS route.
 
-Metadata and model declarations are authored test inputs, not deployed/image or
-scientific evidence. This fixture supplies no Jobs unless a test asks for one.
+Only the numerical model constructor is substituted. The SDK runner, prediction
+call, JobService, proxy route, provider lifetime and SIGTERM teardown are real.
+This fixture offers no Jobs; the separate resident-service test owns Job science.
 """
 
 import asyncio
 import json
 import os
+import signal
 import sys
 import tempfile
 import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from tests.fakes.api import response_headers
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from tests.fakes.api_tls import api_tls_peer, verify_signed_request
 from tests.fakes.hello import receipt
-from tests.fakes.job_feed import job, page
 from tests.integration.nmrnet.config_ports import ConfigFiles
-from tests.integration.nmrnet.runtime_ports import HELD_FIXTURES, RuntimePeers
-from tests.integration.nmrnet.smiles_ports import InputPorts
 
 from nmrnet_provider.config import load_provider_config
-from provider_core.delivery_store import QueueLimits
 from provider_core.lifetime import ProviderLifetime
 from provider_core.provider_proxy import ServicePolicy, ServiceProxyServer
-from provider_core.shared_delivery_ipc import SharedDeliverySocket
-from provider_core.shared_delivery_service import SharedDeliveryService
 
 
 class JoinedServiceProxy(ServiceProxyServer):
-    # CPython v3.12.12 Lib/socketserver.py::ThreadingMixIn retains every
-    # non-daemon worker before starting it. The fixture joins that same owner,
-    # including a thread whose handler has not yet entered, after peer closure.
+    """Join every connection worker before releasing the fixture's TLS peer."""
+
     daemon_threads = False
 
 
-async def read_process_failure(process):
-    """Receive the actual stderr report while a failed owner can remain held."""
-    async with asyncio.timeout(5):
-        while True:
-            line = await process.stderr.readline()
-            if not line:
-                raise AssertionError("Foreground process closed stderr before its failure report")
-            if json.loads(line).get("exception_type") == "ProviderProcessFailed":
-                return line
+def model_document():
+    member = {"member": "fixture/member", "size": 1, "sha256": "c" * 64}
+    return {
+        "dictionary": {"archive_sha256": "d" * 64, **member},
+        "checkpoint_archive": {"archive_sha256": "e" * 64},
+        "elements": {element: {"checkpoint": member.copy(), "scaler": member.copy()} for element in ("H", "C")},
+    }
 
 
 class ProcessPeers:
-    def __init__(self, *, model_peer=None):
-        self.process = None
-        self.events = []
-        self.discovered = asyncio.Event()
-        self.bad_reply = False
-        self.offer_job = False
-        self.peer = self.proxy = self.proxy_thread = None
-        self.relay = self.relay_task = None
-        self.delivery_notices = []
-        self.model_peer = model_peer
-        self.ports = InputPorts()
-        self.result = None
-        self.corrupt_input = False
-
     async def __aenter__(self):
         self.scratch = tempfile.TemporaryDirectory()
         self.root = Path(self.scratch.name)
+        self.process = self.peer = self.proxy = self.proxy_thread = None
+        self.events = []
+        self.hello_documents = []
+        self.discovered = asyncio.Event()
         try:
-            return await self._open()
+            self.peer = await api_tls_peer("success", response_factory=self.reply).__aenter__()
+            self.files = ConfigFiles(self.root, api_origin=self.peer.origin, ca_file=Path(self.peer.scratch.name) / "cert.pem")
+            self.config = load_provider_config(self.files.path)
+            key = json.loads(self.config.publication.credential_bytes)["private_key_pkcs8_pem"]
+            self.key = load_pem_private_key(key.encode(), password=None)
+            port = urlsplit(self.peer.origin).port
+            policy = ServicePolicy.admit("local", [f"127.0.0.1:{port}"], ["127.0.0.1=127.0.0.1"])
+            self.proxy = JoinedServiceProxy(self.root / "proxy.sock", "lo", policy, status_directory=self.root)
+            self.proxy_thread = threading.Thread(target=self.proxy.serve_forever, kwargs={"poll_interval": 0.01})
+            self.proxy_thread.start()
+            self.models = self.root / "models.json"
+            self.models.write_text(json.dumps(model_document()))
+            self.models.chmod(0o600)
+            (self.root / "events.jsonl").touch()
+            self.proxy_arguments = [
+                part
+                for role in ("api", "interpreter", "store")
+                for part in ("--" + role + "-proxy-socket", self.proxy.server_address)
+            ]
+            return self
         except BaseException:
             await self.__aexit__(*sys.exc_info())
             raise
 
-    async def _open(self):
-        self.peer = await api_tls_peer(
-            "success",
-            response_factory=self.reply,
-            response_headers=(*response_headers(request_id=b"request:process-proof"), (b"x-private", b"PRIVATE_HEADER")),
-        ).__aenter__()
-        # Spare capacity lets held-work tests isolate lifetime ownership from
-        # the independent live-capacity admission limit.
-        model_options = {}
-        if self.model_peer is not None:
-            model_options = {
-                "model_origin": self.model_peer.origin,
-                "model_ca_file": Path(self.model_peer.scratch.name) / "cert.pem",
-            }
-        self.files = ConfigFiles(
-            self.root,
-            api_origin=self.peer.origin,
-            ca_file=Path(self.peer.scratch.name) / "cert.pem",
-            maximum_live_attempts=2,
-            **model_options,
-        )
-        self.files.write(self.files.raw.replace(b"timeout_seconds = 6", b"timeout_seconds = 2"))
-        self.config = load_provider_config(self.files.path)
-        port = urlsplit(self.peer.origin).port
-        authorities = [f"127.0.0.1:{port}"]
-        if self.model_peer is not None:
-            authorities.append(f"127.0.0.1:{urlsplit(self.model_peer.origin).port}")
-        policy = ServicePolicy.admit("local", authorities, ["127.0.0.1=127.0.0.1"])
-        self.proxy = JoinedServiceProxy(self.root / "proxy.sock", "lo", policy, status_directory=self.root)
-        self.proxy_thread = threading.Thread(target=self.proxy.serve_forever, kwargs={"poll_interval": 0.01})
-        self.proxy_thread.start()
-        relay_root = self.root / "relay-state"
-        relay_root.mkdir(mode=0o700)
-        self.config.delivery.endpoint.socket_path.parent.mkdir(mode=0o710)
-        self.config.delivery.endpoint.socket_path.parent.chmod(0o710)
-        endpoint = self.config.delivery.endpoint
-        self.relay = SharedDeliveryService(
-            relay_root,
-            limits=QueueLimits(8, 16777216, 8, 16777216),
-            socket=SharedDeliverySocket(endpoint.socket_path, endpoint.socket_group_id),
-            proxy_socket=self.root / "proxy.sock",
-            ipc_io_timeout_seconds=2,
-            retry_initial_seconds=0.01,
-            retry_max_seconds=0.1,
-            on_notice=lambda error, facts: self.delivery_notices.append((error, facts)),
-            diagnostic_status=lambda: {"output_failures": 0},
-        )
-        self.relay_task = asyncio.create_task(self.relay.run())
-        await asyncio.wait_for(self.relay.ready.wait(), 2)
-        self.diagnostics = self.root / "diagnostics"
-        self.diagnostics.mkdir(mode=0o700)
-        self.execution = self.root / "execution.json"
-        self.models = self.root / "models.json"
-        self.execution.write_text(
-            json.dumps(
-                {
-                    "image_id": "sha256:" + "a" * 64,
-                    "geometry_image_id": "sha256:" + "b" * 64,
-                    "controller_image_id": "sha256:" + "c" * 64,
-                    "repository_revision": "b" * 40,
-                    "upstream_revision": "c" * 40,
-                    "runtime_identity_source": "caller",
-                    "tool_sources": {"nmrnet_provider/process.py": {"size": 1, "sha256": "a" * 64}},
-                }
-            )
-        )
-        member = {"member": "fixture/member", "size": 1, "sha256": "c" * 64}
-        self.models.write_text(
-            json.dumps(
-                {
-                    "dictionary": {"archive_sha256": "d" * 64, **member},
-                    "checkpoint_archive": {"archive_sha256": "e" * 64},
-                    "elements": {element: {"checkpoint": member, "scaler": member} for element in ("H", "C")},
-                }
-            )
-        )
-        for path in (self.execution, self.models):
-            path.chmod(0o600)
-        self.proxy_arguments = [
-            part
-            for role in ("api", "interpreter", "store")
-            for part in ("--" + role + "-proxy-socket", self.proxy.server_address)
-        ]
-        return self
-
-    async def __aexit__(self, *failure):
-        try:
-            if self.process is not None and self.process.returncode is None:
-                self.process.kill()
-                await self.process.communicate()
-        finally:
-            if self.relay_task is not None:
-                # Reuse the existing real relay's stop/join/close owner before
-                # releasing its API peer or any producer socket grants.
-                try:
-                    await RuntimePeers.close_relay(self)
-                except BaseException:
-                    HELD_FIXTURES.append(self)
-                    raise
+    async def __aexit__(self, *_failure):
+        if self.process is not None and self.process.returncode is None:
+            self.process.send_signal(signal.SIGTERM)
             try:
-                if self.proxy_thread is not None and self.proxy_thread.is_alive():
-                    await asyncio.to_thread(self.proxy.shutdown)
-                    await asyncio.to_thread(self.proxy_thread.join, 2)
-                    if self.proxy_thread.is_alive():
-                        raise AssertionError("Process fixture proxy listener did not stop.")
+                await asyncio.wait_for(asyncio.shield(self.output), 10)
+            except TimeoutError:
+                self.process.kill()
+                await asyncio.wait_for(asyncio.shield(self.output), 10)
+        if self.process is not None and self.process.returncode is None:
+            raise AssertionError("Foreground process retirement is unconfirmed; preserve fixture paths")
+        try:
+            if self.proxy_thread is not None and self.proxy_thread.is_alive():
+                await asyncio.to_thread(self.proxy.shutdown)
+                await asyncio.to_thread(self.proxy_thread.join, 2)
+                if self.proxy_thread.is_alive():
+                    raise AssertionError("Fixture proxy listener did not stop")
+        finally:
+            try:
+                if self.peer is not None:
+                    await self.peer.__aexit__(None, None, None)
             finally:
-                try:
-                    if self.peer is not None:
-                        await self.peer.__aexit__(*failure)
-                finally:
-                    if self.proxy is not None:
-                        # Before the first request, socketserver uses a
-                        # no-thread sentinel; its list owns all started workers.
-                        if isinstance(self.proxy._threads, list):
-                            for worker in tuple(self.proxy._threads):
-                                await asyncio.to_thread(worker.join, 2)
-                                if worker.is_alive():
-                                    raise AssertionError("Process fixture CONNECT worker did not stop; scratch remains owned.")
-                        self.proxy.server_close()
-                    self.scratch.cleanup()
+                if self.proxy is not None:
+                    if isinstance(self.proxy._threads, list):
+                        for worker in tuple(self.proxy._threads):
+                            await asyncio.to_thread(worker.join, 2)
+                            if worker.is_alive():
+                                raise AssertionError("Fixture CONNECT worker did not stop")
+                    self.proxy.server_close()
+                self.scratch.cleanup()
 
-    def stall_periodic_hello(self):
-        """Complete startup Hello, then return only headers for the next one."""
-
-        def response_mode(request, _body):
-            hello = b"/hello HTTP/1.1"
-            if (
-                request.split(b"\r\n", 1)[0].endswith(hello)
-                and sum(item.split(b"\r\n", 1)[0].endswith(hello) for item in self.peer.requests) > 1
-            ):
-                return "body-stall"
-            return "success"
-
-        self.peer.response_mode = response_mode
-
-    async def start(self, *, child_script=None):
-        environment = {
-            "PATH": os.environ["PATH"],
-            "PYTHONPATH": "/consumer",
-            "NMRNET_IN_CONTAINER": "1",
-            "PROVIDER_CORE_IN_CONTAINER": "1",
-            "PYTHONDONTWRITEBYTECODE": "1",
-        }
-        # Each child invokes the actual foreground process entrypoint. Native
-        # allocation ports are limited to the explicitly selected child script.
-        environment["PYTHONPATH"] += os.pathsep + str(Path.cwd())
-        # silent-defaults: allow-contract -- Omission selects the ordinary startup child; interruption and held-lifetime cases select their own scripts.
-        script = child_script if child_script is not None else "startup_process.py"
-        command = [str(Path(__file__).with_name(script))]
+    async def start(self):
         self.process = await asyncio.create_subprocess_exec(
             sys.executable,
             "-B",
-            *command,
+            str(Path(__file__).with_name("startup_process.py")),
+            str(self.root),
             "--config",
             str(self.files.path),
-            "--execution",
-            str(self.execution),
             "--models",
             str(self.models),
-            "--diagnostics",
-            str(self.diagnostics),
             *self.proxy_arguments,
-            env=environment,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env={
+                "PATH": os.environ["PATH"],
+                "PYTHONPATH": str(Path.cwd()),
+                "NMRNET_IN_CONTAINER": "1",
+                "PROVIDER_CORE_IN_CONTAINER": "1",
+                "PYTHONSAFEPATH": "1",
+                "PYTHONDONTWRITEBYTECODE": "1",
+            },
         )
+        self.output = asyncio.create_task(self.process.communicate())
         return self.process
 
-    async def reply(self, request, body):
-        verify_signed_request(request, body, origin=self.peer.origin, key=self.config.api.identity.private_key)
-        path = urlsplit(request.split(b"\r\n", 1)[0].decode().split()[1]).path
-        self.events.append(path.rsplit("/", 1)[-1])
-        if self.bad_reply:
-            return b"PRIVATE_BODY Bearer PRIVATE_MODEL_KEY"
-        if path.endswith("/hello"):
-            return receipt()
-        if self.model_peer is not None:
-            # Reuse the signed Job/Attempt wire fixtures; the subprocess owns
-            # its own live claims and the external model peer belongs to the test.
-            self.api_peer = self.peer
-            return await RuntimePeers.api_reply(self, request, body)
-        if not path.endswith("/jobs"):
-            raise AssertionError("Foreground fixture permits only Hello and discovery")
-        self.discovered.set()
-        result = page()
-        # silent-defaults: allow-contract -- The fixture offers one eligible Job only when the test requests work; idle startup and refusal cases discover none.
-        jobs = [{**job(), "analysis_kind_ref": "peaks_from_mol"}] if self.offer_job else []
-        result.update(analysis_kind_ref="peaks_from_mol", jobs=jobs, next_cursor=None)
-        return json.dumps(result).encode()
-
-    async def observed(self, name, *, wait_seconds):
-        async def wait():
-            while not (self.diagnostics / name).exists():
-                if self.process is not None and self.process.returncode is not None:
-                    _, stderr = await self.process.communicate()
-                    raise AssertionError("Foreground process exited before " + name + ": " + stderr.decode())
-                await asyncio.sleep(0.01)
-
-        await asyncio.wait_for(wait(), wait_seconds)
-
     def assert_lifetime_released(self):
-        """Reacquire the real supervisor lock without creating legacy bookkeeping."""
-        lifetime = ProviderLifetime(self.config.lifecycle.lifetime_root)
-        try:
-            lifetime.open()
-        finally:
-            lifetime.close()
-        if (self.config.lifecycle.lifetime_root / "checkpoints.sqlite3").exists():
-            raise AssertionError("Live-only process unexpectedly created legacy checkpoints")
+        lifetime = ProviderLifetime(self.files.state)
+        lifetime.open()
+        lifetime.close()
+
+    async def reply(self, request, body):
+        verify_signed_request(request, body, origin=self.peer.origin, key=self.key)
+        path = urlsplit(request.split(b"\r\n", 1)[0].decode().split(" ")[1]).path
+        if path.endswith("/hello"):
+            self.events.append("hello")
+            document = json.loads(body)
+            self.hello_documents.append(document)
+            if any(item["analysis_kind_ref"] != "peaks_from_mol" for item in document["analysis_offerings"]):
+                raise AssertionError("Foreground Hello lost the code-owned scientific offering")
+            return receipt()
+        if path.endswith("/jobs"):
+            self.events.append("jobs")
+            self.discovered.set()
+            return json.dumps(
+                {
+                    "schema_id": "nmr.provider.jobs.list.response.v1",
+                    "analysis_kind_ref": "peaks_from_mol",
+                    "has_provider_execution_attempt": False,
+                    "jobs": [],
+                    "next_cursor": None,
+                }
+            ).encode()
+        raise AssertionError("Unexpected foreground request: " + path)

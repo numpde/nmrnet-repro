@@ -584,7 +584,7 @@ case "$1" in
                     command+=(--mount "type=bind,src=$repository_root/tests/fixtures/preparation,dst=/fixtures/preparation,readonly")
                 fi
                 if [[ "$1" == test/integration/provider-core || "$1" == test/integration/provider-core/interpreter-ambiguity ]]; then
-                    for probe_input in tests/integration/provider_runtime/interpreter_ambiguity.py tests/integration/provider_runtime/stage_api_config.py tests/integration/provider_runtime/interpreter_fragment.py tests/integration/provider_core/config_ports.py tests/fixtures/preparation/interpreter_ambiguity.json tests/fixtures/preparation/interpreter_formats.json; do
+                    for probe_input in tests/integration/provider_runtime/interpreter_ambiguity.py tests/fixtures/preparation/interpreter_ambiguity.json tests/fixtures/preparation/interpreter_formats.json; do
                         if [[ ! -f "$repository_root/$probe_input" || -L "$repository_root/$probe_input" ]]; then
                             printf -v pending_diagnostic '%sCannot test the interpreter probe: expected a regular authored input.\n' "$pending_diagnostic"
                             exit 2
@@ -630,7 +630,7 @@ case "$1" in
                     command+=(test_nmrnet_session.py test_nmrnet_prediction_recovery.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/native-factory ]]; then
-                    command+=(test_nmrnet_native_factory.py)
+                    command+=(test_nmrnet_source_call.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/config ]]; then
                     command+=(test_nmrnet_config.py)
@@ -642,7 +642,7 @@ case "$1" in
                     command+=(test_nmrnet_runtime.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/admission ]]; then
-                    command+=(test_nmrnet_service_admission.py)
+                    command+=(test_nmrnet_job_service.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/service ]]; then
                     command+=(test_nmrnet_job_service.py)
@@ -660,7 +660,7 @@ case "$1" in
                     command+=('test_nmrnet_*_lifecycle.py')
                 fi
                 if [[ "$1" == test/integration/provider-core/runner ]]; then
-                    command+=('test_nmrnet_runner_*.py')
+                    command+=(test_nmrnet_source_call.py)
                 fi
                 if [[ "$1" == test/integration/provider-core/prepared-identity ]]; then
                     command+=(test_nmrnet_session.py test_nmrnet_prediction_recovery.py)

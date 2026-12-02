@@ -1,8 +1,12 @@
 NMRNet deployment workflow port
 ==============================
 
-Status: source port, not a qualified or activated deployment. Tests and image
-builds are deferred by user instruction. The full all-provider goal remains open.
+Status (2026-12-02): current SDK consumer integration passes255 tests, including
+the foreground signed API/SIGTERM fixture, two Jobs through one resident model
+host, original numerical oracles and authored interpreter decisions. These are
+isolated fixture results, not live Job or full-checkpoint qualification. The
+resident lifetime and per-Job model-session fixes remain unactivated in the live
+provider. The full all-provider test/tmp goal remains open.
 
 The operator lane follows Chef/Mol: checked-in Compose, named provider.toml, and
 make up/config/status/logs/down through make/runtime.py. The old shell controller,
@@ -53,10 +57,26 @@ Deferred legacy duties and prerequisites
 5. Caller-specific route generation. The declared lane uses a bounded OpenAI
    interpreter bridge and the shared API proxy for same-origin Uploads. Other
    stores require an explicit admitted route; no direct fallback is introduced.
-6. Changed policy/native-clock equality qualification. Current Compose matches
-   allocation30s, source10s, generation5s, prediction90s, observation gap60s,
-   API exchange10s/retirement5s; prediction_lifetime_seconds yields670s. A later
-   policy change needs matching native allowances. No second calculator exists.
+6. Scientific call budgets still need to match the selected configuration.
+   Source10s, generation5s and prediction90s retain their per-call limits. The
+   prediction runner now uses the SDK owner-session lifetime, so an idle warm
+   model is not killed by the former670s process deadline. This source fix is
+   not yet activated in the running provider; no live stability claim follows.
+
+7. Prose-service admission cooldown. The removed provider-local service waited
+   before Job discovery/START while a captured interpreter service backed off.
+   Installed SDK0.7.7 JobOffering has no readiness callback. Captured ProseService
+   objects still carry retry timing into each Job's interpreter, but the SDK may
+   acknowledge that Job before waiting. Do not claim the old pre-START gate or
+   rebuild a local dispatcher to reproduce it; adopting an SDK-owned readiness
+   mechanism remains deferred. Current callsite tests prove shared service
+   identity and fresh per-Job input owners, not that missing admission behavior.
+8. The removed connected-generation qualification controller is not recreated.
+   Its authored inputs and exact137-prediction/64-position historical oracle
+   remain in the current tests. Actual SDK JobService tests replace simulated
+   two-Job API sequencing. Full checkpoint execution through a new connected
+   Compose qualification lane remains separate work; neither the retained
+   packet comparison nor deterministic-model JobService test proves it.
 
 The SourceAccess filesystem-cache gate is not applicable here. runtime supplies
 JobUploads; input_preparation passes immutable bounded source_bytes through native

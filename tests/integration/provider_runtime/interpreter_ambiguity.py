@@ -16,24 +16,20 @@ import asyncio
 import hashlib
 import json
 import math
-import signal
-import tomllib
+import sys
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import create_autospec
 
-from interpreter_fragment import interpreter_fragment
-
-from nmrnet_provider.config import ConfigurationRejected, InterpreterSettings, _endpoint, read_startup_file
+from nmrnet_provider.config import ConfigurationRejected, load_provider_config
 from nmrnet_provider.geometry_protocol import require_read_options
 from nmrnet_provider.interpreter import InputInterpreter, ModelReportedInputProblem
-from nmrnet_provider.process import _diagnostics_directory, _failure_report, _publish
 from nmrnet_provider.process_reports import failure_evidence
-from nmrnet_provider.startup_capture import _authority
 from provider_core.chat import ChatEndpoint
 from provider_core.diagnostics import operator_redactor
 from provider_core.interpreter import EndpointFactory, InterpretationFailed, ModelReportedInterpretationProblem
-from provider_core.transport import HttpTransport
+from provider_core.process_signals import termination_signals
+from provider_core.transport import HttpTransport, require_unix_socket_path
 from provider_core.uploads import UploadInputRejected
 from provider_core.validation.upstream.nmr.v1.job_input import INPUT_SCHEMA, FeedInputFacts, VerifiedJobInput
 from provider_core.validation.upstream.nmr.v1.upload_response import UploadMember, UploadSet
@@ -65,53 +61,22 @@ def batch_budget(settings, *, probe):
     return {"process_seconds": seconds, "host_seconds": seconds + 20}
 
 
-def admit_selection(fragment, *, selection, key_file, ca_file=None, probe):
-    """Admit one unchanged fragment using only its individually selected grants."""
-    try:
-        table, inputs = interpreter_fragment(fragment)
-    except (UnicodeError, tomllib.TOMLDecodeError) as cause:
-        raise ConfigurationRejected("the interpreter fragment must contain valid UTF-8 TOML.", cause=cause) from None
-    except ValueError as cause:
-        # The fragment owner's remaining ValueErrors contain fixed local copy.
-        if isinstance(cause, ConfigurationRejected):
-            raise
-        raise ConfigurationRejected(str(cause), cause=cause) from None
-    try:
-        selected = json.loads(read_startup_file(selection, maximum_bytes=65536, secret=True))
-    except (UnicodeError, ValueError) as cause:
-        if isinstance(cause, ConfigurationRejected):
-            raise
-        raise ConfigurationRejected("the interpreter file-selection receipt must contain valid JSON.", cause=cause) from None
-    if inputs != selected:
-        raise ConfigurationRejected("the interpreter configuration changed after its individual file grants were selected.")
-    if (inputs["ca_file"] is None) != (ca_file is None):
-        raise ConfigurationRejected("the explicit CA grant must match the selected interpreter fragment.")
-    grants = {inputs["key_file"]: key_file}
-    if ca_file is not None:
-        grants[inputs["ca_file"]] = ca_file
+def admit_selection(configuration, *, proxy_socket, probe):
+    """Admit the sole route before reading the full provider startup configuration.
 
-    def read_grant(path, **limits):
-        return read_startup_file(grants[str(path)], **limits)
-
-    try:
-        endpoint = _endpoint(
-            {**table, "configuration_id": "selected", "request_bytes": 65536, "response_bytes": 262144, "retirement_seconds": 5},
-            read_grant,
-        )
-        settings = InterpreterSettings((endpoint,), 240)
-    except ConfigurationRejected:
-        raise
-    except OverflowError as cause:
-        raise ConfigurationRejected(
-            "configured time limits must fit the runtime's finite seconds representation.", cause=cause
-        ) from None
-    except ValueError as cause:
-        # Match the existing full configuration owner's reviewed validator boundary.
-        raise ConfigurationRejected(str(cause), cause=cause) from None
-    endpoint = settings.endpoints[0]
+    Full admission includes the signer; this probe never constructs an API
+    client or passes that credential to the selected interpreter.
+    """
+    require_unix_socket_path(proxy_socket)
+    config = load_provider_config(configuration)
+    settings = config.interpreter
+    if len(settings.endpoints) != 1:
+        raise ConfigurationRejected("the fixed interpreter probe requires exactly one selected endpoint.")
+    endpoint = replace(settings.endpoints[0], proxy_socket=proxy_socket)
+    settings = replace(settings, endpoints=(endpoint,))
     profile = {
-        "configuration_sha256": inputs["configuration_sha256"],
-        "authority": _authority(endpoint.spec.url),
+        "proxy_socket": proxy_socket,
+        "configuration_sha256": config.source_sha256,
         "endpoint": json.loads(
             ChatEndpoint(
                 endpoint.spec,
@@ -412,18 +377,14 @@ async def run_batch(settings, cases, *, output, configuration_sha256, probe):
                     {"operation": operation, "failure": failure_evidence(cause, secrets=secrets)} for operation, cause in failures
                 ]
             try:
-                _publish(output, case["id"] + ".json", _encoded(observed))
-                if cleanup is not None:
-                    _failure_report(failures, secrets=secrets, held=True)
+                (output / (case["id"] + ".json")).write_bytes(_encoded(observed))
             finally:
                 if cleanup is not None:
                     await _hold()
         if not observed["passed"]:
             break
         passed += 1
-    _publish(
-        output,
-        "result.json",
+    (output / "result.json").write_bytes(
         _encoded(
             {
                 "passed": passed == _CASE_COUNTS[probe],
@@ -440,67 +401,31 @@ async def run_batch(settings, cases, *, output, configuration_sha256, probe):
 
 
 async def _run_signalled(operation):
-    """Cancel this probe once, allowing its owned endpoint retirement to settle.
-
-    Copied from nmrnet_provider/recovery.py::_run_signalled at
-    376c97ac6681e90717e8e4258e2de81cfb275ac0, before that CLI was removed.
-    Repeated signals cannot interrupt cleanup already handling cancellation.
-    """
+    """Let SDK signals cancel once while the probe settles its endpoint."""
     task = asyncio.current_task()
-    loop = asyncio.get_running_loop()
-    previous = {number: signal.getsignal(number) for number in (signal.SIGINT, signal.SIGTERM)}
-    interrupted = False
 
     def stop():
-        nonlocal interrupted
-        if not interrupted:
-            interrupted = True
+        if not task.cancelling():
             task.cancel()
 
-    try:
-        for number in previous:
-            loop.add_signal_handler(number, stop)
+    with termination_signals(stop):
         return await operation
-    finally:
-        for number, handler in previous.items():
-            loop.remove_signal_handler(number)
-            signal.signal(number, handler)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("admit", "run"))
     parser.add_argument("--probe", choices=tuple(_CASE_COUNTS), required=True)
-    parser.add_argument("--interpreter-config", required=True, type=Path)
-    parser.add_argument("--selection", required=True, type=Path)
-    parser.add_argument("--key-file", required=True, type=Path)
-    parser.add_argument("--ca-file", type=Path)
+    parser.add_argument("--config", required=True, type=Path)
+    parser.add_argument("--proxy-socket", required=True)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--profile", type=Path)
-    parser.add_argument("--proxy-socket")
-    parser.add_argument("--cases", type=Path)
+    parser.add_argument("--cases", required=True, type=Path)
     args = parser.parse_args()
-    _diagnostics_directory(args.output)
+    args.output.mkdir(mode=0o700, parents=False, exist_ok=False)
     secrets = ()
     try:
-        settings, profile = admit_selection(
-            args.interpreter_config, selection=args.selection, key_file=args.key_file, ca_file=args.ca_file, probe=args.probe
-        )
+        settings, profile = admit_selection(args.config, proxy_socket=args.proxy_socket, probe=args.probe)
         secrets = (settings.endpoints[0].spec.api_key,)
-        if args.operation == "admit":
-            if any(value is not None for value in (args.profile, args.proxy_socket, args.cases)):
-                parser.error("admission does not accept a route, cases or earlier profile")
-            _publish(args.output, "profile.json", _encoded(profile))
-            _publish(args.output, "authority.txt", (profile["authority"] + "\n").encode("ascii"))
-            _publish(args.output, "host-seconds.txt", (str(profile["host_seconds"]) + "\n").encode("ascii"))
-            return 0
-        if args.profile is None or args.proxy_socket is None or args.cases is None:
-            parser.error("run requires its admitted profile, sole Unix proxy and fixed cases")
-        earlier = json.loads(read_startup_file(args.profile, maximum_bytes=65536))
-        if earlier != profile:
-            raise ConfigurationRejected("the admitted interpreter batch profile changed before execution.")
-        endpoint = settings.endpoints[0]
-        settings = replace(settings, endpoints=(replace(endpoint, proxy_socket=args.proxy_socket),))
+        (args.output / "profile.json").write_bytes(_encoded(profile))
 
         async def run():
             async with asyncio.timeout(profile["process_seconds"]):
@@ -514,8 +439,8 @@ def main():
 
         return asyncio.run(_run_signalled(run()))
     except (Exception, asyncio.CancelledError) as cause:
-        _failure_report((("selected-model interpreter probe", cause),), secrets=secrets, held=False)
-        raise SystemExit(1) from None
+        sys.stderr.write(json.dumps(failure_evidence(cause, secrets=secrets)) + "\n")
+        return 1
 
 
 if __name__ == "__main__":
