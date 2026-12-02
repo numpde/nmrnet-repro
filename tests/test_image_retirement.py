@@ -11,6 +11,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest import mock
 
+from make.work import allocate_run, publish_images
+
 ROOT = Path("/workspace")
 
 
@@ -27,8 +29,12 @@ class ImageRetirementTests(unittest.TestCase):
         tools.mkdir()
         for name in ("image_retirement.sh", "image_lifecycle.sh"):
             shutil.copyfile(ROOT / "tools" / name, tools / name)
+        (self.root / "make").mkdir()
+        for name in ("work.py", "images.py"):
+            shutil.copyfile(ROOT / "make" / name, self.root / "make" / name)
         (tools / "docker_client.sh").write_text("""docker_client_prepare() {
     engine=(python3 "$repository_root/tools/engine.py" "$repository_root")
+    NMRNET_DOCKER_ENDPOINT_INPUT=unix:///fixture.sock
 }
 docker_client_cleanup() { :; }
 """)
@@ -106,6 +112,44 @@ else: raise SystemExit(91)
         self.assertEqual(self.removed(), [image("f")])
         calls = [json.loads(line) for line in (self.root / "calls.jsonl").read_text().splitlines()]
         self.assertEqual([call for call in calls if call[:2] == ["image", "rm"]], [["image", "rm", "--no-prune", image("f")]])
+
+    def build_run(self, identifier, *, engine="unix:///fixture.sock", complete=False):
+        run = allocate_run(self.root, "build", {"profile": "provider", "engine": engine, "dependencies": []}, "images.json")
+        receipt = run / "inputs/build/built-image-id"
+        receipt.parent.mkdir()
+        receipt.write_text(identifier + "\n")
+        if complete:
+            publish_images(self.root, run, receipt, ["nmrnet-repro/provider:local"])
+        return receipt
+
+    def test_unfinished_builder_iid_is_protected_after_client_exit(self):
+        self.build_run(image("f"))
+        result = self.retire()
+        self.assertEqual(0, result.returncode, msg=result.stderr)
+        self.assertEqual([], self.removed())
+
+    def test_latest_selected_output_is_protected_but_superseded_history_is_not_a_pin(self):
+        self.build_run(image("f"), complete=True)
+        result = self.retire()
+        self.assertEqual(0, result.returncode, msg=result.stderr)
+        self.assertEqual([], self.removed())
+        self.build_run(image("0"), complete=True)
+        result = self.retire()
+        self.assertEqual(0, result.returncode, msg=result.stderr)
+        self.assertEqual([image("f")], self.removed())
+
+    def test_other_engine_outputs_do_not_pin_local_images(self):
+        self.build_run(image("f"), engine="unix:///other-engine.sock")
+        result = self.retire()
+        self.assertEqual(0, result.returncode, msg=result.stderr)
+        self.assertEqual([image("f")], self.removed())
+
+    def test_invalid_unfinished_iid_refuses_every_deletion(self):
+        receipt = self.build_run(image("f"))
+        receipt.write_text("not an immutable ID\n")
+        result = self.retire()
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual([], self.removed())
 
     def test_failed_inventory_and_broken_selected_recipe_remove_nothing(self):
         for fault in ("inspect", "compose", "image", "broken_selection"):

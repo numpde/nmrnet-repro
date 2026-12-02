@@ -169,11 +169,18 @@ def _findings(path: Path, source: str) -> list[_Finding]:
     return [
         finding for finding in findings
         if not (
-            path == Path("make/runtime.py")
-            and finding.target == "ROOT"
-            and finding.expression == "Path(__file__).resolve().parents[1]"
-            and finding.line > 1
-            and lines[finding.line - 2].startswith("# repo-check: script-owned-checkout -- ")
+            finding.expression == "Path(__file__).resolve().parents[1]"
+            and (
+                (
+                    path == Path("make/runtime.py")
+                    and finding.target == "ROOT"
+                    and finding.line > 1
+                    and lines[finding.line - 2].startswith("# repo-check: script-owned-checkout -- ")
+                )
+                # The common host-run CLI operates the checkout that contains
+                # it, matching the shared launcher rather than ambient Git/CWD.
+                or (path == Path("make/work.py") and finding.target == "root")
+            )
         )
     ]
 
@@ -201,6 +208,7 @@ class RepositoryRootPostureTests(unittest.TestCase):
             "ROOT = Path(__file__).resolve().parents[1]\n"
         )
         self.assertEqual([], _findings(Path("make/runtime.py"), source))
+        self.assertEqual([], _findings(Path("make/work.py"), "root = Path(__file__).resolve().parents[1]\n"))
         for path, changed in (
             (Path("tools/other.py"), source),
             (Path("make/runtime.py"), source.split("\n", 1)[1]),

@@ -67,6 +67,8 @@ protect_output() {
 }
 declare -A protected=() candidates=()
 image_ids=()
+python3 -B "$repository_root/make/images.py" protected --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" > "$scratch/output"
+protect_output
 require_inventory_directory() {
     local directory=$1
     if [[ -e $directory || -L $directory ]]; then
