@@ -16,6 +16,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.fixtures.image_outputs import publish_image
 from tools import build_unicore
 
 
@@ -214,8 +215,7 @@ class ImageLauncherTests(unittest.TestCase):
             self.assertEqual("", command.stdout)
 
     def test_import_uses_recorded_immutable_image_offline_without_mounts(self):
-        (self.root / ".work/inference").mkdir()
-        (self.root / ".work/inference/image-id").write_text("sha256:" + "b" * 64 + "\n")
+        publish_image(self.root, "worker-cpu", "sha256:" + "b" * 64, "unix:///var/run/docker.sock")
         result = self.command("import")
         self.assertEqual(0, result.returncode, msg=result.stderr)
         args = shlex.split(result.stdout)
@@ -231,8 +231,10 @@ class ImageLauncherTests(unittest.TestCase):
             self.assertIn(flag, args)
 
     def test_invalid_image_identity_is_rejected(self):
-        (self.root / ".work/inference").mkdir()
-        (self.root / ".work/inference/image-id").write_text("mutable:tag\n")
+        record = publish_image(self.root, "worker-cpu", "sha256:" + "b" * 64, "unix:///var/run/docker.sock")
+        facts = json.loads(record.read_text())
+        facts["images"][0]["id"] = "mutable:tag"
+        record.write_text(json.dumps(facts))
         result = self.command("import")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("image", result.stderr)
@@ -251,8 +253,8 @@ class ImageLauncherTests(unittest.TestCase):
                 self.assertIn("positive finite seconds", result.stderr)
 
     def test_nul_cannot_disguise_a_saved_image_identity(self):
-        (self.root / ".work/inference").mkdir()
-        (self.root / ".work/inference/image-id").write_bytes(b"sha256:" + b"b" * 64 + b"\0")
+        record = publish_image(self.root, "worker-cpu", "sha256:" + "b" * 64, "unix:///var/run/docker.sock")
+        record.write_bytes(record.read_bytes() + b"\0")
         result = self.command("import")
         self.assertEqual(2, result.returncode)
         self.assertEqual("", result.stdout)

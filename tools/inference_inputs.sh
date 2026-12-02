@@ -8,9 +8,8 @@
 source "$repository_root/tools/git_inputs.sh"
 
 inference_capture_inputs() {
-    local parent_head gitlink source_head source_root changes file digest name
+    local parent_head=$1 gitlink source_head source_root changes file digest name
     local -a authored=()
-    parent_head=$(repository_git -C "$repository_root" rev-parse --verify 'HEAD^{commit}')
     [[ "$parent_head" =~ ^[0-9a-f]{40}$ ]] \
         || { git_input_failure 'inference build inputs' 'parent HEAD is not a full commit ID.'; return 2; }
     # This committed declaration is the selection owner, not a second list

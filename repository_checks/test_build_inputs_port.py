@@ -170,7 +170,10 @@ class ImmutableBuildInputTests(unittest.TestCase):
                 msg="The builder read later worktree bytes or mode instead of the admitted snapshot.",
             )
             self.assertNotEqual(evidence["context"], str(fixture.root))
-            self.assertFalse(Path(evidence["context"]).exists())
+            retained = fixture.image_output().parent / "inputs/build/context"
+            self.assertTrue(retained.is_dir())
+            frozen = retained / "tools/wheelhouse.py"
+            self.assertEqual(expected, {"sha256": hashlib.sha256(frozen.read_bytes()).hexdigest(), "mode": frozen.stat().st_mode & 0o777})
 
     def test_ignored_python_package_output_is_excluded_from_build_context(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -187,10 +190,10 @@ class ImmutableBuildInputTests(unittest.TestCase):
             self.assertNotIn("tools/__pycache__/private.pyc", manifest)
             self.assertNotIn("NMRNetplusplus/uninmr/__pycache__/private.pyc", manifest)
 
-    def test_failed_build_preserves_image_record_and_retires_captured_inputs(self):
+    def test_failed_build_preserves_selected_output_and_captured_inputs(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = LauncherFixture(Path(directory))
-            record = fixture.root / ".work/inference/image-id"
+            record = fixture.image_output()
             before = record.read_bytes(), record.stat().st_ino
             result = fixture.run("inference_image.sh", "build", additions={"NMRNET_FAKE_BUILD_STATUS": "7"})
             self.assertEqual(7, result.returncode)
@@ -200,20 +203,23 @@ class ImmutableBuildInputTests(unittest.TestCase):
             self.assertEqual(1, len(builds), msg="The injected build failure was not reached.")
             self.assertTrue(fixture.build_evidence()["manifest"], msg="The builder did not read the required captured inputs.")
             self.assertNotEqual(Path(builds[0][-1]), fixture.root)
-            self.assertFalse(Path(builds[0][-1]).exists(), msg="Failed build retained a disposable captured context.")
-            self.assertEqual({path.name for path in record.parent.iterdir()}, {"image-id"})
+            self.assertTrue(Path(fixture.build_evidence()["context"]).is_dir())
+            self.assertEqual(fixture.image_output(), record)
+            self.assertEqual(1, len(list((fixture.root / "tmp").glob("*.in-progress"))))
 
     def test_preflight_cancellation_does_not_dispatch_build_or_replace_record(self):
         for status in (130, 143):
             with self.subTest(status=status), tempfile.TemporaryDirectory() as directory:
                 fixture = LauncherFixture(Path(directory))
-                record = fixture.root / ".work/inference/image-id"
+                record = fixture.image_output()
                 before = record.read_bytes(), record.stat().st_ino
                 result = fixture.run("inference_image.sh", "build", additions={"NMRNET_FAKE_GIT_STATUS": str(status)})
                 self.assertEqual(result.returncode, status)
                 self.assertEqual("", result.stdout)
                 self.assertFalse(fixture.calls())
                 self.assertEqual((record.read_bytes(), record.stat().st_ino), before)
+                self.assertEqual(record, fixture.image_output())
+                self.assertEqual([], list((fixture.root / "tmp").glob("*.in-progress")))
 
     def test_import_admits_one_observed_exact_local_image_identity(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -248,8 +254,10 @@ class ImmutableBuildInputTests(unittest.TestCase):
         for identity in ("mutable:tag", "sha256:" + "b" * 64 + "\nsha256:" + "c" * 64, "sha256:" + "B" * 64, ""):
             with self.subTest(identity=identity), tempfile.TemporaryDirectory() as directory:
                 fixture = LauncherFixture(Path(directory))
-                record = fixture.root / ".work/inference/image-id"
-                record.write_text(identity)
+                record = fixture.image_output()
+                facts = json.loads(record.read_text())
+                facts["images"][0]["id"] = identity
+                record.write_text(json.dumps(facts))
                 before = record.read_bytes(), record.stat().st_ino
                 result = fixture.run("inference_image.sh", "import")
                 self.assertNotEqual(result.returncode, 0)
@@ -273,7 +281,7 @@ class ImmutableBuildInputTests(unittest.TestCase):
         for identity in ("mutable:tag", "sha256:" + "b" * 64 + "\nsha256:" + "c" * 64, "x" * (1024 * 1024 + 1)):
             with self.subTest(identity_size=len(identity)), tempfile.TemporaryDirectory() as directory:
                 fixture = LauncherFixture(Path(directory))
-                record = fixture.root / ".work/inference/image-id"
+                record = fixture.image_output()
                 before = record.read_bytes(), record.stat().st_ino
                 # silent-defaults: allow-contract -- The oversized-identity row supplies its byte count without embedding that payload in the environment; smaller malformed identities are supplied literally; proof=repository_checks/test_build_inputs_port.py::ImmutableBuildInputTests.test_malformed_or_multiple_build_identities_preserve_the_predecessor
                 additions = (
@@ -284,7 +292,8 @@ class ImmutableBuildInputTests(unittest.TestCase):
                 result = fixture.run("inference_image.sh", "build", additions=additions)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual((record.read_bytes(), record.stat().st_ino), before)
-                self.assertEqual({path.name for path in record.parent.iterdir()}, {"image-id"})
+                self.assertEqual(fixture.image_output(), record)
+                self.assertTrue(Path(fixture.build_evidence()["context"]).is_dir())
 
     def test_dirty_authored_input_is_rejected_before_engine_effects(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -305,7 +314,9 @@ class ImmutableBuildInputTests(unittest.TestCase):
                 fixture.root.resolve(),
                 msg="A verified build must consume captured immutable inputs, not mutable checkout bytes.",
             )
-            self.assertFalse(Path(builds[0][-1]).exists(), msg="Captured context was not retired after the owned build finished.")
+            retained = fixture.image_output().parent / "inputs/build/context"
+            self.assertTrue(retained.is_dir(), msg="The admitted build inputs were not retained with their actual output.")
+            self.assertNotEqual(retained.resolve(), fixture.root.resolve())
 
     def test_inference_build_and_import_are_offline_without_secret_device_grants(self):
         with tempfile.TemporaryDirectory() as directory:

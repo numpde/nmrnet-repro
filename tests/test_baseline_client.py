@@ -263,7 +263,7 @@ class BaselineClientTests(unittest.TestCase):
         for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
             with self.subTest(signal=signum):
                 self.setUp()
-                record = self.root / ".work/inference/image-id"
+                record = self.image_record
                 before = record.read_bytes(), record.stat().st_ino
                 command, environment = self.command("run", {"BASELINE_MUTATION": "wrong-id"})
                 read_fd, write_fd = os.pipe()

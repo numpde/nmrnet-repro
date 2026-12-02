@@ -1,5 +1,6 @@
 """The preparation launcher grants offline reads and one dedicated output mount."""
 
+import json
 import os
 import re
 import shutil
@@ -9,6 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+from tests.fixtures.image_outputs import publish_image
 
 
 def decode_command(text):
@@ -52,8 +55,9 @@ class BaselineLauncherTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
-        for name in ("tools", "artifacts", "requirements", ".work/inference", ".work/prepared/data", ".work/prepared/weight"):
+        for name in ("tools", "artifacts", "requirements", ".work/prepared/data", ".work/prepared/weight"):
             (self.root / name).mkdir(parents=True, exist_ok=True)
+        (self.root / "tools/image_lifecycle.sh").write_bytes(Path("tools/image_lifecycle.sh").read_bytes())
         (self.root / "tools/baseline.sh").write_bytes(Path("tools/baseline.sh").read_bytes())
         (self.root / "tools/inference_native.sh").write_bytes(Path("tools/inference_native.sh").read_bytes())
         (self.root / "tools/docker_client.sh").write_bytes(Path("tools/docker_client.sh").read_bytes())
@@ -74,7 +78,7 @@ class BaselineLauncherTests(unittest.TestCase):
             "requirements/unicore-source.json",
         ):
             (self.root / name).write_text("{}")
-        (self.root / ".work/inference/image-id").write_text("sha256:" + "a" * 64 + "\n")
+        self.image_record = publish_image(self.root, "worker-cpu", "sha256:" + "a" * 64, "unix:///var/run/docker.sock")
         self.repository_revision = "d" * 40
         (self.root / "git-bin").mkdir()
         (self.root / "git-bin/git").symlink_to(Path(__file__).resolve().parent / "fixtures/git_metadata.sh")
@@ -183,16 +187,20 @@ class BaselineLauncherTests(unittest.TestCase):
         assert_image_admission(self, decode_command(self.command().stdout), "tools.baseline_prepare")
 
     def test_missing_and_mutable_image_identity_reject_before_engine_access(self):
-        image = self.root / ".work/inference/image-id"
+        image = self.image_record
+        facts = json.loads(image.read_text())
         image.unlink()
         self.assertNotEqual(self.command().returncode, 0)
-        image.write_text("mutable:tag\n")
+        facts["images"][0]["id"] = "mutable:tag"
+        image.write_text(json.dumps(facts))
+        malformed = image.read_bytes(), image.stat().st_ino
         self.assertNotEqual(self.command().returncode, 0)
+        self.assertEqual(malformed, (image.read_bytes(), image.stat().st_ino))
 
     def test_symlinked_input_or_output_parent_rejects(self):
         for name in (
             "artifacts/data.selection.json",
-            ".work/inference/image-id",
+            self.image_record.relative_to(self.root).as_posix(),
             ".work/prepared/data/provenance.json",
             ".work/prepared/data",
             ".work/baseline",

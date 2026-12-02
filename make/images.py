@@ -55,6 +55,6 @@ if __name__ == "__main__":
                 print(identity)
         elif options.action == "iid":
             print(read_image_id(options.receipt))
-    except (ValueError, LookupError) as error:
+    except (OSError, TypeError, ValueError, LookupError) as error:
         sys.stderr.write(f"Cannot read retained image output: {error}\n")
         raise SystemExit(2) from error

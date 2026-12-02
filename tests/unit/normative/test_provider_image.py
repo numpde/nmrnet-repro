@@ -78,10 +78,6 @@ class ProviderImageCommandTests(unittest.TestCase):
             self.assertEqual(0, second.returncode, msg=second.stderr)
             self.assertEqual((before / "inputs").read_bytes(), (after / "inputs").read_bytes())
 
-    def test_build_target_uses_existing_offline_launcher(self):
-        makefile = Path("Makefile").read_text()
-        self.assertRegex(makefile, r"(?m)^provider/image/build:\n\tbash tools/container\.sh \$@$")
-
     def test_build_receives_only_frozen_contexts_and_never_pulls(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

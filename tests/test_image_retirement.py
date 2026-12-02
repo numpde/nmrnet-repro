@@ -75,12 +75,10 @@ elif args[:2]==["image","rm"]:
     (root/"state.json").write_text(json.dumps(state))
 else: raise SystemExit(91)
 """)
-        for role, letter in (("provider", "a"), ("preparation", "b"), ("inference", "c"), ("checker", "9")):
-            path = self.root / ".work" / role
-            path.mkdir(parents=True)
-            (path / "image-id").write_text(image(letter) + "\n")
         self.build_run(image("a"), complete=True)
         self.build_run(image("b"), profile="geometry", complete=True)
+        self.build_run(image("c"), profile="worker-cpu", complete=True)
+        self.build_run(image("9"), profile="checker", complete=True)
         self.deployment = self.root / "secrets/deployments/stopped"
         bundle = self.deployment / "bundles/generation-selected"
         bundle.mkdir(parents=True)

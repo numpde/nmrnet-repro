@@ -18,13 +18,20 @@ configured local Unix-socket contexts; unattended commands fail without a
 selection. The selected socket stays fixed for the whole operation. Run
 `make help` for maintained commands.
 
-Provider and geometry image builds retain their captured inputs, private build
+Use `make build PROFILE=provider` to select the existing offline builder, wheel
+cache and local Docker context. Other profiles are `geometry`, `worker-cpu` and
+`checker`. Omitted inputs
+are offered on the terminal; profile suggestions use recent successful outputs.
+Image builds retain their captured inputs, private build
 log and verified image output under `tmp/<UTC>_build/`. Selection uses the latest
 successful build for the selected profile and engine. The old
 `.work/provider/image-id` and `.work/preparation/image-id` files are neither
 updated nor used as fallbacks.
 Before stopping a provider, `up` checks that Compose resolves to that selected
 immutable image.
+`make tmp/clean` expires unprotected completed output; `make tmp/timer/install`
+installs the daily cleanup timer. Unfinished runs and selected dependencies stay
+protected. Scientific model payloads are not disposable run output.
 
 ### Named deployment workflow
 

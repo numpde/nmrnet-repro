@@ -366,13 +366,14 @@ class EngineMetadataFixtureTests(unittest.TestCase):
             fixture = LauncherFixture(Path(directory))
             identity = "sha256:" + "b" * 64
             self.assertEqual(identity, fixture.environment["NMRNET_FAKE_BUILD_RESULT"])
-            capture = fixture.root / ".work/inference/.build.metadata/context"
+            capture = fixture.root / "build/context"
             capture.mkdir(parents=True)
             stream = io.BytesIO()
             with tarfile.open(fileobj=stream, mode="w"):
                 pass
             payload = stream.getvalue()
-            arguments = ["build", "--file", "containers/inference/Dockerfile", "-"]
+            receipt = capture.parent / "built-image-id"
+            arguments = ["build", "--iidfile", str(receipt), "--file", "containers/inference/Dockerfile", "-"]
 
             def build(additions):
                 return subprocess.run(
@@ -398,6 +399,7 @@ class EngineMetadataFixtureTests(unittest.TestCase):
                     result = build(additions)
                     self.assertEqual(status, result.returncode, msg=result.stderr)
                     self.assertEqual((expected + "\n").encode(), result.stdout)
+                    self.assertEqual((expected + "\n").encode(), receipt.read_bytes())
                     self.assertEqual(b"", result.stderr)
             del fixture.environment["NMRNET_FAKE_BUILD_RESULT"]
             evidence = fixture.root / "build-evidence.json"

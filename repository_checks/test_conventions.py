@@ -107,7 +107,7 @@ class RepositoryConventionTests(unittest.TestCase):
         self.assertTrue(targets, msg="Makefile target inventory is empty")
         for name in targets:
             # These shared runtime verbs are the same operator surface in the other providers.
-            if name not in ("test", "help", "up", "down", "config", "status", "logs"):
+            if name not in ("test", "help", "build", "up", "down", "config", "status", "logs"):
                 self.assertRegex(name, r"^[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)+$")
         self.assertTrue({"test/unit", "test/repository"} <= targets.keys())
         self.assertTrue({"test/unit", "test/repository"} <= set(targets["test"]))

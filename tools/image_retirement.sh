@@ -76,19 +76,6 @@ require_inventory_directory() {
             || refuse "cannot read and search the inventory directory $directory; retain existing images."
     fi
 }
-require_inventory_directory "$repository_root/.work"
-for role in inference checker; do
-    require_inventory_directory "$repository_root/.work/$role"
-    record=$repository_root/.work/$role/image-id
-    if [[ -e $record || -L $record ]]; then
-        [[ -f $record && ! -L $record && ! -L $repository_root/.work && ! -L $repository_root/.work/$role ]] \
-            || refuse 'a prepared image record is not a regular file in its original directory.'
-        identifier=$(< "$record")
-        [[ $identifier =~ ^sha256:[0-9a-f]{64}$ ]] && cmp -s -- "$record" <(printf '%s\n' "$identifier") \
-            || refuse 'a prepared image record is malformed; keep existing images and rebuild its owner.'
-        protected["$identifier"]=1
-    fi
-done
 for directory in "$repository_root/secrets" "$repository_root/secrets/deployments"; do
     require_inventory_directory "$directory"
 done

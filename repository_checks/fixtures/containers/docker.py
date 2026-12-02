@@ -156,13 +156,7 @@ if command == "build":
     if arguments[-1] != "-" or dockerfile not in captures_by_dockerfile:
         sys.stderr.write("unexpected fake docker invocation: expected a streamed image context\n")
         raise SystemExit(97)
-    if "--iidfile" in arguments:
-        capture = Path(arguments[arguments.index("--iidfile") + 1]).parent
-    else:
-        captures = list((Path(os.environ["NMRNET_FIXTURE_ROOT"]) / ".work" / captures_by_dockerfile[dockerfile]).glob(".build.*"))
-        if len(captures) != 1:
-            raise SystemExit(97)
-        capture = captures[0]
+    capture = Path(arguments[arguments.index("--iidfile") + 1]).parent
     context = capture / "context"
     mutation = os.environ.get("NMRNET_FAKE_MUTATE_INPUT")
     if mutation:

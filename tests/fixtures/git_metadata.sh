@@ -13,7 +13,7 @@ shift 6
 case "$repository" in
     "$NMRNET_TEST_GIT_REPOSITORY")
         case "$*" in
-            'rev-parse --verify HEAD')
+            'rev-parse --verify HEAD'|'rev-parse --verify HEAD^{commit}')
                 [[ $# == 3 ]] || exit 97
                 printf '%s\n' "$NMRNET_TEST_GIT_PARENT_HEAD" ;;
             'ls-files --stage -- NMRNetplusplus')

@@ -35,7 +35,7 @@ Ordinary builds use local inputs with networking disabled; they do not pull miss
 Prepare it explicitly after provisioning that base image:</p>
 <pre><code class="language-sh">make checks/dependencies/download WHEELHOUSE=/absolute/cache/root NETWORK_INTERFACE=YOUR_SETUP_INTERFACE SHARED_RUNTIME_IMAGE=sha256:YOUR_SHARED_IMAGE
 make checks/dependencies/check WHEELHOUSE=/absolute/cache/root
-make checks/image/build WHEELHOUSE=/absolute/cache/root
+make build PROFILE=checker WHEELHOUSE=/absolute/cache/root
 </code></pre>
 <p>The <a href="https://github.com/numpde/nmrnet-repro/blob/main/requirements/checker-dependencies.json">dependency declaration</a> and
 <a href="https://github.com/numpde/nmrnet-repro/blob/main/requirements/checker-advisories.json">advisory record</a> identify the exact
@@ -73,7 +73,7 @@ and its <a href="https://github.com/numpde/magnet-deploy/blob/0619d9ffd92a432675
 The explicit Python-base bootstrap uses Docker daemon routing, as described above.</p>
 <p>Use the checked-in dependency lock:</p>
 <pre><code class="language-sh">make packages/wheelhouse WHEELHOUSE=/absolute/cache/root NETWORK_INTERFACE=YOUR_SETUP_INTERFACE SHARED_RUNTIME_IMAGE=sha256:YOUR_SHARED_IMAGE
-make packages/image WHEELHOUSE=/absolute/cache/root
+make build PROFILE=worker-cpu WHEELHOUSE=/absolute/cache/root
 make packages/import
 </code></pre>
 <p>The wheelhouse workflow applies across repositories: each project supplies its
@@ -93,7 +93,7 @@ Both the prompt and <code>WHEELHOUSE=</code> accept absolute or relative paths,
 including <code>./</code>, <code>../</code> and trailing slashes. Relative paths
 are resolved once from Make's working directory (after any <code>-C</code> option)
 into the absolute path used internally. For example,
-<code>make packages/image WHEELHOUSE=../shared-wheels</code> uses a cache beside
+<code>make build PROFILE=worker-cpu WHEELHOUSE=../shared-wheels</code> uses a cache beside
 the checkout. This follows
 <a href="https://www.gnu.org/software/make/manual/html_node/Recursion.html">GNU Make's working-directory semantics</a>;
 <a href="https://www.gnu.org/software/coreutils/manual/html_node/realpath-invocation.html">GNU realpath</a>
@@ -172,7 +172,7 @@ offline in a temporary Python environment. It checks the complete installed
 package list and native extension origins; it does not read molecular files or
 generate conformers. This lane requires the Debian Python base listed above.</p>
 <p>Build and check the RDKit image before testing native molecular readers:</p>
-<pre><code class="language-sh">make geometry/image/build
+<pre><code class="language-sh">make build PROFILE=geometry
 make test/integration/rdkit-worker
 </code></pre>
 <p>The build copies committed image inputs and only the compatible, hash-locked wheels it selects, verifies

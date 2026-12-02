@@ -13,6 +13,8 @@ import unittest
 from pathlib import Path
 
 from tests.unit.wheel_pool_fixtures import locked, wheel
+from tests.fixtures.image_outputs import image_output, publish_image
+from make.work import NoRetainedOutput
 
 from repository_checks.fixtures.containers.fixture import LauncherFixture
 from repository_checks.quality.sources import ROOT
@@ -86,7 +88,7 @@ class GeometryImageTests(unittest.TestCase):
         self.assertFalse((self.root / ".work/preparation").exists())
         result = self.fixture.run("container.sh", "geometry/image/build")
         self.assertEqual(0, result.returncode, msg=result.stderr)
-        (run,) = self.root.glob("tmp/*_build")
+        run = image_output(self.root, "geometry", self.fixture.environment["NMRNET_DOCKER_ENDPOINT_INPUT"]).parent
         self.assertEqual(
             [{"id": "sha256:" + "b" * 64, "tag": "nmrnet-repro/geometry:local"}],
             json.loads((run / "images.json").read_text())["images"],
@@ -114,17 +116,16 @@ class GeometryImageTests(unittest.TestCase):
         self.assertEqual(2, result.returncode)
         self.assertEqual([], self.fixture.calls())
         self.assertFalse((self.root / ".work/preparation/image-id").exists())
-        self.assertEqual([], list(self.root.glob("tmp/*_build/images.json")))
+        with self.assertRaises(NoRetainedOutput):
+            image_output(self.root, "geometry", self.fixture.environment["NMRNET_DOCKER_ENDPOINT_INPUT"])
 
     def test_build_failure_preserves_previous_record_and_failure_evidence(self):
-        record = self.root / ".work/preparation/image-id"
-        record.parent.mkdir()
-        previous = "sha256:" + "c" * 64 + "\n"
-        record.write_text(previous)
+        record = publish_image(self.root, "geometry", "sha256:" + "c" * 64, self.fixture.environment["NMRNET_DOCKER_ENDPOINT_INPUT"])
+        previous = record.read_bytes()
         result = self.fixture.run("container.sh", "geometry/image/build", additions={"NMRNET_FAKE_BUILD_STATUS": "37"})
         self.assertEqual(37, result.returncode)
-        self.assertEqual(previous, record.read_text())
-        self.assertEqual([], list(self.root.glob("tmp/*_build/images.json")))
+        self.assertEqual(previous, record.read_bytes())
+        self.assertEqual(record, image_output(self.root, "geometry", self.fixture.environment["NMRNET_DOCKER_ENDPOINT_INPUT"]))
         self.assertIn("RDKit image build", result.stderr)
 
     def test_changed_committed_inputs_reject_previous_image_before_worker_launch(self):

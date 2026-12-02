@@ -102,10 +102,10 @@ trap baseline_exit EXIT
 trap 'baseline_interrupt 129' HUP
 trap 'baseline_interrupt 130' INT
 trap 'baseline_interrupt 143' TERM
-directories=(tools artifacts requirements .work .work/inference)
+directories=(tools artifacts requirements .work)
 tool_sources=(tools/container_guard.py tools/artifacts.py tools/baseline_prepare.py)
 declarations=(release.json)
-inputs=(.work/inference/image-id requirements/inference.lock requirements/unicore-source.json)
+inputs=(requirements/inference.lock requirements/unicore-source.json)
 if [[ "$action" == prepare ]]; then
     directories+=(.work/prepared .work/prepared/data .work/prepared/weight)
     declarations+=(data.selection.json weight.selection.json)
@@ -171,16 +171,9 @@ for name in "${inputs[@]}"; do
         exit 2
     fi
 done
-image_record="$repository_root/.work/inference/image-id"
-# Admit bytes before using a shell value: Bash strips NULs and trailing LFs.
-# The record format follows tools/inference_image.sh's immutable ID receipt.
-if [[ "$(stat -c '%s' -- "$image_record")" != 72 ]] \
-    || ! IFS= read -r image_id < "$image_record" \
-    || [[ ! "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]] \
-    || ! cmp -s -- "$image_record" <(printf '%s\n' "$image_id"); then
-    printf 'Cannot %s baseline: image-id does not contain an immutable image ID.\n' "$action" >&2
-    exit 2
-fi
+source "$repository_root/tools/image_lifecycle.sh"
+image_lifecycle_lock shared
+image_id=$(python3 -B "$repository_root/make/images.py" selected --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --profile worker-cpu)
 if [[ "$action" != *parity && ( -e "$output_parent/$output_name" || -L "$output_parent/$output_name" ) ]]; then
     printf 'Cannot %s baseline: output %s already exists; the existing result is preserved.\n' "$action" "$output_name" >&2
     exit 2

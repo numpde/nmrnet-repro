@@ -81,9 +81,10 @@ class GitMetadataTests(unittest.TestCase):
             environment = fixture.environment | self.host_environment
             # silent-defaults: allow-pop-default -- Remove any inherited exported Git function before observing provenance through the real executable; proof=repository_checks/test_git_metadata.py::GitMetadataTests.test_baseline_reads_selected_head_and_index_under_ambient_poison
             environment.pop("BASH_FUNC_git%%", None)
-            record = fixture.root / ".work/inference/image-id"
+            record = fixture.image_record
             before = record.read_bytes(), record.stat().st_ino
             outputs = []
+            runs_before = set((fixture.root / "tmp").iterdir())
             for poison in (
                 {},
                 {"GIT_DIR": str(foreign / ".git")},
@@ -110,7 +111,7 @@ class GitMetadataTests(unittest.TestCase):
                     self.assertEqual(selected, arguments[arguments.index("--repository-revision") + 1])
                     self.assertEqual("b" * 40, arguments[arguments.index("--upstream-revision") + 1])
                     self.assertEqual(before, (record.read_bytes(), record.stat().st_ino))
-                    self.assertFalse((fixture.root / ".work/baseline/runs").exists())
+                    self.assertEqual(set((fixture.root / "tmp").iterdir()), runs_before)
                     outputs.append(result.stdout)
             self.assertEqual(5, len(outputs))
             self.assertEqual([outputs[0]] * len(outputs), outputs)
@@ -162,7 +163,7 @@ class GitMetadataTests(unittest.TestCase):
                 self.assertEqual("", result.stderr)
                 arguments = shlex.split(result.stdout.splitlines()[-1])
                 self.assertIn("NMRNET_REVISION=" + revision, arguments)
-                self.assertFalse((fixture.root / ".work/inference").exists())
+                self.assertFalse((fixture.root / "tmp").exists())
                 outputs.append(result.stdout)
         self.assertEqual(5, len(outputs))
         self.assertEqual([outputs[0]] * len(outputs), outputs)

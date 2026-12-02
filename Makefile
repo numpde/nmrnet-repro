@@ -32,8 +32,7 @@ test/unit/smiles-worker:
 .PHONY: test/integration/provider-core
 
 .PHONY: test/integration/rdkit-runtime
-.PHONY: geometry/image/build
-.PHONY: provider/image/build
+.PHONY: build tmp/clean tmp/timer/install
 .PHONY: test/unit/provider/image test/integration/provider-runtime
 .PHONY: test/integration/rdkit-worker
 .PHONY: test/integration/mol-reader
@@ -59,14 +58,6 @@ test/integration/mol-reader:
 
 test/integration/rdkit-worker:
 	bash tools/container.sh $@
-
-geometry/image/build:
-	bash tools/container.sh $@
-	@bash tools/image_retirement.sh || { status=$$?; printf 'Image build succeeded; retirement is incomplete (status %s). Retry make packages/images/retire.\n' "$$status" >&2; }
-
-provider/image/build:
-	bash tools/container.sh $@
-	@bash tools/image_retirement.sh || { status=$$?; printf 'Image build succeeded; retirement is incomplete (status %s). Retry make packages/images/retire.\n' "$$status" >&2; }
 
 test/unit/provider/image test/integration/provider-runtime:
 	bash tools/container.sh $@
@@ -215,9 +206,9 @@ test/repository/wheelhouse:
 test/repository/provider:
 	bash tools/container.sh $@
 .PHONY: packages/preparation/wheelhouse packages/preparation/wheelhouse/check
-.PHONY: packages/image packages/import baseline/prepare baseline/run prediction/tensor-parity
+.PHONY: packages/import baseline/prepare baseline/run prediction/tensor-parity
 .PHONY: prediction/model-parity prediction/qualify test/unit/baseline-model
-.PHONY: checks/dependencies/download checks/dependencies/check checks/image/build
+.PHONY: checks/dependencies/download checks/dependencies/check
 
 # GNU Make exports command-line variables to recipes by default. Keep the public
 # selector names out of recipe environments and pass their literal command-line
@@ -227,7 +218,7 @@ test/repository/provider:
 # https://github.com/numpde/magnet-deploy/blob/2d4ee50b0359e71900fce9289ea01f46d0f41249/Makefile#L74-L78
 # https://github.com/numpde/magnet-deploy/blob/2d4ee50b0359e71900fce9289ea01f46d0f41249/repository_checks/check-g01-release-inputs.sh#L48-L49
 unexport ARCHIVE STAGE NETWORK_INTERFACE LABEL_ATOL ATOL RTOL RUN_ID INPUT
-unexport WHEELHOUSE
+unexport WHEELHOUSE PROFILE
 unexport RESUME_STAGE
 override export NMRNET_CHECKER_RESUME_STAGE_INPUT := $(if $(filter command line,$(origin RESUME_STAGE)),$(value RESUME_STAGE))
 override export NMRNET_CHECKER_RESUME_STAGE_INPUT_ORIGIN := $(origin RESUME_STAGE)
@@ -237,7 +228,12 @@ unexport LOG_LEVEL
 unexport DOCKER_CONTEXT NMRNET_DOCKER_CONTEXT_INPUT NMRNET_DOCKER_CONTEXT_INPUT_ORIGIN NMRNET_DOCKER_ENDPOINT_INPUT
 override export NMRNET_DOCKER_CONTEXT_INPUT := $(if $(filter command line,$(origin DOCKER_CONTEXT)),$(value DOCKER_CONTEXT))
 override export NMRNET_DOCKER_CONTEXT_INPUT_ORIGIN := $(origin DOCKER_CONTEXT)
-ifneq ($(filter-out help up down config status logs provider-tools/verify-checked-in-source-hashes provider-tools/update-checked-in-source-from-pinned-release provider-tools/import-checked-in-source,$(MAKECMDGOALS)),)
+ifneq ($(filter build,$(MAKECMDGOALS)),)
+ifneq ($(filter-out build help,$(MAKECMDGOALS)),)
+$(error Run build separately from other goals so one selector owns its Docker endpoint)
+endif
+endif
+ifneq ($(filter-out help build tmp/clean tmp/timer/install up down config status logs provider-tools/verify-checked-in-source-hashes provider-tools/update-checked-in-source-from-pinned-release provider-tools/import-checked-in-source,$(MAKECMDGOALS)),)
 # Resolve once in the Make process so every recipe, nested launcher and cleanup
 # in this invocation inherits the same context endpoint snapshot.
 make_shell_quote = '$(subst ','\'',$(1))'
@@ -250,9 +246,11 @@ override export NMRNET_DOCKER_CONTEXT_INPUT := $(word 1,$(subst |, ,$(NMRNET_DOC
 override export NMRNET_DOCKER_ENDPOINT_INPUT := $(word 2,$(subst |, ,$(NMRNET_DOCKER_SELECTION)))
 endif
 unexport DEPLOYMENT
-override export REPRO_EXPLICIT_INPUTS := $(foreach name,DOCKER_CONTEXT DEPLOYMENT,$(if $(filter command line,$(origin $(name))),$(name)))
+override export REPRO_EXPLICIT_INPUTS := $(foreach name,DOCKER_CONTEXT DEPLOYMENT PROFILE WHEELHOUSE,$(if $(filter command line,$(origin $(name))),$(name)))
 override export REPRO_DOCKER_CONTEXT := $(value DOCKER_CONTEXT)
 override export REPRO_DEPLOYMENT := $(value DEPLOYMENT)
+override export REPRO_PROFILE := $(value PROFILE)
+override export REPRO_WHEELHOUSE := $(value WHEELHOUSE)
 unexport RETAIN_PRIOR
 override export NMRNET_RETAIN_PRIOR_INPUT := $(if $(filter command line,$(origin RETAIN_PRIOR)),$(value RETAIN_PRIOR))
 unexport SHARED_SETTINGS SHARED_RUNTIME_IMAGE PROVIDER_TOOLS
@@ -327,8 +325,8 @@ help:
 		'make test/unit/smiles-worker            Check typed conformer results and private failure classification offline.' \
 		'make test/integration/native-smiles-worker Check real RDKit generation across the private process channel offline.' \
 		'make test/integration/rdkit-runtime     Check locked RDKit dependencies and native imports in an isolated offline environment.' \
-		'make geometry/image/build              Build the offline RDKit runtime for molecular readers and conformer generation.' \
-		'make provider/image/build              Build the offline installed provider controller; no runtime installation.' \
+        'make build PROFILE=geometry             Build the offline RDKit runtime for molecular readers and conformer generation.' \
+		'make build PROFILE=provider             Build the offline installed provider controller; no runtime installation.' \
 		'make test/repository/provider          Check consumer source, consumer launcher grants, Make inventory and import conventions.' \
 		'make provider/prepare                   Acquire dependencies/models and build images; choose cache and interface once.' \
 		'make config DEPLOYMENT=<name> DOCKER_CONTEXT=<local-context> Render the selected checked-in Compose deployment.' \
@@ -392,7 +390,7 @@ help:
 		'make test/probe                        Check contained output ownership.' \
 		'make checks/dependencies/download WHEELHOUSE=PATH NETWORK_INTERFACE=YOUR_INTERFACE  Acquire reviewed checker dependencies.' \
 		'make checks/dependencies/check WHEELHOUSE=PATH  Verify checker dependencies offline.' \
-		'make checks/image/build WHEELHOUSE=PATH  Build and record the offline repository checker image.' \
+		'make build PROFILE=checker WHEELHOUSE=PATH  Build and record the offline repository checker image.' \
 		'make packages/base-images/python/download Download the pinned Debian Python worker base into local Docker using Docker default routing.' \
 		'make packages/lock/stage NETWORK_INTERFACE=YOUR_INTERFACE  Resolve a lock and advisory report for review.' \
 		'make packages/lock/apply STAGE=lock.ID  Apply the reviewed stage offline.' \
@@ -402,7 +400,10 @@ help:
 		'make packages/wheelhouse/check         Verify the retained wheelhouse offline.' \
 		'make packages/preparation/wheelhouse NETWORK_INTERFACE=YOUR_INTERFACE  Acquire locked preparation wheels.' \
 		'make packages/preparation/wheelhouse/check  Verify preparation wheels offline.' \
-		'make packages/image                    Build the contained inference image from verified inputs.' \
+		'make build PROFILE=worker-cpu           Build the contained inference image from verified inputs.' \
+		'make build PROFILE=provider             Build the offline API provider image.' \
+		'make tmp/clean                          Remove expired unprotected run output; preserve unfinished and selected runs.' \
+		'make tmp/timer/install                  Install the daily user cleanup timer for this checkout.' \
 		'make packages/import                   Check inference imports in the recorded image.' \
 		'make weights/download ARCHIVE=weight.zip NETWORK_INTERFACE=YOUR_INTERFACE  Acquire one declared archive.' \
 		'make weights/check ARCHIVE=weight.zip   Verify one retained complete archive.' \
@@ -440,6 +441,26 @@ up down config status logs:
 	@source make/operator.sh; \
 	deployment=$$(choose DEPLOYMENT '$(notdir $(patsubst %/,%,$(wildcard deployments/*/)))'); \
 	select_docker; python3 -B make/runtime.py "$@" --host "$$docker_host" --deployment "$$deployment"
+
+build:
+	@source make/operator.sh; \
+	profile=$$(choose PROFILE 'provider geometry worker-cpu checker'); \
+	pool=$$(choose WHEELHOUSE); select_docker; \
+	export NMRNET_DOCKER_CONTEXT_INPUT="$$docker_context" NMRNET_DOCKER_CONTEXT_INPUT_ORIGIN='command line' NMRNET_DOCKER_ENDPOINT_INPUT="$$docker_host"; \
+	export NMRNET_WHEELHOUSE_INPUT="$$pool" NMRNET_WHEELHOUSE_INPUT_ORIGIN='command line'; \
+	case $$profile in \
+	provider|geometry) bash tools/container.sh "$$profile/image/build" ;; \
+	worker-cpu) bash tools/inference_image.sh build ;; \
+	checker) bash tools/checker.sh build ;; \
+	*) printf 'Cannot build: no build owner is assigned to profile %s.\n' "$$profile" >&2; exit 2 ;; \
+	esac; \
+	bash tools/image_retirement.sh || { status=$$?; printf 'Image build succeeded; retirement is incomplete (status %s). Retry make packages/images/retire.\n' "$$status" >&2; }
+
+tmp/clean:
+	@python3 -B make/work.py clean
+
+tmp/timer/install:
+	@python3 -B make/work.py timer-install
 
 test/unit/provider/host:
 	bash tools/container.sh $@
@@ -491,10 +512,6 @@ checks/dependencies/download:
 checks/dependencies/check:
 	bash tools/checker.sh check
 
-checks/image/build:
-	bash tools/checker.sh build
-	@bash tools/image_retirement.sh || { status=$$?; printf 'Image build succeeded; retirement is incomplete (status %s). Retry make packages/images/retire.\n' "$$status" >&2; }
-
 weights/download:
 	bash tools/container.sh download
 
@@ -530,10 +547,6 @@ packages/preparation/wheelhouse:
 
 packages/preparation/wheelhouse/check:
 	bash tools/wheelhouse.sh check preparation
-
-packages/image:
-	bash tools/inference_image.sh build
-	@bash tools/image_retirement.sh || { status=$$?; printf 'Image build succeeded; retirement is incomplete (status %s). Retry make packages/images/retire.\n' "$$status" >&2; }
 
 packages/import:
 	bash tools/inference_image.sh import

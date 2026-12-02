@@ -106,18 +106,6 @@ class InferenceClientConfigTests(unittest.TestCase):
             self.assertEqual("/tmp/nmrnet-docker-client.PRINT/config", arguments[arguments.index("--config") + 1])
             self.assertEqual([], fixture.calls())
 
-    def test_unpublished_image_record_is_removed_after_publication_failure(self):
-        with tempfile.TemporaryDirectory() as directory:
-            fixture = LauncherFixture(Path(directory))
-            environment, caller_paths = self.caller_configuration(fixture.root)
-            record = fixture.root / ".work/inference/image-id"
-            before = record.read_bytes(), record.stat().st_ino
-            failing_publication = '() { case "$*" in */image-id.*) return 11;; *) command mv "$@";; esac; }'
-            result = fixture.run("inference_image.sh", "build", additions=environment | {"BASH_FUNC_mv%%": failing_publication})
-            self.assertEqual(11, result.returncode, msg=result.stderr)
-            self.assertEqual(before, (record.read_bytes(), record.stat().st_ino))
-            self.assertEqual({"image-id"}, {path.name for path in record.parent.iterdir()})
-            self.assert_owned_configuration(fixture, caller_paths)
 
     def test_build_and_import_select_empty_owned_configuration_then_retire_it(self):
         for action in ("build", "import"):
@@ -241,7 +229,7 @@ class InferenceClientConfigTests(unittest.TestCase):
                 fixture = LauncherFixture(Path(directory))
                 environment, caller_paths = self.caller_configuration(fixture.root)
                 observation = fixture.root / "unconfirmed-retirement"
-                record = fixture.root / ".work/inference/image-id"
+                record = fixture.image_output()
                 before = record.read_bytes(), record.stat().st_ino
                 process = None
                 try:
@@ -270,7 +258,7 @@ class InferenceClientConfigTests(unittest.TestCase):
                     image = (
                         "docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c"
                         if action == "build"
-                        else before[0].decode().strip()
+                        else json.loads(before[0])["images"][0]["id"]
                     )
                     self.assertEqual(["image", "inspect", "--format", "{{.Id}}", image], calls[0]["arguments"])
                     self.assertEqual(before, (record.read_bytes(), record.stat().st_ino))
@@ -282,7 +270,6 @@ class InferenceClientConfigTests(unittest.TestCase):
                         self.assertTrue((capture / "context").is_dir())
                         self.assertTrue((capture / "authored").is_file())
                         self.assertTrue((capture / "source").is_file())
-                        self.assertIn("private build capture retained", diagnostic)
                 finally:
                     if process is not None and process.poll() is None:
                         os.killpg(process.pid, signal.SIGKILL)
@@ -313,7 +300,6 @@ class InferenceClientConfigTests(unittest.TestCase):
                     result = fixture.run("inference_image.sh", "build", additions=environment | {"BASH_FUNC_rm%%": removal})
                     self.assertEqual(128 + signum, result.returncode, msg=result.stderr)
                     self.assertEqual("", result.stderr, msg="Pending cancellation must not start another reporting operation")
-                    self.assertEqual({"image-id"}, {path.name for path in (fixture.root / ".work/inference").iterdir()})
                     path = self.assert_owned_configuration(fixture, caller_paths, retired=effect == "after")
                     if effect == "before":
                         (path.parent / "preparation.log").unlink()
@@ -321,11 +307,10 @@ class InferenceClientConfigTests(unittest.TestCase):
                         path.parent.rmdir()
 
     def test_full_stderr_pipe_cancellation_follows_all_confirmed_cleanup(self):
-        publication = '() { case "$*" in */image-id.*) return 11;; *) command mv "$@";; esac; }'
         for phase in ("removal", "reporting"):
             for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
                 with self.subTest(phase=phase, signal=signum), tempfile.TemporaryDirectory() as directory:
-                    self.full_stderr_cleanup_case(Path(directory), phase=phase, signum=signum, publication=publication)
+                    self.full_stderr_cleanup_case(Path(directory), phase=phase, signum=signum)
 
     def test_full_stdout_success_report_cancellation_retires_owner_before_cleanup(self):
         for action in ("build", "import"):
@@ -345,10 +330,9 @@ class InferenceClientConfigTests(unittest.TestCase):
                 self.full_stderr_caller_failure_case(Path(directory), phase="native", signum=signum)
 
     def test_full_stderr_capture_cancellation_retires_owned_work_before_drain(self):
-        publication = '() { case "$*" in */image-id.*) return 11;; *) command mv "$@";; esac; }'
         for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
             with self.subTest(signal=signum), tempfile.TemporaryDirectory() as directory:
-                self.full_stderr_cleanup_case(Path(directory), phase="capture", signum=signum, publication=publication)
+                self.full_stderr_cleanup_case(Path(directory), phase="capture", signum=signum)
 
     def full_stderr_caller_failure_case(self, directory, *, phase, signum):
         fixture = LauncherFixture(directory)
@@ -356,8 +340,8 @@ class InferenceClientConfigTests(unittest.TestCase):
         observation = fixture.root / "caller-cleanup"
         native_receipt = fixture.root / "native-failure"
         removal = (
-            '() { case "$*" in *nmrnet-inference-native.*/output*) '
-            'printf "%s\\n" "${3%/output}" > "$NMRNET_NATIVE_FAILURE";; '
+            '() { case "$*" in *nmrnet-inference-native.*) '
+            'if [[ ${operation-} == build ]]; then printf "%s\\n" "$3" > "$NMRNET_NATIVE_FAILURE"; fi;; '
             "*nmrnet-docker-client.*) "
             'printf "%s\\n" "$docker_client_directory" "$capture_directory" > "$NMRNET_DIAGNOSTIC_CLEANUP";; '
             'esac; command rm "$@"; }'
@@ -377,7 +361,7 @@ class InferenceClientConfigTests(unittest.TestCase):
             diagnostic = "Cannot record inference image: observed local image identity differs from the built image ID.\n"
         else:
             additions["NMRNET_FAKE_BUILD_STATUS"] = "7"
-        record = fixture.root / ".work/inference/image-id"
+        record = fixture.image_output()
         before = record.read_bytes(), record.stat().st_ino
         # Match the actual fixed report program as a process identity. The
         # assertions below independently require its cleanup/status effects.
@@ -413,12 +397,12 @@ class InferenceClientConfigTests(unittest.TestCase):
                         f"runner exit status: {process.poll()!r}"
                     )
                 scratch = Path(native_receipt.read_text().strip())
-                self.addCleanup(subprocess.run, ["/bin/rm", "-rf", "--", str(scratch)], check=True)
-                self.assertEqual(("sha256:" + "b" * 64 + "\n").encode(), (scratch / "command.log").read_bytes())
+                (unfinished,) = (fixture.root / "tmp").glob("*.in-progress")
                 diagnostic = (
-                    "Cannot complete build: native client exited with status 7; "
-                    f"private capped output retained at {scratch / 'command.log'}.\n"
+                    "Inference image build command returned status 7; "
+                    f"output retained at {unfinished / 'logs/build.log'}\n"
                 )
+                self.assertEqual(("sha256:" + "b" * 64 + "\n").encode(), (unfinished / "logs/build.log").read_bytes())
             if phase == "mismatch":
                 # The built-image inspection follows the offline build and its
                 # wheel report. Wait for the owned config-removal receipt before
@@ -471,13 +455,14 @@ class InferenceClientConfigTests(unittest.TestCase):
                         anchors.append(identifier)
             self.assertEqual([anchor], anchors)
             self.assertTrue(observation.is_file())
+            if phase == "native":
+                self.assertFalse(scratch.exists(), msg="The returned native build owner did not retire its control state")
             removed = observation.read_text().splitlines()
             self.assertTrue(Path(removed[0]).name.startswith("nmrnet-docker-client."))
-            for path in removed:
-                if path:
-                    self.assertFalse(Path(path).exists(), msg="Caller diagnostics preceded quiet owned cleanup")
+            self.assertFalse(Path(removed[0]).exists(), msg="Caller diagnostics preceded private client cleanup")
             if phase in {"mismatch", "native"}:
                 self.assertTrue(removed[1], msg="The failure case did not exercise a captured build")
+                self.assertTrue(Path(removed[1]).is_dir(), msg="Failed build inputs were not retained")
             engine_calls = [call["arguments"] for call in fixture.calls()]
             if phase in {"mismatch", "native"}:
                 expected_operations = ["image", "run", "run", "build"]
@@ -517,7 +502,6 @@ class InferenceClientConfigTests(unittest.TestCase):
             self.assertFalse(Path("/proc", str(writer)).exists())
             self.assertFalse(Path("/proc", str(anchor)).exists())
             self.assertEqual(before, (record.read_bytes(), record.stat().st_ino))
-            self.assertEqual({"image-id"}, {path.name for path in record.parent.iterdir()})
             self.assertEqual(engine_calls, [call["arguments"] for call in fixture.calls()])
             self.assertEqual(b"", process.stdout.read())
             for caller in caller_paths:
@@ -572,7 +556,7 @@ class InferenceClientConfigTests(unittest.TestCase):
         fixture = LauncherFixture(directory)
         environment, caller_paths = self.caller_configuration(fixture.root)
         identity = "sha256:" + "d" * 64
-        record = fixture.root / ".work/inference/image-id"
+        record = fixture.image_output()
         before = record.read_bytes(), record.stat().st_ino
         payload = 'printf "Built inference image %s\\n" "$1"'
         if action == "import":
@@ -600,20 +584,22 @@ class InferenceClientConfigTests(unittest.TestCase):
             os.close(write_fd)
             write_fd = None
             if action == "build":
-                publication = (identity + "\n").encode()
                 publication_deadline = time.monotonic() + 30
                 while (
-                    (record.read_bytes() != publication or record.stat().st_ino == before[1])
+                    fixture.image_output() == record
                     and process.poll() is None
                     and time.monotonic() < publication_deadline
                 ):
                     time.sleep(0.01)
-                if record.read_bytes() != publication or record.stat().st_ino == before[1]:
+                if fixture.image_output() == record:
                     self.fail(
                         "Build did not publish the committed image identity within 30 seconds; "
                         f"caller status {process.poll()!r}; engine calls "
                         f"{[call['arguments'] for call in fixture.calls()]!r}"
                     )
+            if action == "build":
+                record = fixture.image_output()
+            publication = record.read_bytes()
             deadline = time.monotonic() + 3
             writer = None
             while writer is None and process.poll() is None and time.monotonic() < deadline:
@@ -665,9 +651,9 @@ class InferenceClientConfigTests(unittest.TestCase):
             configuration = Path(calls[0]["client_config"]["path"])
             self.assertTrue(configuration.is_dir())
             if action == "build":
-                self.assertEqual((identity + "\n").encode(), record.read_bytes())
+                self.assertEqual(identity, json.loads(record.read_bytes())["images"][0]["id"])
                 self.assertNotEqual(before[1], record.stat().st_ino)
-                self.assertEqual(1, len(list(record.parent.glob(".build.*"))))
+                self.assertTrue((record.parent / "inputs/build/context").is_dir())
                 self.assertEqual(
                     [
                         "image",
@@ -703,20 +689,20 @@ class InferenceClientConfigTests(unittest.TestCase):
             else:
                 self.assertEqual(before, (record.read_bytes(), record.stat().st_ino))
                 self.assertEqual(
-                    ["image", "inspect", "--format", "{{.Id}}", before[0].decode().strip()],
+                    ["image", "inspect", "--format", "{{.Id}}", json.loads(before[0])["images"][0]["id"]],
                     engine_calls[0],
                 )
                 self.assertEqual("run", engine_calls[1][0])
-                self.assertEqual(before[0].decode().strip(), engine_calls[1][-1])
+                self.assertEqual(json.loads(before[0])["images"][0]["id"], engine_calls[1][-1])
             process.send_signal(signum)
             # Do not drain stdout: the sole signal must retire the held writer
-            # and let EXIT remove its configuration and captured build inputs.
+            # and let EXIT remove its configuration while retaining the published inputs.
             self.assertEqual(128 + signum, process.wait(timeout=2))
             self.assertFalse(Path("/proc", str(writer)).exists())
             self.assertFalse(Path("/proc", str(anchor)).exists())
             self.assert_owned_configuration(fixture, caller_paths)
-            self.assertEqual({"image-id"}, {path.name for path in record.parent.iterdir()})
-            self.assertEqual((identity + "\n").encode() if action == "build" else before[0], record.read_bytes())
+            self.assertEqual(publication, record.read_bytes())
+            self.assertEqual(record, fixture.image_output())
             self.assertEqual(b"", process.stderr.read())
         finally:
             if write_fd is not None:
@@ -738,7 +724,7 @@ class InferenceClientConfigTests(unittest.TestCase):
                 fixture = LauncherFixture(Path(directory))
                 environment, caller_paths = self.caller_configuration(fixture.root)
                 observation = fixture.root / "report-retirement"
-                record = fixture.root / ".work/inference/image-id"
+                record = fixture.image_output()
                 before = record.read_bytes(), record.stat().st_ino
                 process = None
                 try:
@@ -778,7 +764,8 @@ class InferenceClientConfigTests(unittest.TestCase):
                     observed = observation.read_text().splitlines()
                     self.assertEqual(4, len(observed))
                     leader = int(observed[0])
-                    scratch, client_directory, capture_directory = map(Path, observed[1:])
+                    scratch, client_directory = map(Path, observed[1:3])
+                    self.assertEqual("", observed[3])
                     self.assertTrue(scratch.is_dir())
                     self.assertTrue(client_directory.is_dir())
                     arguments = Path("/proc", str(leader), "cmdline").read_bytes().split(b"\0")
@@ -833,7 +820,9 @@ class InferenceClientConfigTests(unittest.TestCase):
                             ],
                             engine_calls[6],
                         )
+                        record = fixture.image_output()
                         self.assertNotEqual(before[1], record.stat().st_ino)
+                        capture_directory = record.parent / "inputs/build"
                         self.assertTrue((capture_directory / "context").is_dir())
                         for inventory in (
                             "authored",
@@ -846,16 +835,15 @@ class InferenceClientConfigTests(unittest.TestCase):
                             "runtime.manifest.json",
                         ):
                             self.assertTrue((capture_directory / inventory).is_file(), msg=inventory)
-                        self.assertIn("private build capture retained", diagnostic)
                     else:
                         self.assertEqual(
-                            ["image", "inspect", "--format", "{{.Id}}", before[0].decode().strip()],
+                            ["image", "inspect", "--format", "{{.Id}}", json.loads(before[0])["images"][0]["id"]],
                             engine_calls[0],
                         )
                         self.assertEqual("run", engine_calls[1][0])
-                        self.assertEqual(before[0].decode().strip(), engine_calls[1][-1])
+                        self.assertEqual(json.loads(before[0])["images"][0]["id"], engine_calls[1][-1])
                         self.assertEqual(before, (record.read_bytes(), record.stat().st_ino))
-                    self.assertEqual(before[0], record.read_bytes())
+                    self.assertEqual(record, fixture.image_output())
                 finally:
                     if process is not None and process.poll() is None:
                         os.killpg(process.pid, signal.SIGKILL)
@@ -868,7 +856,7 @@ class InferenceClientConfigTests(unittest.TestCase):
                             if retained:
                                 shutil.rmtree(retained)
 
-    def full_stderr_cleanup_case(self, directory, *, phase, signum, publication):
+    def full_stderr_cleanup_case(self, directory, *, phase, signum):
         environment, caller_paths = self.caller_configuration(Path(directory))
         # silent-defaults: allow-contract -- Only the removal phase injects a signal from rm; the reporting and capture phases signal at their own boundaries.
         removal_signal = f'builtin kill -{signum} "$BASHPID"; ' if phase == "removal" else ""
@@ -900,7 +888,7 @@ class InferenceClientConfigTests(unittest.TestCase):
                 | environment
                 | {
                     "BASH_FUNC_rm%%": removal,
-                    "BASH_FUNC_mv%%": publication,
+                    "NMRNET_FAKE_BUILD_RESULT": "sha256:" + "d" * 64,
                     "NMRNET_CLEANUP_OBSERVATION": str(observation),
                     **({"BASH_FUNC_chmod%%": chmod} if phase == "capture" else {}),
                 },
@@ -989,8 +977,8 @@ class InferenceClientConfigTests(unittest.TestCase):
                     self.assertEqual(anchor, os.getpgid(capture_worker))
                     self.assertEqual([b"bash", str(fixture.root).encode()], worker_arguments[4:6])
                     self.assertEqual(
-                        (fixture.root / ".work/inference").as_posix().encode(),
-                        Path(worker_arguments[6].decode()).parent.as_posix().encode(),
+                        fixture.root / "tmp",
+                        Path(worker_arguments[6].decode()).parents[2],
                     )
                     owned = []
                     for identifier in reporting_processes:
@@ -1006,9 +994,9 @@ class InferenceClientConfigTests(unittest.TestCase):
                 self.assertEqual(128 + signum, process.wait(timeout=3))
             if phase != "capture":
                 self.assertTrue(observation.exists())
-                for removed in observation.read_text().splitlines():
-                    self.assertFalse(Path(removed).exists(), msg="Diagnostics blocked before owned cleanup finished")
-                self.assertEqual({"image-id"}, {path.name for path in (fixture.root / ".work/inference").iterdir()})
+                client_directory, capture_directory = map(Path, observation.read_text().splitlines())
+                self.assertFalse(client_directory.exists(), msg="Diagnostics blocked before owned client cleanup finished")
+                self.assertTrue(capture_directory.is_dir())
             if phase in {"reporting", "capture"}:
                 process.send_signal(signum)
             # Keep stderr unread until exit: draining it would conceal a
@@ -1021,9 +1009,8 @@ class InferenceClientConfigTests(unittest.TestCase):
                 self.assertEqual(2, len(removed_paths))
                 self.assertTrue(all(removed_paths), msg="Caller cleanup receipt omitted an owned path")
                 self.assertEqual(removed_paths[1], worker_arguments[6].decode())
-                for removed in removed_paths:
-                    self.assertFalse(Path(removed).exists(), msg="Cancellation returned before owned cleanup finished")
-                self.assertEqual({"image-id"}, {path.name for path in (fixture.root / ".work/inference").iterdir()})
+                self.assertFalse(Path(removed_paths[0]).exists(), msg="Cancellation returned before owned client cleanup finished")
+                self.assertTrue(Path(removed_paths[1]).is_dir())
                 self.assertFalse(any(Path("/proc", str(identifier)).exists() for identifier in owned))
                 self.assertEqual([], fixture.calls())
                 for caller in caller_paths:

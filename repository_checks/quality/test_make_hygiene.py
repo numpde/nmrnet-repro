@@ -12,7 +12,6 @@ require_container()
 # Port source: https://github.com/numpde/dapp32/blob/778c16f8d8b77181d2ac4cd11a62a2034ded2518/tests/checks/test_repository_hygiene.py
 # Original groups: Python bytecode, first-party symlinks, help completeness,
 # scoped targets, aggregate campaigns, sole entrypoint, phony/default/duplicates.
-import os
 import re
 import subprocess
 import tempfile
@@ -54,35 +53,6 @@ SECRET_PATTERNS = [
 
 
 class RepositoryHygieneTest(unittest.TestCase):
-    def test_image_build_retirement_follows_success_and_reports_failure(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / "Makefile").write_text(read_text(repo_path("Makefile")))
-            (root / "tools").mkdir()
-            (root / "tools/docker_client.sh").write_text(
-                "docker_client_prepare() { NMRNET_DOCKER_CONTEXT_INPUT=test-local; "
-                "NMRNET_DOCKER_ENDPOINT_INPUT=unix:///tmp/test-docker.sock; }\n"
-            )
-            for script in ("container.sh", "inference_image.sh", "checker.sh"):
-                (root / "tools" / script).write_text('exit "${TEST_BUILD_STATUS}"\n')
-            (root / "tools/image_retirement.sh").write_text('touch "$(dirname "$0")/cleanup-called"\nexit 7\n')
-            for target in ("provider/image/build", "geometry/image/build", "packages/image", "checks/image/build"):
-                for build_status in (7, 0):
-                    with self.subTest(target=target, build_status=build_status):
-                        (root / "tools/cleanup-called").unlink(missing_ok=True)
-                        result = subprocess.run(
-                            ["make", "--no-print-directory", "-C", str(root), target],
-                            env={**os.environ, "TEST_BUILD_STATUS": str(build_status)},
-                            capture_output=True,
-                            text=True,
-                            timeout=5,
-                            check=False,
-                        )
-                        self.assertEqual(build_status == 0, result.returncode == 0, msg=result.stderr)
-                        self.assertEqual(build_status == 0, (root / "tools/cleanup-called").exists())
-                        if build_status == 0:
-                            self.assertIn("Image build succeeded; retirement is incomplete", result.stderr)
-
     def test_secret_text_patterns_are_absent(self):
         findings = []
         for path in iter_repo_text_files():
@@ -136,7 +106,7 @@ class RepositoryHygieneTest(unittest.TestCase):
     def test_make_scoped_targets_are_hierarchical(self) -> None:
         targets = self.make_targets(read_text(repo_path("Makefile")))
         # Match the shared provider lifecycle entrypoints; other scopes stay hierarchical.
-        for target in targets - {"help", "test", "up", "down", "config", "status", "logs"}:
+        for target in targets - {"help", "test", "build", "up", "down", "config", "status", "logs"}:
             with self.subTest(target=target):
                 self.assertRegex(target, r"^[a-z0-9]+(?:-[a-z0-9]+)*(?:/[a-z0-9]+(?:-[a-z0-9]+)*)+$")
 

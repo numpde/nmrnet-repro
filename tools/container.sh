@@ -56,47 +56,19 @@ caller_cancellation=0
 network=none
 
 checker_image() {
-    local record="$repository_root/.work/checker/image-id" inspect_status record_size metadata_status
+    local inspect_status metadata_status
     if "$print_command"; then
         checker_image_id=CHECKER_IMAGE_ID_FROM_RECORD
         return
     fi
     source "$repository_root/tools/image_lifecycle.sh"
     image_lifecycle_lock shared
-    for directory in "$repository_root/.work" "$repository_root/.work/checker"; do
-        if [[ ! -d "$directory" || -L "$directory" ]]; then
-            printf -v pending_diagnostic '%s%s\n' "$pending_diagnostic" 'Cannot run repository checks: checker record directories must exist without symlinks.'
-            exit 2
-        fi
-    done
-    if [[ ! -f "$record" || -L "$record" ]]; then
-        printf -v pending_diagnostic '%s%s\n' "$pending_diagnostic" 'Cannot run repository checks: image-id must contain exactly one full immutable image ID and a newline; prepare checks/image/build explicitly.'
-        exit 2
-    fi
-    if record_size=$(stat -c '%s' "$record" 2>/dev/null); then :; else
-        metadata_status=$?
-        printf -v pending_diagnostic '%sCannot run repository checks: image-id metadata at %q could not be read (status %s).\n' "$pending_diagnostic" "$record" "$metadata_status"
-        exit 2
-    fi
-    if [[ "$record_size" != 72 ]] || ! LC_ALL=C grep -aExq 'sha256:[0-9a-f]{64}' "$record" 2>/dev/null; then
-        printf -v pending_diagnostic '%s%s\n' "$pending_diagnostic" 'Cannot run repository checks: image-id must contain exactly one full immutable image ID and a newline; prepare checks/image/build explicitly.'
-        exit 2
-    fi
-    if IFS= read -r checker_image_id 2>/dev/null < "$record"; then :; else
-        metadata_status=$?
-        printf -v pending_diagnostic '%sCannot run repository checks: image-id at %q could not be read (status %s).\n' "$pending_diagnostic" "$record" "$metadata_status"
-        exit "$metadata_status"
-    fi
-    # Compare original bytes before using a shell value; Bash discards NUL bytes.
-    if ! cmp -s -- "$record" <(printf '%s\n' "$checker_image_id" 2>/dev/null) 2>/dev/null; then
-        printf -v pending_diagnostic '%s%s\n' "$pending_diagnostic" 'Cannot run repository checks: checker image record is not byte-exact.'
-        exit 2
-    fi
-    if image_input_directory=$(mktemp -d "$repository_root/.work/checker/.inspect.XXXXXXXX" 2>/dev/null); then :; else
+    checker_image_id=$(python3 -B "$repository_root/make/images.py" selected --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --profile checker)
+    if image_input_directory=$(mktemp -d 2>/dev/null); then :; else
         metadata_status=$?
         image_input_directory=
-        printf -v pending_diagnostic '%sCannot inspect checker image: private directory creation under %q failed (status %s); no private cause receipt was established.\n' \
-            "$pending_diagnostic" "$repository_root/.work/checker" "$metadata_status"
+        printf -v pending_diagnostic '%sCannot inspect checker image: private receipt directory creation failed (status %s); no private cause receipt was established.\n' \
+            "$pending_diagnostic" "$metadata_status"
         exit "$metadata_status"
     fi
     # Native receipts stay as bytes. Capture files are private (0700 directory,
@@ -112,7 +84,7 @@ checker_image() {
     pending_diagnostic+=$inference_diagnostic
     if ! "$inference_retirement_confirmed"; then exit "$inspect_status"; fi
     if [[ $inspect_status != 0 ]]; then
-        printf -v pending_diagnostic '%sCannot run repository checks: checker image inspection failed (status %s); prepare checks/image/build explicitly if the recorded image is unavailable.\n' "$pending_diagnostic" "$inspect_status"
+        printf -v pending_diagnostic '%sCannot run repository checks: checker image inspection failed (status %s); run make build PROFILE=checker if the recorded image is unavailable.\n' "$pending_diagnostic" "$inspect_status"
     elif ! cmp -s -- "$image_input_directory/observed-id" <(printf '%s\n' "$checker_image_id" 2>/dev/null) 2>/dev/null; then
         inspect_status=2
         printf -v pending_diagnostic '%s%s\n' "$pending_diagnostic" 'Cannot run repository checks: observed checker image identity differs from its byte-exact immutable record.'
@@ -532,14 +504,10 @@ case "$1" in
                 if [[ "$1" == test/unit/packages/images ]]; then
                     command+=(tests.test_image_retirement
                         tests.unit.normative.test_provider_prepare tests.unit.adversarial.test_provider_prepare
-                        tests.test_launcher.LauncherTests.test_checker_consumer_holds_image_lease_through_engine_run
-                        tests.test_launcher.LauncherTests.test_repository_mapping_cancellation_waits_for_owner_before_cleanup
+                        tests.test_launcher
                         tests.test_acquisition_run
-                        tests.test_checker_launcher.CheckerLauncherTests.test_offline_build_captures_consumed_bytes_records_observed_id_and_retires_capture
-                        tests.test_checker_launcher.CheckerLauncherTests.test_build_failure_and_wrong_observed_id_preserve_predecessor_and_retire_capture
-                        tests.test_checker_launcher.CheckerLauncherTests.test_failed_capture_cleanup_preserves_build_status_and_reports_retained_capture
-                        tests.test_checker_launcher.CheckerLauncherTests.test_failed_captured_verification_retains_borrowed_inputs
-                        repository_checks.quality.test_make_hygiene.RepositoryHygieneTest.test_image_build_retirement_follows_success_and_reports_failure
+                        tests.test_checker_launcher
+                        tests.operator.normative.test_build_selection
                         tests.operator.normative.test_retained_runs tests.operator.normative.test_runtime_outputs)
                 elif [[ "$1" == test/unit/packages/wheelhouse ]]; then
                     command+=(tests.test_acquisition_wheelhouse tests.test_acquisition_run
@@ -881,6 +849,7 @@ case "$1" in
                 fi
                 if [[ "$1" == test/repository/native-images ]]; then
                     repository_tests=(-v repository_checks.test_geometry_image repository_checks.test_inference_inputs
+                        repository_checks.test_build_inputs_port repository_checks.test_git_metadata repository_checks.test_inference_client_config
                         repository_checks.test_engine_metadata_fixture repository_checks.test_source_closure.ImageSelectorDetectionTests
                         repository_checks.quality.test_source_inventory)
                 fi

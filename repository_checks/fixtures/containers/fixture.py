@@ -14,15 +14,18 @@ import sys
 import time
 from pathlib import Path
 
-from tests.unit.wheel_pool_fixtures import locked, wheel
-
 from repository_checks.fixtures.containers import engine_log
 from repository_checks.quality.sources import ROOT
+from tests.fixtures.image_outputs import image_output, publish_image
+from tests.unit.wheel_pool_fixtures import locked, wheel
 
 FIXTURES = ROOT / "repository_checks/fixtures/containers"
 
 
 class LauncherFixture:
+    def image_output(self):
+        return image_output(self.root, "worker-cpu", "unix:///var/run/docker.sock")
+
     def __init__(self, root):
         self.root = root
         self.log = root / "engine.jsonl"
@@ -98,10 +101,8 @@ class LauncherFixture:
         shutil.copyfile(ROOT / "tools/wheelhouse.sh", root / "tools/wheelhouse.sh")
         (root / ".work/wheelhouse").mkdir(parents=True)
         (root / ".work/wheelhouse/.complete").write_text("{}\n")
-        (root / ".work/inference").mkdir()
-        (root / ".work/inference/image-id").write_text("sha256:" + "b" * 64 + "\n")
-        (root / ".work/checker").mkdir()
-        (root / ".work/checker/image-id").write_text("sha256:" + "b" * 64 + "\n")
+        publish_image(root, "worker-cpu", "sha256:" + "b" * 64, "unix:///var/run/docker.sock")
+        publish_image(root, "checker", "sha256:" + "b" * 64, "unix:///var/run/docker.sock")
         (root / "requirements").mkdir()
         for name in ("inference.in", "build.in", "unicore-source.json"):
             (root / "requirements" / name).write_text("fixture\n")

@@ -123,102 +123,52 @@ source "$repository_root/tools/docker_client.sh"
 source "$repository_root/tools/inference_native.sh"
 docker_client_directory=
 capture=
-temporary_record=
+image_run=
 admission_directory=
 inference_diagnostic=
 inference_retirement_confirmed=true
 inference_cancellation_status=0
 caller_cancellation=0
-capture_borrowed=false
 next_actions=
 cleanup() {
-    local status=$? record_status=0 capture_status=0 client_status=0 admission_status=0 cancelled=0
+    local status=$? client_status=0 cancelled=0
     local native_cancellation=$inference_cancellation_status
     trap - EXIT
     if "$print_command"; then exit "$status"; fi
     trap 'cancelled=129' HUP
     trap 'cancelled=130' INT
     trap 'cancelled=143' TERM
-    # One native fact gates every resource. Finish quiet removals before any
-    # public reporting, as in inference_image.sh; cancellation starts no report.
+    # Build inputs and inspection receipts belong to the retained run. Only
+    # the original native owner can authorize Docker client retirement here.
     if "$inference_retirement_confirmed"; then
-        if [[ -n "$temporary_record" ]]; then
-            if rm -f -- "$temporary_record" 2>/dev/null; then temporary_record=; else
-                record_status=$?
-                if [[ $status == 0 ]]; then status=$record_status; fi
-            fi
-        fi
-        if [[ -n "$capture" ]] && ! "$capture_borrowed"; then
-            if rm -rf -- "$capture" 2>/dev/null; then capture=; else
-                capture_status=$?
-                if [[ $status == 0 ]]; then status=$capture_status; fi
-            fi
-        fi
         if docker_client_cleanup 2>/dev/null; then :; else
             client_status=$?
             if [[ $status == 0 ]]; then status=$client_status; fi
         fi
-        # Failed workflows retain the capped daemon cause outside build capture.
-        # Nonzero removal status distinguishes an attempted removal from keeping
-        # evidence; successful removal clears the only owned path binding.
-        if [[ $status == 0 && -n "$admission_directory" ]]; then
-            if rm -rf -- "$admission_directory" 2>/dev/null; then admission_directory=; else
-                admission_status=$?
-                status=$admission_status
-            fi
-        fi
+    fi
+    if [[ $status != 0 && -n $admission_directory ]]; then
+        printf -v inference_diagnostic '%sChecker inspection receipt directory before publication: %q. Inspect the dated run if publication moved it.\n' \
+            "$inference_diagnostic" "$admission_directory"
     fi
     trap 'caller_cancellation=129; exit 129' HUP
     trap 'caller_cancellation=130; exit 130' INT
     trap 'caller_cancellation=143; exit 143' TERM
     if [[ $cancelled != 0 ]]; then exit "$cancelled"; fi
     if [[ $caller_cancellation != 0 ]]; then exit "$caller_cancellation"; fi
-    # Snapshot the previous owner's actual signal before reporting replaces its
-    # outcome. Ordinary client exit 129/130/143 still needs its cause presented.
     if [[ $native_cancellation != 0 ]]; then exit "$native_cancellation"; fi
     if ! "$inference_retirement_confirmed"; then
         printf '%s' "$inference_diagnostic" >&2
-        if [[ -n "$docker_client_directory" ]]; then
-            printf 'Cannot confirm checker native client retirement; private Docker client state retained at %q.\n' "$docker_client_directory" >&2
-        fi
-        if [[ -n "$capture" ]]; then
-            printf 'Cannot confirm checker native client retirement; build capture retained at %q.\n' "$capture" >&2
-        fi
-        if [[ -n "$temporary_record" ]]; then
-            printf 'Cannot confirm checker native client retirement; unpublished image record retained at %q.\n' "$temporary_record" >&2
-        fi
-        if [[ -n "$admission_directory" ]]; then
-            printf 'Cannot confirm checker native client retirement; private inspection receipts retained at %q.\n' "$admission_directory" >&2
-        fi
-    elif [[ -n "$inference_diagnostic$temporary_record$capture$docker_client_directory$admission_directory" ]]; then
-        # Reporting replaces the native fact; no later cleanup uses it.
+        printf 'Checker native retirement is unconfirmed; retain client state %q and build inputs %q.\n' \
+            "$docker_client_directory" "$capture" >&2
+    elif [[ -n "$inference_diagnostic$docker_client_directory" ]]; then
         if inference_native 'checker cleanup reporting' untimed stdio bash -eu -c '
             printf "%s" "$1" >&2
             if [[ -n "$2" ]]; then
-                printf "Cannot confirm unpublished checker image record removal; attempted path %q (status %s).\n" "$2" "$3" >&2
+                printf "Cannot confirm checker Docker client configuration removal; attempted path %q (status %s).\n" "$2" "$3" >&2
             fi
-            if [[ -n "$4" ]]; then
-                if [[ "$5" == 0 ]]; then
-                    printf "Checker operation retirement is unconfirmed; inputs retained at %q.\n" "$4" >&2
-                else
-                    printf "Cannot confirm checker build capture removal; attempted path %q (status %s).\n" "$4" "$5" >&2
-                fi
-            fi
-            if [[ -n "$6" ]]; then
-                printf "Cannot confirm checker Docker client configuration removal; attempted path %q (status %s).\n" "$6" "$7" >&2
-            fi
-            if [[ -n "$8" ]]; then
-                if [[ "$9" == 0 ]]; then
-                    printf "Checker image inspection receipts retained at %q.\n" "$8" >&2
-                else
-                    printf "Cannot confirm checker inspection receipt removal; attempted path %q (status %s).\n" "$8" "$9" >&2
-                fi
-            fi
-        ' bash "$inference_diagnostic" "$temporary_record" "$record_status" "$capture" "$capture_status" \
-            "$docker_client_directory" "$client_status" "$admission_directory" "$admission_status"; then :; else
+        ' bash "$inference_diagnostic" "$docker_client_directory" "$client_status"; then :; else
             local report_status=$?
-            if [[ $inference_cancellation_status != 0 ]]; then
-                status=$inference_cancellation_status
+            if [[ $inference_cancellation_status != 0 ]]; then status=$inference_cancellation_status
             elif [[ $status == 0 ]]; then status=$report_status; fi
         fi
     fi
@@ -228,10 +178,26 @@ cleanup() {
     fi
     exit "$status"
 }
+
 trap cleanup EXIT
 trap 'caller_cancellation=129; exit 129' HUP
 trap 'caller_cancellation=130; exit 130' INT
 trap 'caller_cancellation=143; exit 143' TERM
+if "$print_command"; then docker_client_prepare print || { printf '%s' "$docker_client_diagnostic" >&2; exit 2; }
+elif docker_client_prepare run; then :
+else
+    preparation_status=$?
+    inference_diagnostic+=$docker_client_diagnostic
+    exit "$preparation_status"
+fi
+if [[ $1 == build ]] && ! "$print_command"; then
+    source "$repository_root/tools/git_metadata.sh"
+    revision=$(repository_git -C "$repository_root" rev-parse --verify 'HEAD^{commit}')
+    image_run=$(python3 -B "$repository_root/make/work.py" begin --operation build --profile checker \
+        --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --revision "$revision" --output images.json)
+    capture="$image_run/inputs/build"
+    mkdir -m 700 -- "$capture"
+fi
 if ! "$print_command"; then
     mapped_owner=$(bash "$repository_root/tools/docker.sh" --pool-owner "$caller_uid:$caller_gid" map-owner "$base")
     [[ $mapped_owner =~ ^[0-9]+:[0-9]+$ ]] || { printf 'Cannot map checker dependency owner: unexpected mapping output %q.\n' "$mapped_owner" >&2; exit 2; }
@@ -240,13 +206,7 @@ else
     printf '%s\n' 'Checker worker UID:GID is resolved through the selected engine when executed.' >&2
     worker[4]='<mapped-owner>'
 fi
-if "$print_command"; then docker_client_prepare print || { printf '%s' "$docker_client_diagnostic" >&2; exit 2; }
-elif docker_client_prepare run; then :
-else
-    preparation_status=$?
-    inference_diagnostic+=$docker_client_diagnostic
-    exit "$preparation_status"
-fi
+
 verify=("${engine[@]}" run --rm --network none "${worker[@]}" "${tool_mounts[@]}"
     --mount "type=bind,src=$dependencies,dst=/dependencies,readonly"
     --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly"
@@ -255,16 +215,14 @@ verify=("${engine[@]}" run --rm --network none "${worker[@]}" "${tool_mounts[@]}
 if [[ "$1" == check ]]; then
     if "$print_command"; then run "${verify[@]}"; else
         inference_native 'checker dependency verification' "$dependency_check_seconds" stdio "${verify[@]}"
-        next_actions=$'\nNext, build the repository checker image:\n  make checks/image/build'
+        next_actions=$'\nNext, build the repository checker image:\n  make build PROFILE=checker'
     fi
     exit
 fi
 if ! "$print_command"; then
     inference_native 'checker dependency verification' "$dependency_check_seconds" stdio "${verify[@]}" >/dev/null
-    mkdir -p -- "$repository_root/.work/checker"
-    capture="$(mktemp -d "$repository_root/.work/checker/.build.XXXXXXXX")"
 else
-    capture="$repository_root/.work/checker/.build.PRINT"
+    capture="$repository_root/tmp/20000101-000000-000000_build.in-progress/inputs/build"
 fi
 inputs=(containers/checker/Dockerfile containers/checker/Dockerfile.dockerignore
     tools/checker.py tools/checker.sh tools/artifacts.py tools/container_guard.py requirements/checker-dependencies.json
@@ -292,14 +250,13 @@ if ! "$print_command"; then
         --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly"
         "$base" python3 -B -m tools.checker check --declaration /input/dependencies.json
         --directory /dependencies --base "$base" --wheelhouse /wheelhouse)
-    capture_borrowed=true
-    inference_native 'checker captured dependency verification' "$dependency_check_seconds" stdio "${captured_verify[@]}" >/dev/null
-    capture_borrowed=false
-    input_id="$(cd -- "$capture/context"; { sha256sum -- "${inputs[@]}"; stat -c '%a %n' -- "${inputs[@]}"; } | sha256sum | cut -d ' ' -f1)"
+        inference_native 'checker captured dependency verification' "$dependency_check_seconds" stdio "${captured_verify[@]}" >/dev/null
+        input_id="$(cd -- "$capture/context"; { sha256sum -- "${inputs[@]}"; stat -c '%a %n' -- "${inputs[@]}"; } | sha256sum | cut -d ' ' -f1)"
 else
     input_id=PRINT
 fi
-build=("${engine[@]}" build --builder default --quiet --network none --pull=false
+build=("${engine[@]}" build --builder default --progress plain --network none --pull=false
+    --iidfile "$capture/built-image-id"
     --label "io.nmrnet-repro.checker-inputs=$input_id"
     --file containers/checker/Dockerfile -)
 if "$print_command"; then run "${build[@]}"; exit; fi
@@ -337,21 +294,25 @@ wheel = next(package for package in declaration['packages'] if package['name'] =
     {'directory': 'checker-tools', 'filename': tool_name, 'sha256': tool_hash},
 ]))
 PY
-capture_borrowed=true
-if inference_native 'checker image build' "$build_seconds" image-id bash -o pipefail -c '
+(umask 077; : > "$image_run/logs/build.log")
+if inference_native 'checker image build' "$build_seconds" stdio bash -o pipefail -c '
     tool=$1 pool=$2 sources=$3 manifest=$4; shift 4
     python3 -I -S -B "$tool" stream --pool "$pool" --source-allowlist "$sources" --manifest "$manifest" | "$@"
-' bash "$wheelhouse_directory/$tool_name" "$wheelhouse_directory" "$capture/sources.json" "$capture/manifest.json" "${build[@]}"; then
+' bash "$wheelhouse_directory/$tool_name" "$wheelhouse_directory" "$capture/sources.json" "$capture/manifest.json" "${build[@]}" > "$image_run/logs/build.log" 2>&1; then
     build_status=0
 else
     build_status=$?
 fi
 # The streamed sources are read by the joined local pipeline, not by a
 # separate local build context. A failed pre-build bind verification is separate.
-if "$inference_retirement_confirmed"; then capture_borrowed=false; fi
-(( build_status == 0 )) || exit "$build_status"
-image_id=$inference_result
-admission_directory=$(umask 077; mktemp -d /tmp/nmrnet-checker-admission.XXXXXXXX)
+if (( build_status != 0 )); then
+    printf -v inference_diagnostic '%sChecker image build returned status %s; output retained at %s/logs/build.log\n' \
+        "$inference_diagnostic" "$build_status" "$image_run"
+    exit "$build_status"
+fi
+image_id=$(python3 -B "$repository_root/make/images.py" iid "$capture/built-image-id")
+admission_directory="$capture/admission"
+mkdir -m 700 -- "$admission_directory"
 (umask 077; : > "$admission_directory/stdout"; : > "$admission_directory/stderr")
 inspect=("${engine[@]}" image inspect --format '{{.Id}} {{index .Config.Labels "io.nmrnet-repro.checker-inputs"}}' "$image_id")
 # Preserve this combined ID/label receipt as bytes, as in baseline.sh admission.
@@ -381,15 +342,8 @@ if ! cmp -s -- "$admission_directory/stdout" <(printf '%s %s\n' "$image_id" "$in
     printf -v inference_diagnostic '%s\n' 'Cannot record checker image: observed identity or captured-input label differs.'
     exit 2
 fi
-record="$repository_root/.work/checker/image-id"
-if [[ -L "$record" || ( -e "$record" && ! -f "$record" ) ]]; then
-    printf -v inference_diagnostic '%s\n' 'Cannot record checker image: existing image record is not a regular file.'
-    exit 2
-fi
-temporary_record="$(mktemp "$repository_root/.work/checker/.image-id.XXXXXXXX")"
-printf '%s\n' "$image_id" > "$temporary_record"
-mv -T -- "$temporary_record" "$record"
-temporary_record=
+python3 -B "$repository_root/make/work.py" publish "$image_run" \
+    --image-id-file "$capture/built-image-id" --untagged
 inference_native 'checker image reporting' untimed stdio bash -eu -c '
     printf "Checker image recorded: %s\n" "$1"
 ' bash "$image_id"

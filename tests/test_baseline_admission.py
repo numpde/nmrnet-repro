@@ -78,10 +78,11 @@ class BaselineAdmissionTests(unittest.TestCase):
         self.assertFalse((self.root / ".work/baseline/runs").exists())
 
     def test_saved_record_bytes_reject_before_any_engine_dispatch(self):
-        image = self.root / ".work/inference/image-id"
+        image = self.image_record
         valid = b"sha256:" + b"a" * 64 + b"\n"
+        facts = json.loads(image.read_text())
         for data in (
-            valid[:-1],
+            valid + b"extra",
             valid + b"\n",
             valid.replace(b"\n", b"\r\n"),
             valid.replace(b"a", b"\0", 1),
@@ -89,11 +90,14 @@ class BaselineAdmissionTests(unittest.TestCase):
             valid.upper(),
         ):
             with self.subTest(data=data):
-                image.write_bytes(data)
+                facts["images"][0]["id"] = data.decode("ascii")
+                image.write_text(json.dumps(facts))
+                malformed = image.read_bytes(), image.stat().st_ino
                 result = self.call()
                 self.assertEqual(2, result.returncode, msg=result.stderr)
                 self.assertEqual([], self.engine_calls())
                 self.assert_no_run()
+                self.assertEqual(malformed, (image.read_bytes(), image.stat().st_ino))
 
     def test_run_admits_one_exact_identity_and_label_before_dispatch(self):
         result = self.call()

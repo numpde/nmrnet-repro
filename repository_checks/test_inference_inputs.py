@@ -7,6 +7,7 @@ require_container()
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -71,8 +72,14 @@ class CapturedInputTests(unittest.TestCase):
         fixture.capture_committed_inputs()
         return wheel
 
-    def assert_retired_capture(self, fixture):
-        self.assertEqual([], list((fixture.root / ".work/inference").glob(".build.*")))
+    def assert_retained_capture(self, fixture):
+        captures = [path for path in (fixture.root / "tmp").glob("*_build*") if (path / "inputs/build/declared-inputs").is_file()]
+        self.assertEqual(1, len(captures))
+        self.assertTrue((captures[0] / "inputs/build").is_dir())
+
+    def retain_client_cleanup(self, diagnostic):
+        for name in re.findall(r"/tmp/nmrnet-docker-client\.[A-Za-z0-9]+", diagnostic):
+            self.addCleanup(shutil.rmtree, name, True)
 
     def test_git_double_requires_the_stored_commit_pathspec_controls_and_blob(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -143,7 +150,7 @@ class CapturedInputTests(unittest.TestCase):
                 result = fixture.run("inference_image.sh", "build")
                 self.assertEqual(2, result.returncode, msg=result.stderr)
                 self.assertEqual([], fixture.calls())
-                self.assert_retired_capture(fixture)
+                self.assert_retained_capture(fixture)
 
     def test_uninitialized_upstream_submodule_names_repair_before_engine(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -154,7 +161,7 @@ class CapturedInputTests(unittest.TestCase):
             self.assertIn("upstream source submodule is not initialized", result.stderr)
             self.assertIn("git submodule update --init --recursive", result.stderr)
             self.assertEqual([], fixture.calls())
-            self.assert_retired_capture(fixture)
+            self.assert_retained_capture(fixture)
 
     def test_build_consumes_committed_bytes_and_modes_after_worktree_mutation(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -180,7 +187,7 @@ class CapturedInputTests(unittest.TestCase):
                 with self.subTest(directory=path):
                     self.assertEqual(0o755, fixture.build_evidence()["directory_modes"][path])
             self.assertEqual(b"concurrent worktree mutation\n", source.read_bytes())
-            self.assert_retired_capture(fixture)
+            self.assert_retained_capture(fixture)
 
     def test_dirty_authored_inputs_never_reach_engine(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -188,7 +195,7 @@ class CapturedInputTests(unittest.TestCase):
             result = fixture.run("inference_image.sh", "build", additions={"NMRNET_FAKE_DIRTY_ROOT": "1"})
             self.assertEqual(2, result.returncode, msg=result.stderr)
             self.assertEqual([], fixture.calls())
-            self.assert_retired_capture(fixture)
+            self.assert_retained_capture(fixture)
 
     def test_live_bytes_and_linked_ancestors_must_match_committed_inputs(self):
         for mutation in ("bytes", "ancestor"):
@@ -204,7 +211,7 @@ class CapturedInputTests(unittest.TestCase):
                 result = fixture.run("inference_image.sh", "build")
                 self.assertEqual(2, result.returncode, msg=result.stderr)
                 self.assertEqual([], fixture.calls())
-                self.assert_retired_capture(fixture)
+                self.assert_retained_capture(fixture)
 
     def test_manifest_mismatch_rejects_captured_source_before_engine(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -215,7 +222,7 @@ class CapturedInputTests(unittest.TestCase):
             result = fixture.run("inference_image.sh", "build")
             self.assertEqual(2, result.returncode, msg=result.stderr)
             self.assertEqual([], fixture.calls())
-            self.assert_retired_capture(fixture)
+            self.assert_retained_capture(fixture)
 
     def test_source_executable_mode_is_materialized_from_the_committed_tree(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -229,7 +236,7 @@ class CapturedInputTests(unittest.TestCase):
             result = fixture.run("inference_image.sh", "build")
             self.assertEqual(0, result.returncode, msg=result.stderr)
             self.assertEqual(0o755, fixture.build_evidence()["manifest"]["NMRNetplusplus/uninmr/infer.py"]["mode"])
-            self.assert_retired_capture(fixture)
+            self.assert_retained_capture(fixture)
 
     def test_live_chmod_does_not_change_captured_committed_nonexecutable_mode(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -243,7 +250,7 @@ class CapturedInputTests(unittest.TestCase):
             self.assertEqual(0, result.returncode, msg=result.stderr)
             self.assertEqual({"sha256": original, "mode": 0o644}, fixture.build_evidence()["manifest"]["tools/wheelhouse.py"])
             self.assertEqual(0o755, source.stat().st_mode & 0o777)
-            self.assert_retired_capture(fixture)
+            self.assert_retained_capture(fixture)
 
     def test_unrelated_pool_entries_are_not_opened_or_copied_into_image_capture(self):
         for kind in ("link", "fifo", "directory"):
@@ -270,7 +277,7 @@ class CapturedInputTests(unittest.TestCase):
                     {selected.name, "Uni-Core-" + "a" * 40 + ".tar.gz"},
                 )
                 self.assertTrue(entry.exists() or entry.is_symlink())
-                self.assert_retired_capture(fixture)
+                self.assert_retained_capture(fixture)
 
     def test_parent_uses_the_captured_declaration_and_rejects_unreadable_or_changed_bytes(self):
         mutation = (
@@ -292,7 +299,7 @@ class CapturedInputTests(unittest.TestCase):
         for case in ("missing", "link", "no-newline", "nul", "unreadable", "live-git"):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
                 fixture = LauncherFixture(Path(directory))
-                record = fixture.root / ".work/inference/image-id"
+                record = fixture.image_output()
                 before = record.read_bytes(), record.stat().st_ino
                 declaration = fixture.root / "artifacts/nmrnet-source.paths"
                 captured_revision = declaration.read_text().splitlines()[0].removeprefix("source_revision ")
@@ -311,16 +318,19 @@ class CapturedInputTests(unittest.TestCase):
                 owned = observation.read_text().splitlines()
                 self.assertEqual(2, len(owned))
                 self.assertTrue(Path(owned[0]).name.startswith("nmrnet-docker-client."))
-                self.assertTrue(Path(owned[1]).name.startswith(".build."))
-                self.assertTrue(all(not Path(path).exists() for path in owned))
+                self.assertEqual(fixture.root / "tmp", Path(owned[1]).parents[2])
+                self.assertFalse(Path(owned[0]).exists())
                 if case == "live-git":
                     self.assertEqual(0, result.returncode, msg=result.stderr)
+                    self.assertFalse(Path(owned[1]).exists())
+                    self.assertTrue((fixture.image_output().parent / "inputs/build").is_dir())
                     self.assertEqual("f" * 40 + "\n", (fixture.root / ".fake-git/module/HEAD").read_text())
                     build = next(call["arguments"] for call in fixture.calls() if call["arguments"][:1] == ["build"])
                     self.assertIn("NMRNET_REVISION=" + captured_revision, build)
                     self.assertNotIn("NMRNET_REVISION=" + "f" * 40, build)
                 else:
                     self.assertEqual(2, result.returncode, msg=result.stderr)
+                    self.assertTrue(Path(owned[1]).is_dir())
                     expected = (
                         "Cannot use captured inference source declaration at "
                         + str(Path(owned[1]) / "context/artifacts/nmrnet-source.paths")
@@ -331,24 +341,24 @@ class CapturedInputTests(unittest.TestCase):
                     self.assertEqual(before, (record.read_bytes(), record.stat().st_ino))
                     if case == "link":
                         self.assertEqual("outside declaration\n", (fixture.root / "outside-declaration").read_text())
-                self.assert_retired_capture(fixture)
+                self.assert_retained_capture(fixture)
 
-    def test_failed_build_retires_capture_and_preserves_the_previous_image_record(self):
+    def test_failed_build_retains_capture_and_preserves_the_previous_image_output(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = LauncherFixture(Path(directory))
-            record = fixture.root / ".work/inference/image-id"
-            previous = b"sha256:" + b"c" * 64 + b"\n"
-            record.write_bytes(previous)
+            record = fixture.image_output()
+            previous = record.read_bytes(), record.stat().st_ino
             result = fixture.run("inference_image.sh", "build", additions={"NMRNET_FAKE_BUILD_STATUS": "7"})
             self.assertEqual(7, result.returncode, msg=result.stderr)
-            self.assertEqual(previous, record.read_bytes())
-            self.assert_retired_capture(fixture)
+            self.assertEqual(previous, (record.read_bytes(), record.stat().st_ino))
+            self.assertEqual(record, fixture.image_output())
+            self.assert_retained_capture(fixture)
 
     def test_next_action_requires_successful_build_and_cleanup(self):
         cases = (
             ({}, 0),
             ({"NMRNET_FAKE_BUILD_STATUS": "7"}, 7),
-            ({"BASH_FUNC_rm%%": '() { if [[ "$*" == *"/.build."* ]]; then return 9; fi; command rm "$@"; }'}, 9),
+            ({"BASH_FUNC_rm%%": '() { if [[ "$*" == *nmrnet-docker-client.* ]]; then return 9; fi; command rm "$@"; }'}, 9),
         )
         for additions, status in cases:
             with self.subTest(status=status), tempfile.TemporaryDirectory() as directory:
@@ -356,20 +366,22 @@ class CapturedInputTests(unittest.TestCase):
                 result = fixture.run("inference_image.sh", "build", additions=additions)
                 self.assertEqual(status, result.returncode, msg=result.stderr)
                 self.assertEqual(status == 0, "make packages/import" in result.stderr)
+                self.retain_client_cleanup(result.stderr)
 
-    def test_cleanup_failure_preserves_primary_and_reports_its_owned_capture(self):
+    def test_client_cleanup_failure_preserves_primary_and_reports_its_private_state(self):
         for build_status, expected_status in (("0", 9), ("7", 7)):
             with self.subTest(build_status=build_status), tempfile.TemporaryDirectory() as directory:
                 fixture = LauncherFixture(Path(directory))
-                function = '() { if [[ "$*" == *"/.build."* ]]; then return 9; fi; command rm "$@"; }'
+                function = '() { if [[ "$*" == *nmrnet-docker-client.* ]]; then return 9; fi; command rm "$@"; }'
                 result = fixture.run(
                     "inference_image.sh",
                     "build",
                     additions={"BASH_FUNC_rm%%": function, "NMRNET_FAKE_BUILD_STATUS": build_status},
                 )
                 self.assertEqual(expected_status, result.returncode, msg=result.stderr)
-                self.assertIn("Cannot confirm owned inference build capture removal; attempted path", result.stderr)
-                self.assertEqual(1, len(list((fixture.root / ".work/inference").glob(".build.*"))))
+                self.assertIn("Cannot confirm owned Docker client configuration removal; attempted path", result.stderr)
+                self.assert_retained_capture(fixture)
+                self.retain_client_cleanup(result.stderr)
 
     def test_streamed_build_checks_selected_wheel_bytes(self):
         for corrupt in (False, True):
@@ -398,4 +410,4 @@ class CapturedInputTests(unittest.TestCase):
                     self.assertEqual(0, result.returncode, msg=result.stderr)
                     self.assertEqual(expected, fixture.build_evidence()["wheelhouse_manifest"][wheel.name]["sha256"])
                     self.assertNotIn("private-unrelated.txt", fixture.build_evidence()["wheelhouse_manifest"])
-                self.assert_retired_capture(fixture)
+                self.assert_retained_capture(fixture)

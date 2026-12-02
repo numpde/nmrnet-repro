@@ -18,6 +18,7 @@ from contextlib import suppress
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.fixtures.image_outputs import image_output, publish_image
 from tests.test_checker import CheckerDependencyFixture
 
 # Both maintained test lanes set /workspace as the working directory; fixture
@@ -48,6 +49,7 @@ class CheckerLauncherTests(CheckerDependencyFixture):
             "docker_client.sh",
             "inference_native.sh",
             "image_lifecycle.sh",
+            "git_metadata.sh",
         ):
             shutil.copyfile(ROOT / "tools" / name, self.root / "tools" / name)
         (self.root / "tools/docker.sh").rename(self.root / "tools/docker-real.sh")
@@ -80,6 +82,8 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
         (self.root / ".work/checker").mkdir(parents=True)
         self.directory.rename(self.root / ".work/checker/dependencies")
         self.directory = self.root / ".work/checker/dependencies"
+        publish_image(self.root, "checker", "sha256:" + "c" * 64, "unix:///var/run/docker.sock")
+        (self.root / "bin/git").symlink_to(ROOT / "tests/fixtures/git_metadata.sh")
         pool = self.root / "pool"
         pool.mkdir()
         wheel = next(item["file"] for item in self.document["packages"] if item["name"] == "ruff")
@@ -113,6 +117,10 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
             "PYTHONPATH": str(ROOT),
             "PATH": str(self.root / "bin") + ":" + str(Path(sys.executable).parent) + ":" + os.defpath,
             "CHECKER_FIXTURE_STATE": str(self.root / "state"),
+            "NMRNET_TEST_GIT_REPOSITORY": str(self.root),
+            "NMRNET_TEST_GIT_PARENT_HEAD": "a" * 40,
+            "NMRNET_TEST_GIT_UPSTREAM_HEAD": "a" * 40,
+            "NMRNET_TEST_GIT_STATE": "clean",
             "CHECKER_FIXTURE_BUILD_OUTPUT": "sha256:" + "d" * 64 + "\n",
             "CHECKER_FIXTURE_INSPECTED_ID": "sha256:" + "d" * 64,
             "NMRNET_WHEELHOUSE_INPUT": str(pool),
@@ -226,14 +234,14 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
             )
         )
         self._observe_wrappers("rm")
-        record = self.root / ".work/checker/image-id"
-        predecessor = "sha256:" + "c" * 64 + "\n"
-        record.write_text(predecessor)
+        record = image_output(self.root, "checker", "unix:///var/run/docker.sock")
+        predecessor = record.read_text()
         ready = self.root / "state/client-ready"
         ready.unlink(missing_ok=True)
         order = self.root / "state/retirement-order.jsonl"
         order.unlink(missing_ok=True)
         before = len(self.calls())
+        previous_captures = set((self.root / "tmp").glob("*_build.in-progress/inputs/build"))
         additions = {
             "CHECKER_FIXTURE_HOLD": operations[-1],
             "CHECKER_FIXTURE_HOLD_CALL": str(before + len(operations)),
@@ -245,8 +253,8 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
         self.assertEqual(str(held["pid"]), ready.read_text())
         client = Path(held["client_config"]).parent
         self.assertTrue(client.is_dir())
-        captures = list((self.root / ".work/checker").glob(".build.*"))
-        self.assertEqual(int(len(operations) > 1), len(captures))
+        captures = set((self.root / "tmp").glob("*_build.in-progress/inputs/build")) - previous_captures
+        self.assertEqual(int(action == "build"), len(captures))
         stdout, stderr = process.communicate(timeout=7)
         self._remember(stderr)
         self.assertEqual(124, process.returncode, msg=stderr)
@@ -261,14 +269,8 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
         self.assertTrue(all(item["client_stopped"] for item in observed))
         self.assertIn(str(client), [item["target"] for item in observed])
         for capture in captures:
-            if operations[-1] == "build":
-                self.assertIn(str(capture), [item["target"] for item in observed])
-                self.assertFalse(capture.exists())
-            else:
-                self.assertNotIn(str(capture), [item["target"] for item in observed])
-                self.assertTrue(capture.is_dir())
-                self.assertIn(str(capture), stderr)
-                shutil.rmtree(capture)
+            self.assertNotIn(str(capture), [item["target"] for item in observed])
+            self.assertTrue(capture.is_dir())
 
     def test_actual_operation_deadlines_stop_client_before_checker_teardown(self):
         # Port dapp32 39819ec's test_target_deadline_stops_work_before_teardown:
@@ -363,14 +365,10 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
             receipt = self.calls()[-1]["receipt_directory"]
             data = [
                 b"bash",
-                f"Cannot record checker image: local image inspection failed (status {primary}).\n".encode(),
+                (f"Cannot record checker image: local image inspection failed (status {primary}).\n"
+                 f"Checker inspection receipt directory before publication: {receipt}. "
+                 "Inspect the dated run if publication moved it.\n").encode(),
                 b"",
-                b"0",
-                b"",
-                b"0",
-                b"",
-                b"0",
-                receipt.encode(),
                 b"0",
             ]
         expected = [b"bash", b"-eu", b"-c", program.encode(), *data]
@@ -416,18 +414,18 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
             result = fixture.launch("build")
         self.assertEqual(0, result.returncode, msg=result.stderr)
         self.assertEqual("Checker image recorded: sha256:" + "d" * 64 + "\n", result.stdout)
-        self.assertEqual("sha256:" + "d" * 64 + "\n", (fixture.root / ".work/checker/image-id").read_text())
+        self.assertEqual("sha256:" + "d" * 64, json.loads(image_output(fixture.root, "checker", "unix:///var/run/docker.sock").read_text())["images"][0]["id"])
 
     def test_missing_selected_response_fails_without_inventing_response_effects(self):
-        record = self.root / ".work/checker/image-id"
-        predecessor = b"sha256:" + b"c" * 64 + b"\n"
-        for field, prefix, cause_file, operations in (
-            ("CHECKER_FIXTURE_BUILD_OUTPUT", "nmrnet-inference-native.", "command.log", ["run", "run", "build"]),
-            ("CHECKER_FIXTURE_INSPECTED_ID", "nmrnet-checker-admission.", "stderr", ["run", "run", "build", "image"]),
+        record = image_output(self.root, "checker", "unix:///var/run/docker.sock")
+        predecessor = record.read_bytes()
+        for field, cause_file, operations in (
+            ("CHECKER_FIXTURE_BUILD_OUTPUT", "logs/build.log", ["run", "run", "build"]),
+            ("CHECKER_FIXTURE_INSPECTED_ID", "inputs/build/admission/stderr", ["run", "run", "build", "image"]),
         ):
             with self.subTest(field=field):
-                record.write_bytes(predecessor)
-                before_calls, before_retained = len(self.calls()), set(self.retained)
+                before_calls = len(self.calls())
+                before_runs = set((self.root / "tmp").glob("*_build.in-progress"))
                 value = self.environment.pop(field)
                 try:
                     result = self.launch("build")
@@ -435,7 +433,7 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
                     self.assertEqual("", result.stdout)
                     self.assertEqual(predecessor, record.read_bytes())
                     self.assertEqual(operations, [call["arguments"][0] for call in self.calls()[before_calls:]])
-                    evidence = [path for path in self.retained - before_retained if path.name.startswith(prefix)]
+                    evidence = list(set((self.root / "tmp").glob("*_build.in-progress")) - before_runs)
                     self.assertEqual(1, len(evidence), msg=result.stderr)
                     self.assertIn(f"KeyError: '{field}'".encode(), (evidence[0] / cause_file).read_bytes())
                     if field == "CHECKER_FIXTURE_BUILD_OUTPUT":
@@ -447,7 +445,7 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
                         self.assertEqual(predecessor, record.read_bytes())
                     else:
                         receipt = Path(self.calls()[-1]["receipt_directory"])
-                        self.assertEqual(evidence[0], receipt)
+                        self.assertEqual(evidence[0] / "inputs/build/admission", receipt)
                         self.assertEqual(b"", (receipt / "stdout").read_bytes())
                 finally:
                     self.environment[field] = value
@@ -465,8 +463,8 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
         ledger.rmdir()
         with self.assertRaises(FileNotFoundError):
             self.calls()
-        record = self.root / ".work/checker/image-id"
-        predecessor = b"sha256:" + b"c" * 64 + b"\n"
+        record = image_output(self.root, "checker", "unix:///var/run/docker.sock")
+        predecessor = record.read_bytes()
         record.write_bytes(predecessor)
         rejected = self.launch("build")
         self.assertEqual(1, rejected.returncode, msg=rejected.stderr)
@@ -476,9 +474,9 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
         self.assertFalse(ledger.exists())
         self.assertEqual([], list((self.root / "state").iterdir()))
         self.assertEqual(predecessor, record.read_bytes())
-        self.assertEqual({"dependencies", "image-id"}, {path.name for path in record.parent.iterdir()})
+        self.assertEqual(record, image_output(self.root, "checker", "unix:///var/run/docker.sock"))
 
-    def test_offline_build_captures_consumed_bytes_records_observed_id_and_retires_capture(self):
+    def test_offline_build_retains_consumed_bytes_and_records_observed_id(self):
         selected = self.root / "tools/checker.py"
         expected = hashlib.sha256(selected.read_bytes()).hexdigest()
         installer = Path("host/bootstrap/acquisition/acquisition_tool/installer")
@@ -507,9 +505,12 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
         }
         self.assertEqual(declared | {".complete"}, streamed)
         self.assertNotEqual(Path(evidence["context"]), self.root)
-        self.assertFalse(Path(evidence["context"]).exists())
-        self.assertFalse(Path(evidence["dependencies"]).exists())
-        self.assertEqual("sha256:" + "d" * 64 + "\n", (self.root / ".work/checker/image-id").read_text())
+        output = image_output(self.root, "checker", "unix:///var/run/docker.sock")
+        context = output.parent / "inputs/build/context"
+        self.assertTrue(context.is_dir())
+        self.assertTrue((context.parent / "dependencies").is_dir())
+        self.assertEqual(expected, hashlib.sha256((context / "tools/checker.py").read_bytes()).hexdigest())
+        self.assertEqual("sha256:" + "d" * 64, json.loads(output.read_text())["images"][0]["id"])
         calls = self.calls()
         self.assertEqual(["run", "run", "build", "image"], [call["arguments"][0] for call in calls])
         self.assertTrue(all(not call["ambient_engine"] for call in calls))
@@ -517,99 +518,18 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
         build = next(call["arguments"] for call in calls if call["arguments"][0] == "build")
         self.assertEqual("default", build[build.index("--builder") + 1])
 
-    def test_build_failure_and_wrong_observed_id_preserve_predecessor_and_retire_capture(self):
-        record = self.root / ".work/checker/image-id"
-        record.write_text("sha256:" + "c" * 64 + "\n")
+    def test_build_failure_and_wrong_observed_id_preserve_predecessor_and_captured_inputs(self):
+        record = image_output(self.root, "checker", "unix:///var/run/docker.sock")
+        previous = record.read_bytes()
         for additions in ({"CHECKER_FIXTURE_BUILD_FAIL": "1"}, {"CHECKER_FIXTURE_INSPECTED_ID": "sha256:" + "e" * 64}):
             with self.subTest(additions=additions):
                 result = self.launch("build", additions=additions)
                 self.assertNotEqual(result.returncode, 0)
-                self.assertEqual("sha256:" + "c" * 64 + "\n", record.read_text())
+                self.assertEqual(previous, record.read_bytes())
+                self.assertEqual(record, image_output(self.root, "checker", "unix:///var/run/docker.sock"))
                 evidence = json.loads((self.root / "state/build.json").read_text())
-                self.assertFalse(Path(evidence["context"]).exists())
-                self.assertFalse(Path(evidence["dependencies"]).exists())
-
-    def test_failed_capture_cleanup_preserves_build_status_and_reports_retained_capture(self):
-        (self.root / "bin/rm").symlink_to(ROOT / "tests/fixtures/checker_native_command.py")
-        record = self.root / ".work/checker/image-id"
-        record.write_text("sha256:" + "c" * 64 + "\n")
-        result = self.launch("build", additions={"CHECKER_FIXTURE_BUILD_FAIL": "1", "CHECKER_FIXTURE_CAPTURE_CLEANUP_FAIL": "1"})
-        self.assertEqual(7, result.returncode, msg=result.stderr)
-        self.assertEqual("sha256:" + "c" * 64 + "\n", record.read_text())
-        evidence = json.loads((self.root / "state/build.json").read_text())
-        capture = Path(evidence["context"]).parent
-        self.assertTrue(Path(evidence["context"]).is_dir())
-        self.assertTrue(Path(evidence["dependencies"]).is_dir())
-        self.assertIn("Cannot confirm checker build capture removal", result.stderr)
-        self.assertIn(str(capture), result.stderr)
-        self.assertEqual(
-            [["-rf", "--", str(capture)]],
-            [json.loads(line) for line in (self.root / "state/cleanup.jsonl").read_text().splitlines()],
-        )
-
-    def test_successful_build_with_failed_capture_cleanup_fails_and_keeps_published_record(self):
-        (self.root / "bin/rm").symlink_to(ROOT / "tests/fixtures/checker_native_command.py")
-        result = self.launch("build", additions={"CHECKER_FIXTURE_CAPTURE_CLEANUP_FAIL": "1"})
-        self.assertEqual(13, result.returncode, msg=result.stderr)
-        self.assertEqual("sha256:" + "d" * 64 + "\n", (self.root / ".work/checker/image-id").read_text())
-        evidence = json.loads((self.root / "state/build.json").read_text())
-        capture = Path(evidence["context"]).parent
-        self.assertTrue(capture.is_dir())
-        self.assertIn("build capture", result.stderr)
-        self.assertIn(str(capture), result.stderr)
-        self.assertEqual(
-            [["-rf", "--", str(capture)]],
-            [json.loads(line) for line in (self.root / "state/cleanup.jsonl").read_text().splitlines()],
-        )
-
-    def test_failed_record_rename_retires_only_owned_temporary_and_preserves_predecessor(self):
-        for command in ("mv", "rm"):
-            (self.root / "bin" / command).symlink_to(ROOT / "tests/fixtures/checker_native_command.py")
-        record = self.root / ".work/checker/image-id"
-        predecessor = "sha256:" + "c" * 64 + "\n"
-        record.write_text(predecessor)
-        unrelated = self.root / ".work/checker/.image-id.predecessor"
-        unrelated.write_text("retained unrelated file\n")
-        result = self.launch("build", additions={"CHECKER_FIXTURE_RECORD_RENAME_FAIL": "1"})
-        self.assertEqual(9, result.returncode, msg=result.stderr)
-        self.assertEqual(predecessor, record.read_text())
-        self.assertEqual("retained unrelated file\n", unrelated.read_text())
-        rename = json.loads((self.root / "state/record-rename.json").read_text())
-        temporary = Path(rename[-2])
-        self.assertFalse(temporary.exists())
-        evidence = json.loads((self.root / "state/build.json").read_text())
-        capture = Path(evidence["context"]).parent
-        self.assertFalse(capture.exists())
-        self.assertEqual(
-            [["-f", "--", str(temporary)], ["-rf", "--", str(capture)]],
-            [json.loads(line) for line in (self.root / "state/cleanup.jsonl").read_text().splitlines()],
-        )
-
-    def test_failed_record_cleanup_reports_retained_temporary_and_preserves_rename_status(self):
-        for command in ("mv", "rm"):
-            (self.root / "bin" / command).symlink_to(ROOT / "tests/fixtures/checker_native_command.py")
-        record = self.root / ".work/checker/image-id"
-        predecessor = "sha256:" + "c" * 64 + "\n"
-        record.write_text(predecessor)
-        result = self.launch(
-            "build", additions={"CHECKER_FIXTURE_RECORD_RENAME_FAIL": "1", "CHECKER_FIXTURE_RECORD_CLEANUP_FAIL": "1"}
-        )
-        self.assertEqual(9, result.returncode, msg=result.stderr)
-        self.assertEqual(predecessor, record.read_text())
-        rename = json.loads((self.root / "state/record-rename.json").read_text())
-        temporary = Path(rename[-2])
-        self.assertEqual("sha256:" + "d" * 64 + "\n", temporary.read_text())
-        self.assertIn("unpublished checker image record", result.stderr)
-        self.assertIn("attempted path", result.stderr)
-        self.assertIn(str(temporary), result.stderr)
-        evidence = json.loads((self.root / "state/build.json").read_text())
-        capture = Path(evidence["context"]).parent
-        self.assertFalse(capture.exists())
-        self.assertEqual(
-            [["-f", "--", str(temporary)], ["-rf", "--", str(capture)]],
-            [json.loads(line) for line in (self.root / "state/cleanup.jsonl").read_text().splitlines()],
-        )
-
+                self.assertTrue(Path(evidence["context"]).is_dir())
+                self.assertTrue(Path(evidence["dependencies"]).is_dir())
     def test_check_preview_is_offline_readonly_and_download_only_writes_owned_stage(self):
         before = sorted(str(path.relative_to(self.root)) for path in self.root.rglob("*"))
         check = self.launch("check", preview=True)
@@ -697,22 +617,23 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
     def test_failed_captured_verification_retains_borrowed_inputs(self):
         result = self.launch("build", additions={"CHECKER_FIXTURE_RUN_STATUS": "37", "CHECKER_FIXTURE_RUN_STATUS_CALL": "2"})
         self.assertEqual(37, result.returncode, msg=result.stderr)
-        self.assertIn("operation retirement is unconfirmed", result.stderr)
-        captures = list((self.root / ".work/checker").glob(".build.*"))
+        self.assertEqual("checker run diagnostic\n", result.stderr)
+        captures = list((self.root / "tmp").glob("*_build.in-progress/inputs/build"))
         self.assertEqual(1, len(captures))
         self.assertTrue((captures[0] / "dependencies").is_dir())
+        self.assertTrue(captures[0].parent.parent.name.endswith('.in-progress'))
         self.assertEqual(["run", "run"], [call["arguments"][0] for call in self.calls()])
+        self.assertEqual("sha256:" + "c" * 64, json.loads(image_output(self.root, "checker", "unix:///var/run/docker.sock").read_text())["images"][0]["id"])
 
     def test_raw_combined_receipt_and_build_identity_gate_publication(self):
         good = self.launch("build")
         self.assertEqual(0, good.returncode, msg=good.stderr)
         self.assertEqual("Checker image recorded: sha256:" + "d" * 64 + "\n", good.stdout)
         self.assertFalse(Path(self.calls()[-1]["receipt_directory"]).exists())
-        record = self.root / ".work/checker/image-id"
-        predecessor = "sha256:" + "c" * 64 + "\n"
+        record = image_output(self.root, "checker", "unix:///var/run/docker.sock")
+        predecessor = record.read_text()
         for fault in ("malformed-build", "missing-lf", "extra-lf", "wrong-label", "cap-stdout", "cap-stderr", "link", "fifo"):
             with self.subTest(fault=fault):
-                record.write_text(predecessor)
                 before = len(self.calls())
                 # silent-defaults: allow-contract -- Malformed build output and malformed inspection receipts are explicit faults at different admission phases; proof=tests/test_checker_launcher.py::CheckerLauncherTests.test_raw_combined_receipt_and_build_identity_gate_publication
                 additions = (
@@ -732,7 +653,7 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
                 evidence = json.loads((self.root / "state/build.json").read_text())
                 # The fake engine consumed the stream before replying. Joined
                 # local readers no longer borrow capture, even for a refused ID.
-                self.assertFalse(Path(evidence["context"]).parent.exists())
+                self.assertTrue(Path(evidence["context"]).parent.is_dir())
                 self.assertFalse(Path(calls[-1]["client_config"]).parent.exists())
                 if fault != "malformed-build":
                     receipt = Path(calls[-1]["receipt_directory"])
@@ -776,35 +697,23 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
                 self.assertIn(str(receipt), result.stderr)
                 self.assertEqual(b"checker daemon cause\n", (receipt / "stderr").read_bytes())
                 self.assertFalse(Path(self.calls()[-1]["client_config"]).parent.exists())
-                self.assertFalse(Path(json.loads((self.root / "state/build.json").read_text())["context"]).parent.exists())
-                self.assertFalse((self.root / ".work/checker/image-id").exists())
+                self.assertTrue(Path(json.loads((self.root / "state/build.json").read_text())["context"]).parent.is_dir())
+                self.assertEqual("sha256:" + "c" * 64, json.loads(image_output(self.root, "checker", "unix:///var/run/docker.sock").read_text())["images"][0]["id"])
 
-    def test_client_and_receipt_removal_failures_report_attempt_truth(self):
+    def test_client_removal_failures_report_attempt_truth(self):
         self._observe_wrappers("rm")
-        for kind, primary, deletion in (
-            ("CLIENT", 0, False),
-            ("CLIENT", 37, False),
-            ("CLIENT", 0, True),
-            ("ADMISSION", 0, False),
-            ("ADMISSION", 0, True),
-        ):
-            with self.subTest(kind=kind, primary=primary, deletion=deletion):
-                # silent-defaults: allow-contract -- Closed cleanup stimuli select delete-then-fail or failure without removal; assertions inspect the actual directory effect; proof=tests/test_checker_launcher.py::CheckerLauncherTests.test_client_and_receipt_removal_failures_report_attempt_truth
-                additions = {f"CHECKER_FIXTURE_{kind}_CLEANUP_FAIL": "delete" if deletion else "retain"}
-                if kind == "CLIENT":
-                    additions["CHECKER_FIXTURE_RUN_STATUS"] = str(primary)
-                # silent-defaults: allow-contract -- Client cleanup is exercised through check and admission-receipt cleanup through build; proof=tests/test_checker_launcher.py::CheckerLauncherTests.test_client_and_receipt_removal_failures_report_attempt_truth
-                result = self.launch("check" if kind == "CLIENT" else "build", additions=additions)
-                # silent-defaults: allow-contract -- A nonzero primary wins; otherwise the client and admission cleanup faults expect their distinct statuses 41 and 42; proof=tests/test_checker_launcher.py::CheckerLauncherTests.test_client_and_receipt_removal_failures_report_attempt_truth
-                self.assertEqual(primary or (41 if kind == "CLIENT" else 42), result.returncode, msg=result.stderr)
-                self.assertIn("attempted path", result.stderr)
-                call = self.calls()[-1]
-                target = Path(call["client_config"]).parent if kind == "CLIENT" else Path(call["receipt_directory"])
+        for primary, deletion in ((0, False), (37, False), (0, True)):
+            with self.subTest(primary=primary, deletion=deletion):
+                additions = {
+                    "CHECKER_FIXTURE_CLIENT_CLEANUP_FAIL": "delete" if deletion else "retain",
+                    "CHECKER_FIXTURE_RUN_STATUS": str(primary),
+                }
+                result = self.launch("check", additions=additions)
+                self.assertEqual(primary or 41, result.returncode, msg=result.stderr)
+                target = Path(self.calls()[-1]["client_config"]).parent
                 self.retained.add(target)
                 self.assertEqual(not deletion, target.exists())
                 self.assertIn(str(target), result.stderr)
-                if kind == "ADMISSION":
-                    self.assertEqual("sha256:" + "d" * 64 + "\n", (self.root / ".work/checker/image-id").read_text())
 
     def test_unknown_inspection_startup_retains_all_paths_without_next_owner(self):
         self._observe_wrappers("bash", "mv")
@@ -813,21 +722,20 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
         self.assertEqual("ready-failure\n", (self.root / "state/ready-fault").read_text())
         self.assertEqual("4", (self.root / "state/ready-count").read_text())
         self.assertEqual(["run", "run", "build"], [call["arguments"][0] for call in self.calls()])
-        self.assertIn("Cannot confirm checker native client retirement", result.stderr)
+        self.assertIn("Checker native retirement is unconfirmed", result.stderr)
         self.assertTrue(Path(self.calls()[-1]["client_config"]).parent.is_dir())
         self.assertTrue(Path(json.loads((self.root / "state/build.json").read_text())["context"]).parent.is_dir())
-        receipts = [path for path in self.retained if path.name.startswith("nmrnet-checker-admission.")]
+        receipts = list((self.root / "tmp").glob("*_build.in-progress/inputs/build/admission"))
         self.assertEqual(1, len(receipts))
         self.assertTrue(receipts[0].is_dir())
         self.assertFalse((self.root / "state/cleanup-report.json").exists())
         self.assertFalse((self.root / "state/report.json").exists())
-        self.assertFalse((self.root / ".work/checker/image-id").exists())
+        self.assertEqual("sha256:" + "c" * 64, json.loads(image_output(self.root, "checker", "unix:///var/run/docker.sock").read_text())["images"][0]["id"])
 
     def test_actual_inspection_signals_exit_before_draining_full_stderr(self):
         self._observe_wrappers("bash")
-        record = self.root / ".work/checker/image-id"
-        predecessor = "sha256:" + "c" * 64 + "\n"
-        record.write_text(predecessor)
+        record = image_output(self.root, "checker", "unix:///var/run/docker.sock")
+        predecessor = record.read_text()
         for interrupt, status in ((signal.SIGHUP, 129), (signal.SIGINT, 130), (signal.SIGTERM, 143)):
             with self.subTest(interrupt=interrupt):
                 ready = self.root / "state/client-ready"
@@ -852,7 +760,7 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
                 # permitted cleanup before ANY stderr bytes are drained.
                 self.assertFalse(Path("/proc", str(call["pid"])).exists())
                 self.assertFalse(Path(call["client_config"]).parent.exists())
-                self.assertFalse(Path(json.loads((self.root / "state/build.json").read_text())["context"]).parent.exists())
+                self.assertTrue(Path(json.loads((self.root / "state/build.json").read_text())["context"]).parent.is_dir())
                 self.assertTrue(receipt.is_dir())
                 self.assertEqual(predecessor, record.read_text())
                 self.assertFalse((self.root / "state/cleanup-report.json").exists())
@@ -886,20 +794,20 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
                 os.close(writer)
                 observed = self._wait_blocked_report(process, "report.json")
                 call = self.calls()[-1]
-                record = self.root / ".work/checker/image-id"
+                record = image_output(self.root, "checker", "unix:///var/run/docker.sock")
                 record_inode = record.stat().st_ino
-                self.assertEqual("sha256:" + "d" * 64 + "\n", record.read_text())
+                self.assertEqual("sha256:" + "d" * 64, json.loads(record.read_text())["images"][0]["id"])
                 process.send_signal(interrupt)
                 self.assertEqual(status, process.wait(timeout=5))
-                self.assertEqual("sha256:" + "d" * 64 + "\n", record.read_text())
+                self.assertEqual("sha256:" + "d" * 64, json.loads(record.read_text())["images"][0]["id"])
                 self.assertEqual(record_inode, record.stat().st_ino)
                 self.assertFalse(Path("/proc", str(observed["pid"])).exists())
                 self.assertFalse(Path(call["client_config"]).parent.exists())
-                receipt = Path(call["receipt_directory"])
-                self.retained.add(receipt)
+                retained = record.parent / "inputs/build"
+                receipt = retained / "admission"
                 self.assertTrue(receipt.is_dir())
                 self.assertEqual(137, (receipt / "stdout").stat().st_size)
-                self.assertFalse(Path(json.loads((self.root / "state/build.json").read_text())["context"]).parent.exists())
+                self.assertTrue((retained / "context").is_dir())
                 _, stderr = process.communicate(timeout=3)
                 self.assertEqual("", stderr)
                 self.assertEqual({ord("x")}, set(os.read(reader, 65536)))
@@ -919,9 +827,10 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
         self.assertEqual("", stderr)
         self.assertFalse(Path(call["client_config"]).parent.exists())
         self.assertFalse(Path(call["receipt_directory"]).exists())
-        self.assertFalse(Path(json.loads((self.root / "state/build.json").read_text())["context"]).parent.exists())
+        output = image_output(self.root, "checker", "unix:///var/run/docker.sock")
+        self.assertTrue((output.parent / "inputs/build/context").is_dir())
         self.assertFalse((self.root / "state/cleanup-report.json").exists())
-        self.assertEqual("sha256:" + "d" * 64 + "\n", (self.root / ".work/checker/image-id").read_text())
+        self.assertEqual("sha256:" + "d" * 64, json.loads(image_output(self.root, "checker", "unix:///var/run/docker.sock").read_text())["images"][0]["id"])
 
     def test_cleanup_report_actual_signal_overrides_primary_but_ordinary130_does_not(self):
         self._observe_wrappers("bash")
@@ -945,6 +854,6 @@ with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as tar:
         self.assertEqual(130, process.wait(timeout=5))
         self.assertFalse(Path("/proc", str(observed["pid"])).exists())
         self.assertEqual(b"checker daemon cause\n", (receipt / "stderr").read_bytes())
-        self.assertFalse((self.root / ".work/checker/image-id").exists())
+        self.assertEqual("sha256:" + "c" * 64, json.loads(image_output(self.root, "checker", "unix:///var/run/docker.sock").read_text())["images"][0]["id"])
         process.communicate(timeout=3)
         self.assertEqual({ord("x")}, set(os.read(reader, 65536)))

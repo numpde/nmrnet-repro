@@ -115,7 +115,7 @@ def main():
             build_output = os.environ["CHECKER_FIXTURE_BUILD_OUTPUT"]
         if arguments[-1] != "-" or "--build-context" in arguments:
             raise SystemExit(97)
-        capture = next((state.parent / ".work/checker").glob(".build.*"))
+        capture = Path(arguments[arguments.index("--iidfile") + 1]).parent
         temporary = tempfile.TemporaryDirectory(prefix="checker-stream-fixture-")
         context = Path(temporary.name)
         with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
@@ -138,7 +138,7 @@ def main():
         (state / "label").write_text(label)
         if fail_build:
             raise SystemExit(7)
-        sys.stdout.write(build_output)
+        Path(arguments[arguments.index("--iidfile") + 1]).write_text(build_output)
     elif arguments[:2] == ["image", "inspect"]:
         if arguments != [
             "image",

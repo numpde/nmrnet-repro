@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Check the supported launcher's actual argv without engine access."""
 
+import json
 import os
+import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -12,8 +15,17 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from tests.fixtures.image_outputs import publish_image
+
 
 class LauncherTests(unittest.TestCase):
+    def inspection_receipts(self, diagnostic):
+        match = re.search(r"^Checker image inspection receipts retained at (.+)\.$", diagnostic, re.M)
+        self.assertIsNotNone(match, msg=diagnostic)
+        path = Path(shlex.split(match.group(1))[0])
+        self.addCleanup(shutil.rmtree, path, True)
+        return path
+
     def test_foreground_process_lane_is_focused_offline_and_reaps_children(self):
         with tempfile.TemporaryDirectory() as directory:
             checkout, environment = self.checker_checkout(directory)
@@ -59,7 +71,17 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(["-p", "test_worker_main.py", "-v"], arguments[-3:])
 
     def command(self, lane, archive=None):
-        environment = dict(os.environ)
+        if lane.startswith("test"):
+            temporary = tempfile.TemporaryDirectory()
+            self.addCleanup(temporary.cleanup)
+            checkout, environment = self.checker_checkout(temporary.name)
+            for name in ("host", "make", "containers/packages"):
+                (checkout / name).mkdir(parents=True, exist_ok=True)
+            (checkout / "containers/packages/Dockerfile.lock").write_text("argv witness only")
+            launcher = checkout / "tools/container.sh"
+        else:
+            environment = dict(os.environ)
+            launcher = Path("tools/container.sh")
         environment.update(
             NMRNET_DOCKER_CONTEXT_INPUT="test-local",
             NMRNET_DOCKER_CONTEXT_INPUT_ORIGIN="command line",
@@ -76,7 +98,7 @@ class LauncherTests(unittest.TestCase):
         if archive is not None:
             environment["NMRNET_ARCHIVE_INPUT"] = archive
         return subprocess.run(
-            ["bash", "tools/container.sh", "--print", lane], env=environment, text=True, capture_output=True, check=False
+            ["bash", str(launcher), "--print", lane], env=environment, text=True, capture_output=True, check=False
         )
 
     def test_test_lane_is_offline_and_reads_only_authored_inputs(self):
@@ -89,13 +111,14 @@ class LauncherTests(unittest.TestCase):
         self.assertIn("NMRNET_IN_CONTAINER=1", arguments)
         self.assertIn("--init", arguments)
         mounts = [arguments[i + 1] for i, item in enumerate(arguments) if item == "--mount"]
-        self.assertEqual(13, len(mounts))
+        self.assertEqual(14, len(mounts))
         self.assertEqual(
             {
                 "/workspace/tools",
                 "/workspace/tests",
                 "/workspace/Makefile",
                 "/workspace/host",
+                "/workspace/make",
                 "/workspace/requirements",
                 "/workspace/containers/packages/Dockerfile.lock",
                 "/workspace/nmrnet_inference",
@@ -134,8 +157,7 @@ if [[ ${1-} == --pool-owner && ${3-} == map-owner ]]; then
 fi
 exec bash "$(dirname "$0")/docker-real.sh" "$@"
 """)
-        (checkout / ".work/checker").mkdir(parents=True)
-        (checkout / ".work/wheelhouse").mkdir()
+        (checkout / ".work/wheelhouse").mkdir(parents=True)
         (checkout / "bin").mkdir()
         # These fake owners exercise launcher admission and cleanup without an
         # engine or Git dependency in the base-image unit lane. The separate Git
@@ -169,7 +191,7 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
     def test_checker_consumer_holds_image_lease_through_engine_run(self):
         with tempfile.TemporaryDirectory() as temporary:
             checkout, environment = self.checker_checkout(temporary, run_status=0)
-            (checkout / ".work/checker/image-id").write_text("sha256:" + "a" * 64 + "\n")
+            publish_image(checkout, "checker", "sha256:" + "a" * 64, "unix:///var/run/docker.sock")
             environment["FAKE_CHECK_LEASE_DIR"] = str(checkout)
             result = subprocess.run(
                 ["bash", str(checkout / "tools/container.sh"), "test/repository"],
@@ -190,7 +212,7 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
         self.assertEqual("none", arguments[arguments.index("--network") + 1])
         self.assertIn("--read-only", arguments)
         mounts = [arguments[index + 1] for index, value in enumerate(arguments) if value == "--mount"]
-        self.assertEqual(12, len(mounts))
+        self.assertEqual(13, len(mounts))
         self.assertEqual(
             {
                 "/workspace/Makefile",
@@ -198,6 +220,7 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
                 "/workspace/tools",
                 "/workspace/tests",
                 "/workspace/host",
+                "/workspace/make",
                 "/workspace/nmrnet_inference",
                 "/workspace/nmrnet_provider",
                 "/consumer/nmrnet_provider",
@@ -224,12 +247,13 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
         self.assertIn("--init", arguments)
         self.assertIn("--read-only", arguments)
         mounts = [arguments[i + 1] for i, value in enumerate(arguments) if value == "--mount"]
-        self.assertEqual(10, len(mounts))
+        self.assertEqual(11, len(mounts))
         self.assertEqual(
             {
                 "/workspace/tools",
                 "/workspace/tests",
                 "/workspace/host",
+                "/workspace/make",
                 "/workspace/nmrnet_inference",
                 "/workspace/nmrnet_provider",
                 "/consumer/nmrnet_provider",
@@ -257,12 +281,13 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
                 self.assertEqual("none", arguments[arguments.index("--network") + 1])
                 self.assertIn("--read-only", arguments)
                 mounts = [arguments[i + 1] for i, argument in enumerate(arguments) if argument == "--mount"]
-                self.assertEqual(10, len(mounts))
+                self.assertEqual(11, len(mounts))
                 self.assertEqual(
                     {
                         "/workspace/tools",
                         "/workspace/tests",
                         "/workspace/host",
+                        "/workspace/make",
                         "/workspace/nmrnet_inference",
                         "/workspace/nmrnet_provider",
                         "/consumer/nmrnet_provider",
@@ -326,7 +351,7 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
     def test_repository_mapping_cancellation_waits_for_owner_before_cleanup(self):
         with tempfile.TemporaryDirectory() as temporary:
             checkout, environment = self.checker_checkout(temporary)
-            (checkout / ".work/checker/image-id").write_text("sha256:" + "a" * 64 + "\n")
+            publish_image(checkout, "checker", "sha256:" + "a" * 64, "unix:///var/run/docker.sock")
             ready = checkout / "mapping-ready"
             settled = checkout / "mapping-settled"
             (checkout / "tools/docker.sh").write_text("""#!/bin/bash
@@ -365,17 +390,20 @@ while :; do sleep 0.1; done
         image = b"sha256:" + b"a" * 64
         with tempfile.TemporaryDirectory() as temporary:
             checkout, environment = self.checker_checkout(temporary)
-            record = checkout / ".work/checker/image-id"
+            record = publish_image(checkout, "checker", "sha256:" + "a" * 64, "unix:///var/run/docker.sock")
+            facts = json.loads(record.read_text())
             for data in (
                 b"python:latest\n",
-                image,
+                image + b"\n",
                 image + b"\n\n",
                 image + b"\x00\n",
                 image[:20] + b"\x00" + image[21:] + b"\n",
                 image + b"\r\n",
             ):
                 with self.subTest(data=data):
-                    record.write_bytes(data)
+                    facts["images"][0]["id"] = data.decode("ascii")
+                    record.write_text(json.dumps(facts))
+                    malformed = record.read_bytes(), record.stat().st_ino
                     result = subprocess.run(
                         ["bash", str(checkout / "tools/container.sh"), "test/repository"],
                         env=environment,
@@ -385,8 +413,10 @@ while :; do sleep 0.1; done
                     )
                     self.assertEqual(2, result.returncode, msg=result.stderr)
                     self.assertFalse((checkout / "engine-log").exists())
+                    self.assertEqual(malformed, (record.read_bytes(), record.stat().st_ino))
             record.unlink()
-            (checkout / "target").write_bytes(image + b"\n")
+            facts["images"][0]["id"] = image.decode("ascii")
+            (checkout / "target").write_text(json.dumps(facts))
             record.symlink_to(checkout / "target")
             result = subprocess.run(
                 ["bash", str(checkout / "tools/container.sh"), "test/repository"],
@@ -401,7 +431,7 @@ while :; do sleep 0.1; done
     def test_repository_requires_observed_immutable_identity(self):
         with tempfile.TemporaryDirectory() as temporary:
             checkout, environment = self.checker_checkout(temporary)
-            (checkout / ".work/checker/image-id").write_text("sha256:" + "a" * 64 + "\n")
+            publish_image(checkout, "checker", "sha256:" + "a" * 64, "unix:///var/run/docker.sock")
             environment["OBSERVED_IMAGE"] = "sha256:" + "b" * 64
             result = subprocess.run(
                 ["bash", str(checkout / "tools/container.sh"), "test/repository"],
@@ -413,13 +443,13 @@ while :; do sleep 0.1; done
             self.assertEqual(2, result.returncode, msg=result.stderr)
             self.assertIn("identity differs", result.stderr)
             self.assertEqual(1, len((checkout / "engine-log").read_text().splitlines()))
-            self.assertEqual({checkout / ".work/checker", checkout / ".work/wheelhouse"}, set((checkout / ".work").iterdir()))
+            self.assertEqual({checkout / ".work/wheelhouse"}, set((checkout / ".work").iterdir()))
 
     def test_repository_failure_keeps_status_and_removes_owned_metadata(self):
         with tempfile.TemporaryDirectory() as temporary:
             checkout, environment = self.checker_checkout(temporary, run_status=19)
             image = "sha256:" + "a" * 64
-            (checkout / ".work/checker/image-id").write_text(image + "\n")
+            publish_image(checkout, "checker", image, "unix:///var/run/docker.sock")
             result = subprocess.run(
                 ["bash", str(checkout / "tools/container.sh"), "test/repository"],
                 env=environment,
@@ -431,13 +461,13 @@ while :; do sleep 0.1; done
             invocations = (checkout / "engine-log").read_text().splitlines()
             self.assertEqual(2, len(invocations))
             self.assertIn(image + " bash -eu -c", invocations[-1])
-            self.assertEqual({checkout / ".work/checker", checkout / ".work/wheelhouse"}, set((checkout / ".work").iterdir()))
+            self.assertEqual({checkout / ".work/wheelhouse"}, set((checkout / ".work").iterdir()))
 
     def test_repository_worker_requires_declared_status_despite_ambient_success(self):
         with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {"FAKE_RUN_STATUS": "0"}):
             checkout, environment = self.checker_checkout(temporary)
             image = "sha256:" + "a" * 64
-            (checkout / ".work/checker/image-id").write_text(image + "\n")
+            publish_image(checkout, "checker", image, "unix:///var/run/docker.sock")
             environment["FAKE_INSPECT_OUTPUT"] = "normal"
             result = subprocess.run(
                 ["bash", str(checkout / "tools/container.sh"), "test/repository"],
@@ -457,7 +487,7 @@ while :; do sleep 0.1; done
         image = "sha256:" + "a" * 64
         with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {"FAKE_INSPECT_OUTPUT": "nul"}):
             checkout, environment = self.checker_checkout(temporary, run_status=0)
-            (checkout / ".work/checker/image-id").write_text(image + "\n")
+            publish_image(checkout, "checker", image, "unix:///var/run/docker.sock")
             result = subprocess.run(
                 ["bash", str(checkout / "tools/container.sh"), "test/repository"],
                 env=environment,
@@ -476,7 +506,7 @@ while :; do sleep 0.1; done
         image = "sha256:" + "a" * 64
         with tempfile.TemporaryDirectory() as temporary:
             checkout, environment = self.checker_checkout(temporary, run_status=0)
-            (checkout / ".work/checker/image-id").write_text(image + "\n")
+            publish_image(checkout, "checker", image, "unix:///var/run/docker.sock")
             del environment["FAKE_INSPECT_OUTPUT"]
             result = subprocess.run(
                 ["bash", str(checkout / "tools/container.sh"), "test/repository"],
@@ -490,8 +520,7 @@ while :; do sleep 0.1; done
             self.assertEqual("", result.stdout)
             invocations = (checkout / "engine-log").read_text().splitlines()
             self.assertEqual(["image"], [shlex.split(line)[4] for line in invocations])
-            retained = list((checkout / ".work/checker").glob(".inspect.*"))
-            self.assertEqual(1, len(retained))
+            retained = [self.inspection_receipts(result.stderr)]
             self.assertEqual(b"", (retained[0] / "observed-id").read_bytes())
             self.assertIn(b"KeyError: 'FAKE_INSPECT_OUTPUT'", (retained[0] / "diagnostic").read_bytes())
             self.assertNotIn("KeyError", result.stderr)
@@ -499,7 +528,7 @@ while :; do sleep 0.1; done
     def test_repository_rejects_nonexact_observed_receipts_and_keeps_native_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
             checkout, environment = self.checker_checkout(temporary)
-            (checkout / ".work/checker/image-id").write_text("sha256:" + "a" * 64 + "\n")
+            publish_image(checkout, "checker", "sha256:" + "a" * 64, "unix:///var/run/docker.sock")
             for suffix, expected_status in (
                 ("nul", 2),
                 ("extra-lf", 2),
@@ -524,8 +553,7 @@ while :; do sleep 0.1; done
                     self.assertNotIn("private fixture diagnostic", result.stderr)
                     # Failed inspection is operator evidence after retirement;
                     # keep its literal private cause, not a live worker input.
-                    retained = list((checkout / ".work/checker").glob(".inspect.*"))
-                    self.assertEqual(1, len(retained))
+                    retained = [self.inspection_receipts(result.stderr)]
                     evidence = retained[0]
                     self.assertTrue(evidence.is_dir())
                     self.assertFalse(evidence.is_symlink())
@@ -567,7 +595,7 @@ while :; do sleep 0.1; done
             for name in names:
                 with self.subTest(lane=lane, name=name), tempfile.TemporaryDirectory() as temporary:
                     checkout, environment = self.checker_checkout(temporary)
-                    (checkout / ".work/checker/image-id").write_text("sha256:" + "a" * 64 + "\n")
+                    publish_image(checkout, "checker", "sha256:" + "a" * 64, "unix:///var/run/docker.sock")
                     private = checkout / "private-input"
                     (checkout / name).rename(private)
                     (checkout / name).symlink_to(private, target_is_directory=private.is_dir())

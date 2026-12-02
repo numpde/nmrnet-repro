@@ -46,20 +46,9 @@ if [[ "$repository_root" == *','* || "$repository_root" == *$'\n'* || "$reposito
     printf '%s\n' 'Repository path cannot contain commas or line breaks in Docker inputs.' >&2
     exit 2
 fi
-for directory in "$repository_root/.work" "$repository_root/.work/inference"; do
-    if [[ -L "$directory" || ( -e "$directory" && ! -d "$directory" ) ]]; then
-        printf 'Inference path must be a directory without a symlink: %s\n' "$directory" >&2
-        exit 2
-    fi
-done
-image_record="$repository_root/.work/inference/image-id"
-if [[ -L "$image_record" || ( -e "$image_record" && ! -f "$image_record" ) ]]; then
-    printf '%s\n' 'Cannot use inference image record: image-id must be a regular file without a symlink.' >&2
-    exit 2
-fi
 docker_client_directory=
 capture_directory=
-temporary_record=
+image_run=
 # Presentation only: EXIT publishes caller-owned failures after quiet cleanup.
 inference_diagnostic=
 pending_diagnostic=
@@ -71,7 +60,7 @@ caller_cancellation=0
 # errexit before another invocation can overwrite it. No native child exists yet.
 inference_retirement_confirmed=true
 cleanup() {
-    local status=$? record_status=0 client_status=0 capture_status=0 cancelled=0
+    local status=$? client_status=0 cancelled=0
     local native_cancellation=$inference_cancellation_status
     trap - EXIT
     # Finish permitted removals before reporting: an unread public stderr pipe
@@ -81,21 +70,9 @@ cleanup() {
     trap 'cancelled=130' INT
     trap 'cancelled=143' TERM
     if "$inference_retirement_confirmed"; then
-        if [[ -n "$temporary_record" ]]; then
-            if rm -f -- "$temporary_record" 2>/dev/null; then temporary_record=; else
-                record_status=$?
-                if [[ $status == 0 ]]; then status=$record_status; fi
-            fi
-        fi
         if docker_client_cleanup 2>/dev/null; then :; else
             client_status=$?
             if [[ $status == 0 ]]; then status=$client_status; fi
-        fi
-        if [[ -n "$capture_directory" ]]; then
-            if rm -rf -- "$capture_directory" 2>/dev/null; then capture_directory=; else
-                capture_status=$?
-                if [[ $status == 0 ]]; then status=$capture_status; fi
-            fi
         fi
     fi
     trap 'caller_cancellation=129; exit 129' HUP
@@ -114,16 +91,13 @@ cleanup() {
         # Never replace an unconfirmed owner's fact with another native call.
         # These reports share that owner's possible blocked-stderr limitation.
         printf '%s' "$inference_diagnostic" >&2
-        if [[ -n "$temporary_record" ]]; then
-            printf 'Cannot confirm inference native client retirement; unpublished image record retained at %q.\n' "$temporary_record" >&2
-        fi
         if [[ -n "$docker_client_directory" ]]; then
             printf 'Cannot confirm inference native client retirement; private Docker client state retained at %q.\n' "$docker_client_directory" >&2
         fi
         if [[ -n "$capture_directory" ]]; then
             printf 'Cannot confirm inference client or wheel-container retirement; private build capture retained at %q.\n' "$capture_directory" >&2
         fi
-    elif [[ -n "$inference_diagnostic" || -n "$temporary_record" || -n "$docker_client_directory" || -n "$capture_directory" ]]; then
+    elif [[ -n "$inference_diagnostic" || -n "$docker_client_directory" ]]; then
         # Bash builtin printf cannot run cancellation traps during a full-pipe
         # write. Reuse the native owner's held anchor and join protocol for this
         # fixed report, after all removals; it reads only these explicit argv.
@@ -132,15 +106,9 @@ cleanup() {
             printf "%s" "$1" >&2
             shift
             if [[ -n "$1" ]]; then
-                printf "Cannot confirm unpublished inference image record removal; attempted path %q (status %s).\n" "$1" "$2" >&2
+                printf "Cannot confirm owned Docker client configuration removal; attempted path %q (status %s).\n" "$1" "$2" >&2
             fi
-            if [[ -n "$3" ]]; then
-                printf "Cannot confirm owned Docker client configuration removal; attempted path %q (status %s).\n" "$3" "$4" >&2
-            fi
-            if [[ -n "$5" ]]; then
-                printf "Cannot confirm owned inference build capture removal; attempted path %q (status %s).\n" "$5" "$6" >&2
-            fi
-        ' bash "$inference_diagnostic" "$temporary_record" "$record_status" "$docker_client_directory" "$client_status" "$capture_directory" "$capture_status"; then :; else
+        ' bash "$inference_diagnostic" "$docker_client_directory" "$client_status"; then :; else
             local report_status=$?
             if [[ $inference_cancellation_status != 0 ]]; then
                 status=$inference_cancellation_status
@@ -156,13 +124,13 @@ trap cleanup EXIT
 trap 'caller_cancellation=129; exit 129' HUP
 trap 'caller_cancellation=130; exit 130' INT
 trap 'caller_cancellation=143; exit 143' TERM
+if ! "$print_command"; then
+    source "$repository_root/tools/image_lifecycle.sh"
+    image_lifecycle_lock shared
+fi
 if [[ $1 == build ]]; then
     source "$repository_root/tools/wheelhouse_path.sh"
     select_wheelhouse
-    if ! "$print_command"; then
-        source "$repository_root/tools/image_lifecycle.sh"
-        image_lifecycle_lock shared
-    fi
 fi
 if "$print_command"; then
     docker_client_prepare print || { printf '%s' "$docker_client_diagnostic" >&2; exit 2; }
@@ -199,27 +167,15 @@ if [[ "$1" == build ]]; then
             printf -v inference_diagnostic '%s\n' 'Cannot build inference image: uninmr and LICENSE must contain only unchanged pinned source.'
             exit 2
         fi
-        frozen_context="$repository_root/.work/inference/.build.PRINT/context"
+        capture_directory="$repository_root/tmp/20000101-000000-000000_build.in-progress/inputs/build"
+        frozen_context="$capture_directory/context"
         inputs_digest=CAPTURED_INPUTS_SHA256
     else
-        # The parent must learn the path it owns. Quiet setup diagnostics until
-        # EXIT finishes permitted cleanup; generic filesystem hangs remain open.
-        if mkdir -p -- "$repository_root/.work/inference" 2>/dev/null; then :; else
-            preparation_status=$?
-            printf -v inference_diagnostic 'Cannot capture inference inputs: work directory creation at %q failed (status %s).\n' \
-                "$repository_root/.work/inference" "$preparation_status"
-            exit "$preparation_status"
-        fi
-        for directory in "$repository_root/.work" "$repository_root/.work/inference"; do
-            [[ $(stat -c '%u' -- "$directory" 2>/dev/null) == "$caller_uid" ]] \
-                || { printf -v inference_diagnostic '%s\n' 'Cannot capture inference inputs: work directories must belong to the caller.'; exit 2; }
-        done
-        if capture_directory=$(umask 077; mktemp -d "$repository_root/.work/inference/.build.XXXXXXXX" 2>/dev/null); then :; else
-            preparation_status=$?
-            printf -v inference_diagnostic 'Cannot capture inference inputs: private build directory creation under %q failed (status %s).\n' \
-                "$repository_root/.work/inference" "$preparation_status"
-            exit "$preparation_status"
-        fi
+        parent_revision=$(repository_git -C "$repository_root" rev-parse --verify 'HEAD^{commit}')
+        image_run=$(python3 -B "$repository_root/make/work.py" begin --operation build --profile worker-cpu \
+            --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --revision "$parent_revision" --output images.json)
+        capture_directory="$image_run/inputs/build"
+        mkdir -m 700 -- "$capture_directory"
         # These checks read public source and scrubbed Git metadata. Stream
         # their actionable reasons through the existing held-client owner.
         inference_native 'input capture' untimed stdio bash -eu -c '
@@ -227,8 +183,8 @@ if [[ "$1" == build ]]; then
             capture_directory=$2
             wheelhouse_directory=$3
             source "$repository_root/tools/inference_inputs.sh"
-            inference_capture_inputs
-        ' bash "$repository_root" "$capture_directory" "$wheelhouse_directory"
+            inference_capture_inputs "$4"
+        ' bash "$repository_root" "$capture_directory" "$wheelhouse_directory" "$parent_revision"
         # Capture already bound this declaration to its committed gitlink. Read
         # that authority, never live Git; raw comparison rejects read's NUL loss.
         declaration="$capture_directory/context/artifacts/nmrnet-source.paths"
@@ -249,7 +205,8 @@ if [[ "$1" == build ]]; then
         inference_native 'base image admission' "$image_admission_timeout" image-id \
             "${engine[@]}" image inspect --format '{{.Id}}' "$python_image"
     fi
-    build=("${engine[@]}" build --builder default --quiet --network none --pull=false
+    build=("${engine[@]}" build --builder default --progress plain --network none --pull=false
+        --iidfile "$capture_directory/built-image-id"
         --tag nmrnet-repro/inference:local
         --build-arg "NMRNET_REVISION=$revision"
         --build-arg "INFERENCE_INPUTS=$inputs_digest" --file containers/inference/Dockerfile -)
@@ -274,13 +231,20 @@ with open(manifest, "w") as target: json.dump(entries, target)
 ' "$stream_manifest" "$frozen_context/requirements/unicore-source.json"
         stream_selection=$(python3 -I -S -B "$stream_tool" identity --manifest "$stream_manifest")
         stream_selection="sha256:$stream_selection"
-        build=("${engine[@]}" build --builder default --quiet --network none --pull=false
+        build=("${engine[@]}" build --builder default --progress plain --network none --pull=false
+        --iidfile "$capture_directory/built-image-id"
             --tag nmrnet-repro/inference:local
             --build-arg "NMRNET_REVISION=$revision"
             --build-arg "INFERENCE_INPUTS=$inputs_digest" --build-arg "INFERENCE_WHEELS=$stream_selection"
             --file containers/inference/Dockerfile -)
-        build_streamed_context build "$native_timeout" image-id inference_native "${build[@]}"
-        image_id=$inference_result
+        (umask 077; : > "$image_run/logs/build.log")
+        if build_streamed_context build "$native_timeout" stdio inference_native "${build[@]}" > "$image_run/logs/build.log" 2>&1; then :; else
+            build_status=$?
+            printf -v inference_diagnostic '%sInference image build command returned status %s; output retained at %s/logs/build.log\n' \
+                "$inference_diagnostic" "$build_status" "$image_run"
+            exit "$build_status"
+        fi
+        image_id=$(python3 -B "$repository_root/make/images.py" iid "$capture_directory/built-image-id")
         inference_native 'built image admission' "$image_admission_timeout" image-id \
             "${engine[@]}" image inspect --format '{{.Id}}' "$image_id"
         if [[ "$inference_result" != "$image_id" ]]; then
@@ -299,10 +263,9 @@ with open(manifest, "w") as target: json.dump(entries, target)
             printf -v inference_diagnostic '%s\n' 'Cannot record inference image: its wheel-selection label differs from the streamed manifest.'
             exit 2
         fi
-        temporary_record="$(mktemp "$repository_root/.work/inference/image-id.XXXXXXXX")"
-        printf '%s\n' "$image_id" > "$temporary_record"
-        mv -T -- "$temporary_record" "$image_record"
-        temporary_record=
+        python3 -B "$repository_root/make/work.py" publish "$image_run" \
+            --image-id-file "$capture_directory/built-image-id" --tag nmrnet-repro/inference:local
+        capture_directory=
         # The native owner keeps a full public stdout pipe cancellable after
         # publication; the committed image record survives report cancellation.
         # Both success reports return child SIGPIPE as status 141 after cleanup;
@@ -313,16 +276,7 @@ with open(manifest, "w") as target: json.dump(entries, target)
         next_actions=$(next_make_command 'Next, check the inference imports:' packages/import)
     fi
 else
-    if [[ ! -f "$image_record" ]]; then
-        printf -v inference_diagnostic '%s\n' 'Cannot import inference stack: build the inference image first.'
-        exit 2
-    fi
-    if [[ $(wc -c < "$image_record") != 72 ]] \
-        || ! LC_ALL=C grep -a -x -E 'sha256:[0-9a-f]{64}' "$image_record" >/dev/null; then
-        printf -v inference_diagnostic '%s\n' 'Cannot import inference stack: image-id does not contain an immutable image ID.'
-        exit 2
-    fi
-    read -r image_id < "$image_record"
+    image_id=$(python3 -B "$repository_root/make/images.py" selected --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --profile worker-cpu)
     if ! "$print_command"; then
         inference_native 'recorded image admission' "$image_admission_timeout" image-id \
             "${engine[@]}" image inspect --format '{{.Id}}' "$image_id"
