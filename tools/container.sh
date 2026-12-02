@@ -16,6 +16,7 @@ if [[ $# -ne 1 ]]; then
     printf '%s\n' 'Usage: bash tools/container.sh [--print] LANE; see make help for contained test, provider, repository and artifact lanes.' >&2
     exit 2
 fi
+readonly lane=$1
 
 source "$repository_root/tools/docker_client.sh"
 source "$repository_root/tools/inference_native.sh"
@@ -47,6 +48,7 @@ image_input_directory=
 image_run=
 check_input_directory=
 probe_directory=
+artifact_run=
 docker_client_directory=
 pending_diagnostic=
 inference_diagnostic=
@@ -54,6 +56,62 @@ inference_retirement_confirmed=true
 inference_cancellation_status=0
 caller_cancellation=0
 network=none
+
+begin_lane_run() {
+    local operation=$1 revision status
+    if "$print_command"; then
+        artifact_run="$repository_root/tmp/20000101-000000-000000_$operation.in-progress"
+        return
+    fi
+    source "$repository_root/tools/git_metadata.sh"
+    revision=$(repository_git -C "$repository_root" rev-parse --verify 'HEAD^{commit}')
+    if artifact_run=$(python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" begin \
+        --operation "$operation" --profile "$lane" --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --revision "$revision" --output result.json); then :; else
+        status=$?
+        artifact_run=
+        exit "$status"
+    fi
+}
+
+map_worker_owner() {
+    local receipt=$1 description=$2 mapping_status index
+    if "$print_command"; then
+        worker_uid=MAPPED_UID worker_gid=MAPPED_GID
+    else
+        (umask 077; : > "$receipt")
+        if controller_native "$description" untimed stdio \
+            bash "$repository_root/tools/docker.sh" --pool-owner "$caller_uid:$caller_gid" map-owner "$image" \
+            > "$receipt"; then mapping_status=0; else mapping_status=$?; fi
+        pending_diagnostic+=$inference_diagnostic
+        if [[ $inference_cancellation_status != 0 ]]; then exit "$inference_cancellation_status"; fi
+        if ! "$inference_retirement_confirmed" || [[ $mapping_status != 0 ]]; then
+            [[ $mapping_status != 0 ]] || mapping_status=1
+            exit "$mapping_status"
+        fi
+        IFS=: read -r worker_uid worker_gid < "$receipt"
+        [[ $worker_uid =~ ^[0-9]+$ && $worker_gid =~ ^[0-9]+$ ]] \
+            && cmp -s "$receipt" <(printf '%s:%s\n' "$worker_uid" "$worker_gid") \
+            || { printf '%s\n' 'Cannot run contained worker: mapped owner output is invalid.' >&2; exit 2; }
+    fi
+    for index in "${!command[@]}"; do
+        if [[ ${command[index]} == --user ]]; then command[index+1]="$worker_uid:$worker_gid"; break; fi
+    done
+}
+
+publish_lane_run() {
+    local facts=$1 status=0
+    if container_native 'workflow output publication' untimed discard bash -eu -c '
+        root=$1 directory=$2 facts=$3
+        umask 077
+        printf "%s\n" "$facts" > "$directory/result.json"
+        exec python3 -B "$root/make/bootstrap/acquisition/tools/work.py" --root "$root" complete "$directory"
+    ' bash "$repository_root" "$artifact_run" "$facts"; then :; else status=$?; fi
+    pending_diagnostic+=$inference_diagnostic
+    if [[ $status != 0 ]]; then exit "$status"; fi
+    artifact_run=${artifact_run%.in-progress}
+    if [[ -n $check_input_directory ]]; then check_input_directory="$artifact_run/inputs/repository"; fi
+    if [[ -n $probe_directory ]]; then probe_directory="$artifact_run/outputs"; fi
+}
 
 checker_image() {
     local inspect_status metadata_status
@@ -110,25 +168,6 @@ cleanup_launcher() {
             if rm -rf -- "$image_input_directory" 2>/dev/null; then image_input_directory=; else
                 removal_status=$?
                 printf -v pending_diagnostic '%sCannot confirm checker image receipt removal; attempted path %q (status %s).\n' "$pending_diagnostic" "$image_input_directory" "$removal_status"
-                if [[ $status == 0 ]]; then status=$removal_status; fi
-            fi
-        fi
-        if [[ -n "$check_input_directory" && ! "$print_command" == true ]]; then
-            if rm -rf -- "$check_input_directory/git" 2>/dev/null; then :; else
-                removal_status=$?
-                printf -v pending_diagnostic '%sCannot confirm checker Git scaffold removal; attempted path %q (status %s).\n' "$pending_diagnostic" "$check_input_directory/git" "$removal_status"
-                if [[ $status == 0 ]]; then status=$removal_status; fi
-            fi
-            if { rm -f -- "$check_input_directory/root-entries" "$check_input_directory/mapped-owner" "$check_input_directory/module-name" "$check_input_directory/module-pointer" && rmdir -- "$check_input_directory"; } 2>/dev/null; then :; else
-                removal_status=$?
-                printf -v pending_diagnostic '%sCannot confirm checker source inventory removal; attempted path %q (status %s).\n' "$pending_diagnostic" "$check_input_directory" "$removal_status"
-                if [[ $status == 0 ]]; then status=$removal_status; fi
-            fi
-        fi
-        if [[ -n "$probe_directory" && ! "$print_command" == true ]]; then
-            if { rm -f -- "$probe_directory/ownership" && rmdir -- "$probe_directory"; } 2>/dev/null; then :; else
-                removal_status=$?
-                printf -v pending_diagnostic '%sCannot confirm probe output removal; attempted path %q (status %s).\n' "$pending_diagnostic" "$probe_directory" "$removal_status"
                 if [[ $status == 0 ]]; then status=$removal_status; fi
             fi
         fi
@@ -518,8 +557,8 @@ case "$1" in
                         tests.test_checker_launcher.CheckerLauncherTests.test_checker_uses_mapped_owner_and_refuses_unverified_mapping
                         tests.test_checker_launcher.CheckerLauncherTests.test_failed_captured_verification_retains_borrowed_inputs
                         tests.test_checker_launcher.CheckerLauncherTests.test_check_preview_is_offline_readonly_and_download_only_writes_owned_stage
-                        tests.test_checker_launcher.CheckerLauncherTests.test_offline_build_captures_consumed_bytes_records_observed_id_and_retires_capture
-                        tests.test_checker_launcher.CheckerLauncherTests.test_build_failure_and_wrong_observed_id_preserve_predecessor_and_retire_capture
+                        tests.test_checker_launcher.CheckerLauncherTests.test_offline_build_retains_consumed_bytes_and_records_observed_id
+                        tests.test_checker_launcher.CheckerLauncherTests.test_build_failure_and_wrong_observed_id_preserve_predecessor_and_captured_inputs
                         tests.test_inference_image tests.test_unicore_preparation tests.test_git_stream_sources
                         tests.unit.normative.test_wheelhouse_path tests.unit.adversarial.test_wheelhouse_path
                         tests.unit.normative.test_wheel_pool)
@@ -736,18 +775,16 @@ case "$1" in
                     exit 2
                 fi
                 checker_image
-                check_input_directory="$repository_root/.work/repository-check-inputs.PRINT"
+                begin_lane_run test
+                check_input_directory="$artifact_run/inputs/repository"
                 if ! "$print_command"; then
-                    prepare_directory "$repository_root/.work"
-                    if check_input_directory=$(mktemp -d "$repository_root/.work/repository-check-inputs.XXXXXXXX" 2>/dev/null); then :; else
+                    if (umask 077; mkdir -- "$check_input_directory") 2>/dev/null; then :; else
                         preparation_status=$?
-                        # Failed stdout cannot grant directory-removal authority.
-                        check_input_directory=
-                        printf -v pending_diagnostic '%sCannot prepare repository check inputs: private directory creation under %q failed (status %s); no private cause receipt was established.\n' \
-                            "$pending_diagnostic" "$repository_root/.work" "$preparation_status"
+                        printf -v pending_diagnostic '%sCannot prepare repository check inputs at %q (status %s).\n' \
+                            "$pending_diagnostic" "$check_input_directory" "$preparation_status"
                         exit "$preparation_status"
                     fi
-                    # Git, find and scaffold cleanup are native work too. Keep
+                    # Git and source inventory preparation are native work too. Keep
                     # their bare-errexit phase and private cause inside the same
                     # owner before granting a worker these existing outputs.
                     if container_native 'repository check input preparation' untimed discard bash -eu -c '
@@ -762,30 +799,14 @@ case "$1" in
                     fi
                 fi
                 if "$print_command"; then
-                    checker_uid=MAPPED_UID checker_gid=MAPPED_GID module_name=MODULE_NAME
+                    module_name=MODULE_NAME
                 else
                     IFS= read -r module_name < "$check_input_directory/module-name"
                     [[ $module_name =~ ^[A-Za-z0-9._/-]+$ && /$module_name/ != *'/../'* && /$module_name/ != *'/./'* && $module_name != *'//'* ]] \
                         && cmp -s "$check_input_directory/module-name" <(printf '%s\n' "$module_name") \
                         || { printf '%s\n' 'Cannot run repository checks: module Git directory is invalid.' >&2; exit 2; }
-                    if controller_native 'repository checker owner mapping' untimed stdio \
-                        bash "$repository_root/tools/docker.sh" --pool-owner "$caller_uid:$caller_gid" map-owner "$image" \
-                        > "$check_input_directory/mapped-owner"; then mapping_status=0; else mapping_status=$?; fi
-                    pending_diagnostic+=$inference_diagnostic
-                    if [[ $inference_cancellation_status != 0 ]]; then exit "$inference_cancellation_status"; fi
-                    if ! "$inference_retirement_confirmed" || [[ $mapping_status != 0 ]]; then
-                        [[ $mapping_status != 0 ]] || mapping_status=1
-                        exit "$mapping_status"
-                    fi
-                    IFS=: read -r checker_uid checker_gid < "$check_input_directory/mapped-owner"
-                    [[ $checker_uid =~ ^[0-9]+$ && $checker_gid =~ ^[0-9]+$ ]] \
-                        && cmp -s "$check_input_directory/mapped-owner" <(printf '%s:%s\n' "$checker_uid" "$checker_gid") \
-                        || { printf '%s\n' 'Cannot run repository checks: mapped owner output is invalid.' >&2; exit 2; }
-                    rm -- "$check_input_directory/mapped-owner"
                 fi
-                for index in "${!command[@]}"; do
-                    if [[ ${command[index]} == --user ]]; then command[index+1]="$checker_uid:$checker_gid"; break; fi
-                done
+                map_worker_owner "$check_input_directory/mapped-owner" 'repository checker owner mapping'
                 command+=(--mount "type=bind,src=$repository_root/tools,dst=/workspace/tools,readonly"
                     --mount "type=bind,src=$repository_root/repository_checks,dst=/workspace/repository_checks,readonly"
                     --mount "type=bind,src=$repository_root/Makefile,dst=/workspace/Makefile,readonly"
@@ -793,7 +814,7 @@ case "$1" in
                     --mount "type=bind,src=$check_input_directory/git,dst=/workspace/.git,readonly"
                     --mount "type=bind,src=$repository_root/.git/objects,dst=/workspace/.git/objects,readonly"
                     --mount "type=bind,src=$repository_root/.git/modules/$module_name/objects,dst=/workspace/.git/modules/nmrnet/objects,readonly"
-                    --env "NMRNET_EXPECTED_UID=$checker_uid" --env "NMRNET_EXPECTED_GID=$checker_gid"
+                    --env "NMRNET_EXPECTED_UID=$worker_uid" --env "NMRNET_EXPECTED_GID=$worker_gid"
                     --env "NMRNET_HOST_UID=$caller_uid" --env "NMRNET_HOST_GID=$caller_gid")
                 for source_input in host tests containers requirements artifacts notes docs make compose NMRNetplusplus README.md .gitignore .gitmodules .github GNUmakefile makefile; do
                     if [[ -e "$repository_root/$source_input" || -L "$repository_root/$source_input" ]]; then
@@ -856,6 +877,7 @@ case "$1" in
                 if [[ "$1" == test/repository/operator-inputs ]]; then
                     repository_tests=(-v repository_checks.test_acquisition_inputs repository_checks.test_operator_inputs_port.OperatorInputTests
                         repository_checks.test_operator_inputs_port.EngineEnvironmentTests tests.unit.normative.test_operator_guidance
+                        repository_checks.test_package_inputs repository_checks.test_packages_client_config repository_checks.test_build_package_pinning_port
                         tests.unit.normative.test_provider_prepare tests.unit.adversarial.test_provider_prepare
                         tests.test_docker_context_selection)
                 fi
@@ -897,21 +919,21 @@ case "$1" in
                 fi
                 ;;
             probe)
-                prepare_directory "$repository_root/.work"
-                probe_directory="$repository_root/.work/probe.PRINT"
+                begin_lane_run probe
+                probe_directory="$artifact_run/outputs"
                 if ! "$print_command"; then
-                    if probe_directory=$(mktemp -d "$repository_root/.work/probe.XXXXXXXX" 2>/dev/null); then :; else
+                    if (umask 077; mkdir -- "$probe_directory") 2>/dev/null; then :; else
                         preparation_status=$?
-                        probe_directory=
-                        printf -v pending_diagnostic '%sCannot prepare probe output: private directory creation under %q failed (status %s); no private cause receipt was established.\n' \
-                            "$pending_diagnostic" "$repository_root/.work" "$preparation_status"
+                        printf -v pending_diagnostic '%sCannot prepare probe output at %q (status %s).\n' \
+                            "$pending_diagnostic" "$probe_directory" "$preparation_status"
                         exit "$preparation_status"
                     fi
                 fi
+                map_worker_owner "$artifact_run/inputs/mapped-owner" 'probe owner mapping'
                 command+=(--mount "type=bind,src=$repository_root/tools/probe.py,dst=/workspace/tools/probe.py,readonly"
                     --mount "type=bind,src=$repository_root/tools/container_guard.py,dst=/workspace/tools/container_guard.py,readonly"
                     --mount "type=bind,src=$probe_directory,dst=/output"
-                    "$image" python3 -B -m tools.probe "$caller_uid" "$caller_gid")
+                    "$image" python3 -B -m tools.probe "$worker_uid" "$worker_gid")
                 ;;
         esac
         ;;
@@ -952,9 +974,11 @@ else
             printf -v pending_diagnostic '%sProbe output ownership is %s; expected %s:%s.\n' "$pending_diagnostic" "$observed_owner" "$caller_uid" "$caller_gid"
             exit 1
         fi
+        publish_lane_run '{"ownership_file":"outputs/ownership"}'
         if container_native 'probe ownership reporting' untimed stdio bash -eu -c \
             'printf "Probe output ownership: %s\n" "$1"' bash "$observed_owner"; then native_status=0; else native_status=$?; fi
         pending_diagnostic+=$inference_diagnostic
         exit "$native_status"
     fi
+    if [[ -n $artifact_run ]]; then publish_lane_run '{}'; fi
 fi

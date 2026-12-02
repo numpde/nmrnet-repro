@@ -349,7 +349,7 @@ class ToolingLauncherTests(unittest.TestCase):
         self.assert_guarded_module(
             self.commands("container", "probe")[0],
             "probe",
-            [f"type=bind,src={self.root}/.work/probe.PRINT,dst=/output"],
+            [f"type=bind,src={self.root}/tmp/20000101-000000-000000_probe.in-progress/outputs,dst=/output"],
             self.root,
         )
 

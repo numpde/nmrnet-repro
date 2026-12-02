@@ -164,6 +164,11 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
         # suite proves the real scaffold against committed objects.
         helper = checkout / "tools/check_git_inputs.sh"
         helper.write_text('#!/bin/bash\nmkdir -p -- "$2/objects" "$2/modules/nmrnet/objects"\nprintf "nmrnet\\n"\n')
+        (checkout / "tools/git_metadata.sh").write_text(
+            'repository_git() {\n'
+            '    [[ $# == 5 && "$1" == -C && "$2" == "$NMRNET_TEST_CHECKOUT" && "$3" == rev-parse && "$4" == --verify && "$5" == "HEAD^{commit}" ]] || return 97\n'
+            "    printf '%s\\n' " + "a" * 40 + "\n}\n"
+        )
         docker = checkout / "bin/docker"
         # The source fixture is executable on its read-only mount; /tmp is noexec.
         docker.symlink_to(Path(__file__).resolve())
@@ -181,6 +186,7 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
             # Ordinary inspection belongs to this checkout; fault cases
             # explicitly replace the modeled output kind.
             "FAKE_INSPECT_OUTPUT": "normal",
+            "NMRNET_TEST_CHECKOUT": str(checkout),
         }
         # silent-defaults: allow-pop-default -- Admission-only fixtures declare no worker outcome; revoke inherited status before an explicit scenario may supply it; proof=tests/test_launcher.py::LauncherTests.test_repository_worker_requires_declared_status_despite_ambient_success
         environment.pop("FAKE_RUN_STATUS", None)
@@ -203,6 +209,11 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
             )
             self.assertEqual(0, result.returncode, msg=result.stderr)
             self.assertEqual(2, len((checkout / "engine-log").read_text().splitlines()))
+            runs = list((checkout / "tmp").glob("*_test"))
+            self.assertEqual(1, len(runs))
+            self.assertEqual("success", json.loads((runs[0] / "result.json").read_text())["outcome"])
+            self.assertTrue((runs[0] / "inputs/repository/root-entries").is_file())
+            self.assertTrue((runs[0] / "inputs/repository/git/objects").is_dir())
 
     def test_provider_lane_keeps_aggregate_offline_with_required_public_inputs(self):
         result = self.command("test/unit/provider")
@@ -347,6 +358,7 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
             self.assertIn("CHECKER_IMAGE_ID_FROM_RECORD", shlex.split(result.stdout))
             self.assertFalse((checkout / "engine-log").exists())
             self.assertEqual(before, set((checkout / ".work").iterdir()))
+            self.assertFalse((checkout / "tmp").exists())
 
     def test_repository_mapping_cancellation_waits_for_owner_before_cleanup(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -376,11 +388,15 @@ while :; do sleep 0.1; done
                 process.send_signal(signal.SIGTERM)
                 time.sleep(2.3)
                 self.assertIsNone(process.poll(), msg="mapping owner was not allowed to finish cleanup")
-                self.assertTrue(list((checkout / ".work").glob("repository-check-inputs.*")))
+                runs = list((checkout / "tmp").glob("*_test.in-progress"))
+                self.assertEqual(1, len(runs))
+                captured = runs[0] / "inputs/repository"
+                self.assertTrue(captured.is_dir())
                 _stdout, stderr = process.communicate(timeout=8)
                 self.assertEqual(143, process.returncode, msg=stderr)
                 self.assertTrue(settled.exists())
-                self.assertFalse(list((checkout / ".work").glob("repository-check-inputs.*")))
+                self.assertTrue(captured.is_dir())
+                self.assertFalse((runs[0] / "result.json").exists())
             finally:
                 if process.poll() is None:
                     os.killpg(process.pid, signal.SIGKILL)
@@ -445,7 +461,7 @@ while :; do sleep 0.1; done
             self.assertEqual(1, len((checkout / "engine-log").read_text().splitlines()))
             self.assertEqual({checkout / ".work/wheelhouse"}, set((checkout / ".work").iterdir()))
 
-    def test_repository_failure_keeps_status_and_removes_owned_metadata(self):
+    def test_repository_failure_keeps_status_and_retains_captured_inputs(self):
         with tempfile.TemporaryDirectory() as temporary:
             checkout, environment = self.checker_checkout(temporary, run_status=19)
             image = "sha256:" + "a" * 64
@@ -462,6 +478,10 @@ while :; do sleep 0.1; done
             self.assertEqual(2, len(invocations))
             self.assertIn(image + " bash -eu -c", invocations[-1])
             self.assertEqual({checkout / ".work/wheelhouse"}, set((checkout / ".work").iterdir()))
+            runs = list((checkout / "tmp").glob("*_test.in-progress"))
+            self.assertEqual(1, len(runs))
+            self.assertTrue((runs[0] / "inputs/repository/root-entries").is_file())
+            self.assertFalse((runs[0] / "result.json").exists())
 
     def test_repository_worker_requires_declared_status_despite_ambient_success(self):
         with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {"FAKE_RUN_STATUS": "0"}):

@@ -231,15 +231,15 @@ class ConventionDetectionTests(unittest.TestCase):
                 names.update(packages)
                 expected_mounts = {f"type=bind,src={root / name},dst=/workspace/{name},readonly" for name in names}
                 expected_mounts.add(
-                    f"type=bind,src={root}/.work/repository-check-inputs.PRINT/root-entries,"
+                    f"type=bind,src={root}/tmp/20000101-000000-000000_test.in-progress/inputs/repository/root-entries,"
                     "dst=/repository-source-inventory/root-entries,readonly"
                 )
                 expected_mounts.update(
                     {
-                        f"type=bind,src={root}/.work/repository-check-inputs.PRINT/git,dst=/workspace/.git,readonly",
+                        f"type=bind,src={root}/tmp/20000101-000000-000000_test.in-progress/inputs/repository/git,dst=/workspace/.git,readonly",
                         f"type=bind,src={root}/.git/objects,dst=/workspace/.git/objects,readonly",
                         f"type=bind,src={root}/.git/modules/MODULE_NAME/objects,dst=/workspace/.git/modules/nmrnet/objects,readonly",
-                        f"type=bind,src={root}/.work/repository-check-inputs.PRINT/module-pointer,dst=/workspace/NMRNetplusplus/.git,readonly",
+                        f"type=bind,src={root}/tmp/20000101-000000-000000_test.in-progress/inputs/repository/module-pointer,dst=/workspace/NMRNetplusplus/.git,readonly",
                     }
                 )
                 self.assertEqual(expected_mounts, mounts)

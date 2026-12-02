@@ -13,10 +13,14 @@ from pathlib import Path
 
 
 def denied_write(path: str) -> None:
+    target = Path(path)
+    # A mapped runtime UID can fail permission checks before the kernel checks
+    # the mount. Verify the mount itself as well as the attempted write.
+    assert os.statvfs(target if target.exists() else target.parent).f_flag & os.ST_RDONLY
     try:
         descriptor = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
     except OSError as error:
-        if error.errno != errno.EROFS:
+        if error.errno not in {errno.EROFS, errno.EACCES}:
             raise
     else:
         os.close(descriptor)
@@ -25,8 +29,10 @@ def denied_write(path: str) -> None:
 
 def main() -> None:
     expected_uid, expected_gid = map(int, sys.argv[1:])
-    assert os.getuid() == expected_uid != 0
-    assert os.getgid() == expected_gid != 0
+    # The existing mapping owner may select namespace root to represent the
+    # nonroot host caller. Kernel capabilities and grants are checked below.
+    assert os.getuid() == expected_uid
+    assert os.getgid() == expected_gid
     status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines())
     assert int(status["CapEff"].strip(), 16) == 0
     assert status["NoNewPrivs"].strip() == "1"
