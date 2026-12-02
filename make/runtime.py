@@ -81,6 +81,11 @@ class Runtime:
         plan = self.config()
         command = self.compose()
         containers = self.containers(plan)
+        providers = [container['Id'] for container in containers if container['Config']['Labels'].get('com.docker.compose.service') == 'provider']
+        if len(providers) > 1:
+            raise ValueError('Cannot replace the workers: more than one provider owns the selected deployment')
+        if not providers and containers:
+            raise RuntimeError('Cannot replace workers: the provider is absent, so SDK retirement is unconfirmed; inspect the retained services')
         # The selected image admits the exact config, signer, endpoints and model
         # declarations before the incumbent provider receives a stop request.
         roles = ('provider', 'prediction', 'reader', 'smiles')
@@ -92,9 +97,6 @@ class Runtime:
         self.run(command + ['run', '--rm', '--no-deps', '-T', 'provider', *plan['services']['provider']['command'], '--check-config'])
         for role in ('prediction', 'reader', 'smiles'):
             self.run(command + ['run', '--rm', '--no-deps', '-T', role, *plan['services'][role]['command'], '--check-config'])
-        providers = [container['Id'] for container in containers if container['Config']['Labels'].get('com.docker.compose.service') == 'provider']
-        if len(providers) > 1:
-            raise ValueError('Cannot replace the workers: more than one provider owns the selected deployment')
         if providers:
             provider = providers[0]
             self.run(self.docker + ['stop', '--signal', 'SIGTERM', '--timeout', '-1', provider])
