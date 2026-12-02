@@ -15,9 +15,8 @@ geometry_image_inputs=(containers/geometry/Dockerfile containers/geometry/Docker
     tools/baseline_prepare.py tools/container_resources.py)
 
 capture_geometry_inputs() {
-    local commit changes file
+    local commit=$1 changes file
     source "$repository_root/tools/git_inputs.sh"
-    commit=$(repository_git -C "$repository_root" rev-parse --verify 'HEAD^{commit}')
     [[ "$commit" =~ ^[0-9a-f]{40}$ ]] \
         || { git_input_failure 'RDKit image inputs' 'HEAD is not a full commit ID.'; return 2; }
     changes=$(repository_git -C "$repository_root" status --porcelain --untracked-files=all -- "${geometry_image_inputs[@]}")
@@ -31,118 +30,21 @@ capture_geometry_inputs() {
     # these selectors would omit the same missing paths and prove nothing more.
 }
 
+source "$repository_root/tools/core_image.sh"
+
 build_geometry_image() {
-    local status image_id inputs_digest build_timeout=900
-    local record="$repository_root/.work/preparation/image-id"
-    if [[ -L "$record" || ( -e "$record" && ! -f "$record" ) ]]; then
-        printf -v pending_diagnostic '%s\n' 'Cannot record RDKit image: image-id must be a regular file without a symlink.'
-        exit 2
-    fi
-    if "$print_command"; then
-        image_input_directory="$repository_root/.work/preparation/.build.PRINT"
-        inputs_digest=CAPTURED_INPUTS_SHA256
-    else
-        if image_input_directory=$(umask 077; mktemp -d "$repository_root/.work/preparation/.build.XXXXXXXX" 2>/dev/null); then :; else
-            status=$?
-            image_input_directory=
-            printf -v pending_diagnostic 'Cannot capture RDKit image inputs: private directory creation under %q failed (status %s).\n' \
-                "$repository_root/.work/preparation" "$status"
-            exit "$status"
-        fi
-        if container_native 'RDKit image input capture' untimed discard bash -eu -c '
-            repository_root=$1 image_input_directory=$2 wheelhouse_directory=$3
-            source "$repository_root/tools/geometry_image.sh"
-            capture_geometry_inputs
-        ' bash "$repository_root" "$image_input_directory" "$wheelhouse_directory"; then :; else
-            status=$?; pending_diagnostic+=$inference_diagnostic; exit "$status"
-        fi
-        inputs_digest=$(sha256sum -- "$image_input_directory/inputs")
-        inputs_digest="sha256:${inputs_digest%% *}"
-    fi
-    local -a build=("${engine[@]}" build --builder default --quiet --network none --pull=false
-        --tag nmrnet-repro/geometry:local
-        --build-arg "GEOMETRY_INPUTS=$inputs_digest" --file containers/geometry/Dockerfile -)
-    if "$print_command"; then printf '%q ' "${build[@]}"; printf '\n'; return; fi
-    source "$image_input_directory/context/tools/streamed_build.sh"
-    local -a stream_inventories=("$image_input_directory/inputs" . "$inputs_digest")
-    prepare_streamed_inputs RDKit container_native stream_inventories preparation:preparation.lock runtime:provider-core-native-install.lock
-    build=("${engine[@]}" build --builder default --quiet --network none --pull=false
-        --tag nmrnet-repro/geometry:local
-        --build-arg "GEOMETRY_INPUTS=$inputs_digest" --build-arg "GEOMETRY_WHEELS=$stream_selection"
-        --file containers/geometry/Dockerfile -)
-    if build_streamed_context 'RDKit image build' "$build_timeout" image-id container_native "${build[@]}"; then :; else
-        status=$?; pending_diagnostic+=$inference_diagnostic; exit "$status"
-    fi
-    image_id=$inference_result
-    if container_native 'RDKit built-image admission' 30 image-id "${engine[@]}" image inspect --format '{{.Id}}' "$image_id"; then :; else
-        status=$?; pending_diagnostic+=$inference_diagnostic; exit "$status"
-    fi
-    if [[ "$inference_result" != "$image_id" ]]; then
-        printf -v pending_diagnostic '%s\n' 'Cannot record RDKit image: the inspected identity differs from the build result.'
-        exit 2
-    fi
-    require_geometry_inputs "$image_id" "$inputs_digest"
-    if container_native 'RDKit wheel-input admission' 30 image-id "${engine[@]}" image inspect \
-        --format '{{index .Config.Labels "io.nmrnet-repro.geometry-wheels"}}' "$image_id"; then :; else
-        status=$?; pending_diagnostic+=$inference_diagnostic; exit "$status"
-    fi
-    if [[ "$inference_result" != "$stream_selection" ]]; then
-        printf -v pending_diagnostic '%s\n' 'Cannot record RDKit image: its wheel-selection label differs from the streamed manifest.'
-        exit 2
-    fi
-    printf '%s\n' "$image_id" > "$image_input_directory/image-id"
-    mv -T -- "$image_input_directory/image-id" "$record"
-    if container_native 'RDKit build reporting' untimed stdio bash -eu -c \
-        'printf "Built RDKit worker image %s\n" "$1"' bash "$image_id"; then :; else
-        status=$?; pending_diagnostic+=$inference_diagnostic; exit "$status"
-    fi
+    build_core_image geometry RDKit preparation:preparation.lock runtime:provider-core-native-install.lock
+    if "$print_command"; then return; fi
     source "$repository_root/tools/operator_guidance.sh"
     next_actions=$(next_make_command 'Next, build the controller image from the same verified dependency pool:' \
         provider/image/build "WHEELHOUSE=$wheelhouse_directory")
 }
 
 require_geometry_image() {
-    local record="$repository_root/.work/preparation/image-id" status inputs_digest changes
-    if [[ ! -f "$record" || -L "$record" ]] || [[ $(stat -c '%s' -- "$record") != 72 ]] \
-        || ! LC_ALL=C grep -aExq 'sha256:[0-9a-f]{64}' "$record"; then
-        printf -v pending_diagnostic '%s\n' 'Cannot run the RDKit worker: run make geometry/image/build to record its immutable image ID.'
-        exit 2
-    fi
-    IFS= read -r geometry_image_id < "$record"
-    if ! cmp -s -- "$record" <(printf '%s\n' "$geometry_image_id"); then
-        printf -v pending_diagnostic '%s\n' 'Cannot run the RDKit worker: its image-id record is not byte-exact.'
-        exit 2
-    fi
-    if "$print_command"; then return; fi
-    if container_native 'RDKit recorded-image admission' 30 image-id "${engine[@]}" image inspect --format '{{.Id}}' "$geometry_image_id"; then :; else
-        status=$?; pending_diagnostic+=$inference_diagnostic; exit "$status"
-    fi
-    if [[ "$inference_result" != "$geometry_image_id" ]]; then
-        printf -v pending_diagnostic '%s\n' 'Cannot run the RDKit worker: the inspected identity differs from image-id.'
-        exit 2
-    fi
-    # Bind the admitted image to this committed input closure, including modes
-    # and lock hashes. Unrelated commits leave this Git-tree identity unchanged.
-    source "$repository_root/tools/git_metadata.sh"
-    changes=$(repository_git -C "$repository_root" status --porcelain --untracked-files=all -- "${geometry_image_inputs[@]}")
-    if [[ -n "$changes" ]]; then
-        printf -v pending_diagnostic '%s\n' 'Cannot check the RDKit image: commit its build inputs, then run make geometry/image/build.'
-        exit 2
-    fi
-    inputs_digest=$(repository_git -C "$repository_root" ls-tree -r -z HEAD -- "${geometry_image_inputs[@]}" | sha256sum)
-    inputs_digest="sha256:${inputs_digest%% *}"
-    require_geometry_inputs "$geometry_image_id" "$inputs_digest"
+    require_core_image geometry RDKit geometry_image_inputs
+    geometry_image_id=$core_image_id
 }
 
 require_geometry_inputs() {
-    local image_id=$1 expected_inputs=$2 status
-    if container_native 'RDKit image-input admission' 30 image-id "${engine[@]}" image inspect \
-        --format '{{index .Config.Labels "io.nmrnet-repro.geometry-inputs"}}' "$image_id"; then :; else
-        status=$?; pending_diagnostic+=$inference_diagnostic; exit "$status"
-    fi
-    if [[ "$inference_result" != "$expected_inputs" ]]; then
-        printf -v pending_diagnostic 'Cannot admit RDKit image: its build-input label is %s; committed inputs require %s. Run make geometry/image/build.\n' \
-            "$inference_result" "$expected_inputs"
-        exit 2
-    fi
+    require_core_inputs geometry RDKit "$@"
 }

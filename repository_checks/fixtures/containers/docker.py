@@ -41,7 +41,7 @@ def modeled_image_label(label, log_path):
         saw_context = False
         while index < len(arguments):
             option = arguments[index]
-            if option in {"--builder", "--network", "--file", "--build-arg", "--tag"}:
+            if option in {"--builder", "--network", "--file", "--build-arg", "--tag", "--iidfile", "--progress"}:
                 if index + 1 >= len(arguments):
                     sys.stderr.write("unexpected fake docker invocation: incomplete modeled build option\n")
                     raise SystemExit(97)
@@ -156,10 +156,13 @@ if command == "build":
     if arguments[-1] != "-" or dockerfile not in captures_by_dockerfile:
         sys.stderr.write("unexpected fake docker invocation: expected a streamed image context\n")
         raise SystemExit(97)
-    captures = list((Path(os.environ["NMRNET_FIXTURE_ROOT"]) / ".work" / captures_by_dockerfile[dockerfile]).glob(".build.*"))
-    if len(captures) != 1:
-        raise SystemExit(97)
-    capture = captures[0]
+    if "--iidfile" in arguments:
+        capture = Path(arguments[arguments.index("--iidfile") + 1]).parent
+    else:
+        captures = list((Path(os.environ["NMRNET_FIXTURE_ROOT"]) / ".work" / captures_by_dockerfile[dockerfile]).glob(".build.*"))
+        if len(captures) != 1:
+            raise SystemExit(97)
+        capture = captures[0]
     context = capture / "context"
     mutation = os.environ.get("NMRNET_FAKE_MUTATE_INPUT")
     if mutation:
@@ -209,6 +212,8 @@ if command == "build":
     else:
         build_output = os.environ["NMRNET_FAKE_BUILD_RESULT"]
     sys.stdout.write(build_output + "\n")
+    if "--iidfile" in arguments:
+        Path(arguments[arguments.index("--iidfile") + 1]).write_text(build_output + "\n")
     if os.environ.get("NMRNET_FAKE_BUILD_STATUS"):
         raise SystemExit(int(os.environ["NMRNET_FAKE_BUILD_STATUS"]))
 elif arguments[:2] == ["image", "pull"]:

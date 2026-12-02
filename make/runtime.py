@@ -81,7 +81,7 @@ class Runtime:
     def _up(self):
         plan = self.config()
         command = self.compose()
-        selected = self.run([sys.executable, '-B', str(ROOT / 'make/images.py'), 'selected', '--engine', self.docker[2]], capture_output=True, text=True).stdout.strip()
+        selected = self.run([sys.executable, '-B', str(ROOT / 'make/images.py'), 'selected', '--engine', self.docker[2], '--profile', 'provider'], capture_output=True, text=True).stdout.strip()
         containers = self.containers(plan)
         providers = [container['Id'] for container in containers if container['Config']['Labels'].get('com.docker.compose.service') == 'provider']
         if len(providers) > 1:

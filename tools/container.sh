@@ -255,12 +255,6 @@ case "$1" in
         for directory in tools requirements containers containers/geometry; do
             require_source_directory "$directory"
         done
-        prepare_directory "$repository_root/.work"
-        prepare_directory "$repository_root/.work/preparation"
-        if [[ -d "$repository_root/.work/preparation" && $(stat -c '%u' -- "$repository_root/.work/preparation") != "$caller_uid" ]]; then
-            printf -v pending_diagnostic '%s\n' 'Cannot capture RDKit build inputs: .work/preparation must belong to the caller.'
-            exit 2
-        fi
         if "$print_command"; then docker_client_prepare print || { printf '%s' "$docker_client_diagnostic" >&2; exit 2; }
         elif docker_client_prepare run; then :
         else
@@ -516,11 +510,11 @@ case "$1" in
             test/unit/packages|test/unit/packages/wheelhouse|test/unit/packages/images)
                 require_source_directory tools
                 require_source_directory tests
+                require_source_directory make
                 checker_image
                 package_test_image=$checker_image_id
                 if [[ "$1" == test/unit/packages/images ]]; then
                     command+=(--mount "type=bind,src=$repository_root/Makefile,dst=/workspace/Makefile,readonly"
-                        --mount "type=bind,src=$repository_root/make,dst=/workspace/make,readonly"
                         --mount "type=bind,src=$repository_root/repository_checks,dst=/workspace/repository_checks,readonly")
                 fi
                 if [[ "$1" == test/unit/packages/wheelhouse ]]; then
@@ -533,6 +527,7 @@ case "$1" in
                     --mount "type=bind,src=$repository_root/tools,dst=/workspace/tools,readonly"
                     --mount "type=bind,src=$repository_root/host,dst=/workspace/host,readonly"
                     --mount "type=bind,src=$repository_root/tests,dst=/workspace/tests,readonly"
+                    --mount "type=bind,src=$repository_root/make,dst=/workspace/make,readonly"
                     "$package_test_image" python3 -B -m unittest -v)
                 if [[ "$1" == test/unit/packages/images ]]; then
                     command+=(tests.test_image_retirement
@@ -882,9 +877,7 @@ case "$1" in
                 if [[ "$1" == test/repository/wheelhouse ]]; then
                     repository_tests=(-v repository_checks.test_wheelhouse_client_config repository_checks.test_geometry_image
                         repository_checks.test_inference_inputs repository_checks.test_engine_metadata_fixture
-                        tests.test_guarded_tooling tests.test_provider_consumer_launcher
-                        tests.test_launcher.LauncherTests.test_foreground_process_lane_is_focused_offline_and_reaps_children
-                        tests.unit.normative.test_provider_image tests.unit.adversarial.test_provider_image)
+                    )
                 fi
                 if [[ "$1" == test/repository/native-images ]]; then
                     repository_tests=(-v repository_checks.test_geometry_image repository_checks.test_inference_inputs

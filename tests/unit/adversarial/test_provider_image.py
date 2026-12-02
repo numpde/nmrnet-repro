@@ -106,13 +106,13 @@ class ProviderDependencyAdmissionTests(unittest.TestCase):
                 record.write_bytes(previous)
                 stub = 'container_native() { inference_result="sha256:wrong-label"; return 0; }; require_core_inputs provider controller "sha256:example" "sha256:expected"'
                 if failure == "base":
-                    stub = 'container_native() { printf "local-base-inspection-only\\n"; return 42; }; build_provider_image'
+                    stub = 'container_native() { if [[ $1 == "controller image input capture" ]]; then shift 3; "$@"; else printf "local-base-inspection-only\\n"; return 42; fi; }; build_provider_image'
                 result = subprocess.run(
                     [
                         "bash",
                         "-eu",
                         "-c",
-                        'repository_root=$1; image_input_directory=; image=PINNED_BASE; engine=(fixture); print_command=false; pending_diagnostic=; inference_diagnostic=; NMRNET_DOCKER_ENDPOINT_INPUT=unix:///fixture.sock; source "$repository_root/tools/provider_image.sh"; '
+                        'repository_root=$1; wheelhouse_directory=$repository_root/.work/wheelhouse; image_input_directory=; image=PINNED_BASE; engine=(fixture); print_command=false; pending_diagnostic=; inference_diagnostic=; NMRNET_DOCKER_ENDPOINT_INPUT=unix:///fixture.sock; source "$repository_root/tools/provider_image.sh"; '
                         + stub,
                         "image-admission",
                         str(fixture.repository),
@@ -125,7 +125,7 @@ class ProviderDependencyAdmissionTests(unittest.TestCase):
                 self.assertEqual(record.read_bytes(), previous)
                 self.assertEqual(["image-id"], sorted(path.name for path in directory.iterdir()))
                 if failure == "base":
-                    self.assertEqual(42, result.returncode)
+                    self.assertEqual(42, result.returncode, msg=result.stderr)
                     self.assertEqual("local-base-inspection-only\n", result.stdout)
 
     def test_changed_missing_linked_mode_or_untracked_module_refuses_committed_capture(self):

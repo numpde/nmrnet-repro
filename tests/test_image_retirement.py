@@ -80,6 +80,7 @@ else: raise SystemExit(91)
             path.mkdir(parents=True)
             (path / "image-id").write_text(image(letter) + "\n")
         self.build_run(image("a"), complete=True)
+        self.build_run(image("b"), profile="geometry", complete=True)
         self.deployment = self.root / "secrets/deployments/stopped"
         bundle = self.deployment / "bundles/generation-selected"
         bundle.mkdir(parents=True)
@@ -117,13 +118,13 @@ else: raise SystemExit(91)
         calls = [json.loads(line) for line in (self.root / "calls.jsonl").read_text().splitlines()]
         self.assertEqual([call for call in calls if call[:2] == ["image", "rm"]], [["image", "rm", "--no-prune", image("f")]])
 
-    def build_run(self, identifier, *, engine="unix:///fixture.sock", complete=False):
-        run = allocate_run(self.root, "build", {"profile": "provider", "engine": engine, "dependencies": []}, "images.json")
+    def build_run(self, identifier, *, engine="unix:///fixture.sock", profile="provider", complete=False):
+        run = allocate_run(self.root, "build", {"profile": profile, "engine": engine, "dependencies": []}, "images.json")
         receipt = run / "inputs/build/built-image-id"
         receipt.parent.mkdir()
         receipt.write_text(identifier + "\n")
         if complete:
-            publish_images(self.root, run, receipt, ["nmrnet-repro/provider:local"])
+            publish_images(self.root, run, receipt, [f"nmrnet-repro/{profile}:local"])
         return receipt
 
     def test_unfinished_builder_iid_is_protected_after_client_exit(self):

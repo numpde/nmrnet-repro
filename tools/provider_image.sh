@@ -29,7 +29,7 @@ capture_provider_inputs() {
 }
 
 build_provider_image() {
-    build_core_image provider controller
+    build_core_image provider controller runtime:provider-core-install.lock
     if "$print_command"; then return; fi
     source "$repository_root/tools/operator_guidance.sh"
     local -a acquisition_interface=()

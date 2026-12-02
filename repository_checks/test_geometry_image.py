@@ -5,6 +5,7 @@ from tools.container_guard import require_container
 require_container()
 
 import hashlib
+import json
 import shutil
 import subprocess
 import tempfile
@@ -85,8 +86,12 @@ class GeometryImageTests(unittest.TestCase):
         self.assertFalse((self.root / ".work/preparation").exists())
         result = self.fixture.run("container.sh", "geometry/image/build")
         self.assertEqual(0, result.returncode, msg=result.stderr)
-        record = self.root / ".work/preparation/image-id"
-        self.assertEqual("sha256:" + "b" * 64 + "\n", record.read_text())
+        (run,) = self.root.glob("tmp/*_build")
+        self.assertEqual(
+            [{"id": "sha256:" + "b" * 64, "tag": "nmrnet-repro/geometry:local"}],
+            json.loads((run / "images.json").read_text())["images"],
+        )
+        self.assertFalse((self.root / ".work/preparation").exists())
         evidence = self.fixture.build_evidence()
         self.assertEqual(
             hashlib.sha256((self.root / "requirements/preparation.lock").read_bytes()).hexdigest(),
@@ -97,7 +102,7 @@ class GeometryImageTests(unittest.TestCase):
             hashlib.sha256(self.selected.read_bytes()).hexdigest(),
             evidence["wheelhouse_manifest"][self.selected.name]["sha256"],
         )
-        self.assertFalse(Path(evidence["context"]).parent.exists())
+        self.assertTrue((run / "inputs/build/context").is_dir())
         for call in self.fixture.calls():
             self.assertEqual([], call["client_config"]["entries"])
             self.assertFalse(Path(call["client_config"]["path"]).parent.exists())
@@ -109,6 +114,7 @@ class GeometryImageTests(unittest.TestCase):
         self.assertEqual(2, result.returncode)
         self.assertEqual([], self.fixture.calls())
         self.assertFalse((self.root / ".work/preparation/image-id").exists())
+        self.assertEqual([], list(self.root.glob("tmp/*_build/images.json")))
 
     def test_build_failure_preserves_previous_record_and_failure_evidence(self):
         record = self.root / ".work/preparation/image-id"
@@ -118,6 +124,7 @@ class GeometryImageTests(unittest.TestCase):
         result = self.fixture.run("container.sh", "geometry/image/build", additions={"NMRNET_FAKE_BUILD_STATUS": "37"})
         self.assertEqual(37, result.returncode)
         self.assertEqual(previous, record.read_text())
+        self.assertEqual([], list(self.root.glob("tmp/*_build/images.json")))
         self.assertIn("RDKit image build", result.stderr)
 
     def test_changed_committed_inputs_reject_previous_image_before_worker_launch(self):

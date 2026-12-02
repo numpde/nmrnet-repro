@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Controller image operations, ported from provider_image.sh at
+# Installed image operations, ported from provider_image.sh at
 # 765958643bd3371bc908218d09caaa73fcb406a4.
 # Role wrappers supply literal roles, selectors and operator guidance;
 # container.sh retains the native client, input capture and cleanup owners.
@@ -23,6 +23,7 @@ capture_core_inputs() {
 
 build_core_image() {
     local kind=$1 description=$2 status image_id inputs_digest revision build_timeout=900
+    shift 2
     if "$print_command"; then
         image_input_directory="$repository_root/tmp/20000101-000000-000000_build.in-progress/inputs/build"
         inputs_digest=CAPTURED_INPUTS_SHA256
@@ -33,13 +34,6 @@ build_core_image() {
             --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --revision "$revision" --output images.json)
         image_input_directory="$image_run/inputs/build"
         mkdir -m 700 -- "$image_input_directory"
-        # FROM resolution is outside RUN's network grant. A missing base belongs
-        # to explicit bootstrap, never an implicit pull during an offline build.
-        if container_native "$description base image admission" 30 image-id "${engine[@]}" image inspect --format '{{.Id}}' "$image"; then :; else
-            status=$?; pending_diagnostic+=$inference_diagnostic
-            pending_diagnostic+='Pinned Python base image is unavailable locally; run make packages/base-images/python/download explicitly before building. '
-            exit "$status"
-        fi
         if container_native "$description image input capture" untimed discard bash -eu -c '
             repository_root=$1 image_input_directory=$2 wheelhouse_directory=$3 image_kind=$4 revision=$5
             source "$repository_root/tools/${image_kind}_image.sh"
@@ -49,6 +43,13 @@ build_core_image() {
         fi
         inputs_digest=$(sha256sum -- "$image_input_directory/inputs")
         inputs_digest="sha256:${inputs_digest%% *}"
+        # FROM resolution is outside RUN's network grant. Source admission runs
+        # first; a missing base belongs to explicit bootstrap, never a pull here.
+        if container_native "$description base image admission" 30 image-id "${engine[@]}" image inspect --format '{{.Id}}' "$image"; then :; else
+            status=$?; pending_diagnostic+=$inference_diagnostic
+            pending_diagnostic+='Pinned Python base image is unavailable locally; run make packages/base-images/python/download explicitly before building. '
+            exit "$status"
+        fi
     fi
     local -a build=("${engine[@]}" build --builder default --progress plain --network none --pull=false
         --iidfile "$image_input_directory/built-image-id" --tag "nmrnet-repro/$kind:local" --build-arg "${kind^^}_INPUTS=$inputs_digest"
@@ -56,13 +57,16 @@ build_core_image() {
     if "$print_command"; then printf '%q ' "${build[@]}"; printf '\n'; return; fi
     source "$image_input_directory/context/tools/streamed_build.sh"
     local -a stream_inventories=("$image_input_directory/inputs" . "$inputs_digest")
-    prepare_streamed_inputs "$description" container_native stream_inventories runtime:provider-core-install.lock
+    prepare_streamed_inputs "$description" container_native stream_inventories "$@"
     build=("${engine[@]}" build --builder default --progress plain --network none --pull=false
         --iidfile "$image_input_directory/built-image-id" --tag "nmrnet-repro/$kind:local" --build-arg "${kind^^}_INPUTS=$inputs_digest"
         --build-arg "${kind^^}_WHEELS=$stream_selection" --file "containers/$kind/Dockerfile" -)
     (umask 077; : > "$image_run/logs/build.log")
     if build_streamed_context "$description image build" "$build_timeout" stdio container_native "${build[@]}" > "$image_run/logs/build.log" 2>&1; then :; else
-        status=$?; pending_diagnostic+=$inference_diagnostic; exit "$status"
+        status=$?
+        printf -v pending_diagnostic '%s%s%s image build command returned status %s; output retained at %s/logs/build.log\n' \
+            "$pending_diagnostic" "$inference_diagnostic" "$description" "$status" "$image_run"
+        exit "$status"
     fi
     if [[ -f "$image_input_directory/built-image-id" && ! -L "$image_input_directory/built-image-id" ]] \
         && [[ $(stat -c '%s' -- "$image_input_directory/built-image-id") =~ ^7[12]$ ]] \
@@ -101,7 +105,7 @@ build_core_image() {
 require_core_image() {
     local kind=$1 description=$2 status inputs_digest changes image_id
     local -n selected_inputs=$3
-    image_id=$(python3 -B "$repository_root/make/images.py" selected --engine "$NMRNET_DOCKER_ENDPOINT_INPUT")
+    image_id=$(python3 -B "$repository_root/make/images.py" selected --engine "$NMRNET_DOCKER_ENDPOINT_INPUT" --profile "$kind")
     core_image_id=$image_id
     if "$print_command"; then return; fi
     if container_native "$description recorded-image admission" 30 image-id "${engine[@]}" image inspect --format '{{.Id}}' "$image_id"; then :; else

@@ -37,6 +37,7 @@ class LauncherFixture:
         (root / "tools").mkdir(parents=True)
         for name in (
             "container.sh",
+            "core_image.sh",
             "docker.sh",
             "docker_client.sh",
             "user_namespace_map.sh",
@@ -63,6 +64,9 @@ class LauncherFixture:
         (root / "host").mkdir()
         shutil.copytree(ROOT / "host/bootstrap/acquisition", root / "host/bootstrap/acquisition")
         shutil.copyfile(ROOT / "Makefile", root / "Makefile")
+        (root / "make").mkdir()
+        for name in ("work.py", "images.py"):
+            shutil.copyfile(ROOT / "make" / name, root / "make" / name)
         shutil.copytree(ROOT / "containers", root / "containers")
         for name in ("container_guard.py", "artifacts.py", "wheelhouse.py", "build_unicore.py", "package_lock.py"):
             shutil.copyfile(ROOT / "tools" / name, root / "tools" / name)

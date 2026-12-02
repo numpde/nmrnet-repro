@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from make.work import allocate_run, publish_images
+
 MODULES = (
     "checker",
     "checker_acquisition",
@@ -111,8 +113,12 @@ class ToolingLauncherTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         (self.root / "tools").mkdir()
+        (self.root / "make").mkdir()
+        for name in ("work.py", "images.py"):
+            (self.root / "make" / name).write_bytes(Path("make", name).read_bytes())
         for name in (
             "container",
+            "core_image",
             "docker",
             "docker_client",
             "user_namespace_map",
@@ -175,6 +181,14 @@ class ToolingLauncherTests(unittest.TestCase):
             return [shlex.split(workers[0])]
         return [shlex.split(line) for line in lines]
 
+    def geometry_output(self, identity):
+        run = allocate_run(self.root, "build", {"profile": "geometry", "engine": "unix:///var/run/docker.sock", "dependencies": []}, "images.json")
+        receipt = run / "inputs/build/built-image-id"
+        receipt.parent.mkdir()
+        receipt.write_text(identity + "\n")
+        publish_images(self.root, run, receipt, ["nmrnet-repro/geometry:local"])
+        return run.with_name(run.name.removesuffix(".in-progress")) / "images.json"
+
     def test_rdkit_runtime_lane_keeps_native_installation_offline_and_ephemeral(self):
         for directory in ("tests/integration/rdkit_runtime",):
             (self.root / directory).mkdir(parents=True)
@@ -204,18 +218,17 @@ class ToolingLauncherTests(unittest.TestCase):
         self.assertIn("--pull=false", command)
         self.assertEqual("none", command[command.index("--network") + 1])
         self.assertEqual("default", command[command.index("--builder") + 1])
-        capture = self.root / ".work/preparation/.build.PRINT"
+        capture = self.root / "tmp/20000101-000000-000000_build.in-progress/inputs/build"
         self.assertEqual("-", command[-1])
         self.assertNotIn("--build-context", command)
         self.assertFalse(capture.exists())
 
     def test_rdkit_worker_checks_use_recorded_image_without_wheels_or_installation(self):
-        for directory in ("tests/integration/rdkit_runtime", ".work/preparation"):
+        for directory in ("tests/integration/rdkit_runtime",):
             (self.root / directory).mkdir(parents=True)
         (self.root / "tools/geometry_image.sh").write_bytes(Path("tools/geometry_image.sh").read_bytes())
         image_id = "sha256:" + "c" * 64
-        record = self.root / ".work/preparation/image-id"
-        record.write_text(image_id + "\n")
+        record = self.geometry_output(image_id)
         (self.root / "requirements/preparation.lock").write_text("fixture\n")
         (command,) = self.commands("container", "test/integration/rdkit-worker")
         self.assertEqual("none", command[command.index("--network") + 1])
@@ -244,11 +257,10 @@ class ToolingLauncherTests(unittest.TestCase):
             "tests/fixtures/preparation",
             "nmrnet_provider",
             "nmrnet_inference",
-            ".work/preparation",
         ):
             (self.root / directory).mkdir(parents=True)
         (self.root / "tools/geometry_image.sh").write_bytes(Path("tools/geometry_image.sh").read_bytes())
-        (self.root / ".work/preparation/image-id").write_text("sha256:" + "c" * 64 + "\n")
+        self.geometry_output("sha256:" + "c" * 64)
         (self.root / "requirements/preparation.lock").write_text("fixture\n")
         for lane, suite in (
             ("mol-reader", "mol"),
@@ -279,9 +291,10 @@ class ToolingLauncherTests(unittest.TestCase):
         (self.root / "containers/packages/Dockerfile.lock").write_text("FROM scratch\n")
         (command,) = self.commands("container", "test/unit/packages/wheelhouse")
         mounts = [command[index + 1] for index, value in enumerate(command) if value == "--mount"]
-        self.assertEqual(5, len(mounts))
+        self.assertEqual(6, len(mounts))
         self.assertTrue(all(mount.endswith(",readonly") for mount in mounts))
         self.assertIn(f"type=bind,src={self.root}/requirements,dst=/workspace/requirements,readonly", mounts)
+        self.assertIn(f"type=bind,src={self.root}/make,dst=/workspace/make,readonly", mounts)
         self.assertIn(
             f"type=bind,src={self.root}/containers/packages/Dockerfile.lock,dst=/workspace/containers/packages/Dockerfile.lock,readonly",
             mounts,

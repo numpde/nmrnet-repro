@@ -77,7 +77,7 @@ require_inventory_directory() {
     fi
 }
 require_inventory_directory "$repository_root/.work"
-for role in preparation inference checker; do
+for role in inference checker; do
     require_inventory_directory "$repository_root/.work/$role"
     record=$repository_root/.work/$role/image-id
     if [[ -e $record || -L $record ]]; then
