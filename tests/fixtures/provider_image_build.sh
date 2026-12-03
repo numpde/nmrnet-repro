@@ -8,6 +8,7 @@ wheelhouse_directory=$repository_root/.work/wheelhouse
 image_input_directory= image=PINNED_BASE print_command=false
 pending_diagnostic= inference_diagnostic= inference_retirement_confirmed=true
 inference_cancellation_status=0
+source "$repository_root/make/bootstrap/acquisition/tools/inference_native.sh"
 engine=(fixture)
 caller_uid=$(id -u)
 caller_gid=$(id -g)
@@ -26,30 +27,6 @@ container_native() {
         'controller image input capture')
             if [[ $build_case == capture-unconfirmed ]]; then inference_retirement_confirmed=false; fi
             "$@" ;;
-        'controller runtime wheel selection')
-            local selected_lock=provider-core-install.lock selected_wheel=providerfixture-1.0-py3-none-any.whl
-            selector=("${@:7}")
-            expected_selector=(fixture run --rm --pull never --network none --read-only
-                --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges:true
-                --tmpfs /tmp:rw,nosuid,nodev,noexec,size=256m --workdir /workspace --env NMRNET_IN_CONTAINER=1
-                --mount "type=bind,src=$image_input_directory/context/tools/wheelhouse.py,dst=/workspace/tools/wheelhouse.py,readonly"
-                --mount "type=bind,src=$image_input_directory/context/tools/artifacts.py,dst=/workspace/tools/artifacts.py,readonly"
-                --mount "type=bind,src=$image_input_directory/context/tools/container_guard.py,dst=/workspace/tools/container_guard.py,readonly"
-                --mount "type=bind,src=$image_input_directory/context/requirements/$selected_lock,dst=/input/requirements.lock,readonly"
-                --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly" "$image"
-                python3 -B -m tools.wheelhouse report --lock /input/requirements.lock --lock-sha256 "$lock_hash" --pool /wheelhouse)
-            [[ ${#selector[@]} == ${#expected_selector[@]} ]] || return 99
-            for index in "${!expected_selector[@]}"; do [[ ${selector[$index]} == "${expected_selector[$index]}" ]] || return 99; done
-            python3 -I -B - "$6" "$wheelhouse_directory/$selected_wheel" <<'PY' || return $?
-import hashlib, json, pathlib, sys
-wheel = pathlib.Path(sys.argv[2])
-report = {"version": "1", "install": [{"download_info": {
-    "url": "file:///wheelhouse/" + wheel.name,
-    "archive_info": {"hashes": {"sha256": hashlib.sha256(wheel.read_bytes()).hexdigest()}},
-}}]}
-pathlib.Path(sys.argv[1]).write_text(json.dumps(report))
-PY
-            ;;
         'controller image build')
             build_arguments=("${@:11}")
             expected_build=(fixture build --builder default --progress plain --network none --pull=false

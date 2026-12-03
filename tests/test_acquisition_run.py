@@ -53,10 +53,11 @@ acquisition_scope() {
 }
 acquisition_set_route() { printf 'route:%s\\n' "$1" >> "$EVENTS"; }
 acquisition_worker() {
-    if [[ ${1-} == --container-user ]]; then
-        printf 'user:%s\\n' "$2" >> "$EVENTS"
+    while [[ ${1-} == --container-user || ${1-} == --timeout ]]; do
+        if [[ $1 == --container-user ]]; then printf 'user:%s\\n' "$2" >> "$EVENTS";
+        else printf 'timeout:%s\\n' "$2" >> "$EVENTS"; fi
         shift 2
-    fi
+    done
     local mode=$1 output=$2 worker_image=$3 grant_name=$4 app_name=$5
     local -n worker_grants=$grant_name worker_app=$app_name
     printf 'mode:%s\\nimage:%s\\ngrants:%s\\napp:%s\\n' "$mode" "$worker_image" "${worker_grants[*]}" "${worker_app[*]}" >> "$EVENTS"
@@ -128,6 +129,15 @@ acquisition_worker() {
 
         self.assertIn("grants:--read-only\n", events)
         self.assertNotIn("--user", events)
+        self.assertEqual("retired\n", receipt.read_text())
+
+    def test_worker_timeout_and_identity_reach_the_shared_owner_together(self):
+        receipt = self.root / "retired"
+        result = self.run_worker("--offline", "--timeout", "120", "--container-user", "65532:65532", "--retired-receipt", str(receipt))
+        self.assertEqual(0, result.returncode, result.stderr)
+        events = self.events.read_text()
+        self.assertIn("timeout:120\nuser:65532:65532\nmode:offline", events)
+        self.assertNotIn("--timeout", events)
         self.assertEqual("retired\n", receipt.read_text())
 
     def test_offline_worker_requires_retirement_receipt_before_dispatch(self):

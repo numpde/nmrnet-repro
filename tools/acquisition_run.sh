@@ -11,6 +11,12 @@ worker_options=()
 while [[ $# -gt 0 ]]; do
     case $1 in
         --offline) mode=offline; shift ;;
+        --timeout)
+            if (( $# < 2 )); then
+                printf '%s\n' 'Worker timeout requires a seconds value.' >&2
+                exit 2
+            fi
+            worker_options+=(--timeout "$2"); shift 2 ;;
         --container-user)
             if (( $# < 2 )); then
                 printf '%s\n' 'Worker execution identity requires a UID:GID value.' >&2

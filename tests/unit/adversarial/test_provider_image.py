@@ -5,9 +5,13 @@ from tools.container_guard import require_container
 require_container()
 
 import json
+import hashlib
+import os
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -25,23 +29,32 @@ class ProviderDependencyAdmissionTests(unittest.TestCase):
             with self.subTest(capture=capture_case), ImageSource() as fixture:
                 (fixture.repository / ".work/provider").mkdir()
                 (fixture.repository / "nmrnet_provider/process.py").write_text("uncommitted source\n")
+
                 capture = subprocess.run(
                     ["bash", "tests/fixtures/provider_image_build.sh", str(fixture.repository), capture_case],
-                    capture_output=True, text=True, timeout=5,
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
                 )
+
                 self.assertEqual(2, capture.returncode, msg=capture.stderr)
+
                 self.assertEqual(
                     ["controller image input capture"],
                     (fixture.repository / ".work/provider/native-calls").read_text().splitlines(),
                 )
+
                 (retained_run,) = fixture.repository.glob("tmp/*_build*")
+
                 self.assertTrue((retained_run / "inputs/build").is_dir())
+
                 if capture_case == "capture-retired":
                     self.assertTrue(retained_run.name.endswith(".failed"))
                     self.assertEqual(2, json.loads((retained_run / "images.json").read_text())["exit_status"])
                     require_settled_engine_runs(fixture.repository, "unix:///fixture.sock")
                 else:
                     self.assertTrue(retained_run.name.endswith(".in-progress"))
+
                     with self.assertRaisesRegex(RuntimeError, "unfinished"):
                         require_settled_engine_runs(fixture.repository, "unix:///fixture.sock")
 
@@ -116,6 +129,10 @@ class ProviderDependencyAdmissionTests(unittest.TestCase):
             "malformed",
             "failed",
             "unconfirmed",
+            "missing-receipt",
+            "bad-receipt",
+            "symlink-receipt",
+            "failed-worker",
             "inspect",
             "label",
             "wheel-label",
@@ -137,8 +154,15 @@ class ProviderDependencyAdmissionTests(unittest.TestCase):
                 elif form == "corrupt-tool":
                     tool.write_bytes(b"damaged tool")
 
+                worker_control = directory / "worker-control"
+
                 result = subprocess.run(
                     ["bash", "tests/fixtures/provider_image_build.sh", str(fixture.repository), form],
+                    env={
+                        **os.environ,
+                        "NMRNET_TEST_WORKER_CASE": form,
+                        "NMRNET_TEST_WORKER_CONTROL": str(worker_control),
+                    },
                     capture_output=True,
                     text=True,
                     check=False,
@@ -154,8 +178,182 @@ class ProviderDependencyAdmissionTests(unittest.TestCase):
                     self.assertNotIn("controller built-image admission", calls)
                     self.assertNotIn("controller image-input admission", calls)
 
+                if form in ("missing-receipt", "bad-receipt", "symlink-receipt"):
+                    (retained_run,) = fixture.repository.glob("tmp/*_build.in-progress")
+
+                    self.assertFalse((retained_run / "inputs/build/runtime.manifest.json").exists())
+                    self.assertNotIn("controller image build", calls)
+
                 if form == "failed":
                     self.assertEqual(7, result.returncode)
+
+                if form == "failed-worker":
+                    self.assertEqual(17, result.returncode)
+                    (retained_run,) = fixture.repository.glob("tmp/*_build.failed")
+                    captured_inputs = retained_run / "inputs/build"
+
+                    self.assertEqual(17, json.loads((retained_run / "images.json").read_text())["exit_status"])
+                    self.assertEqual(b"retired\n", (captured_inputs / "runtime.retired").read_bytes())
+                    self.assertTrue((captured_inputs / "runtime.report.json").is_file())
+                    self.assertFalse((captured_inputs / "runtime.manifest.json").exists())
+                    self.assertNotIn("controller image build", calls)
+                    require_settled_engine_runs(fixture.repository, "unix:///fixture.sock")
+
+    def test_streamed_selection_uses_exact_retired_acquisition_worker(self):
+        with ImageSource() as source_fixture:
+            provider_state = source_fixture.repository / ".work/provider"
+
+            provider_state.mkdir()
+            worker_control = provider_state / "worker-control"
+
+            build_result = subprocess.run(
+                ["bash", "tests/fixtures/provider_image_build.sh", str(source_fixture.repository), "success"],
+                env={
+                    **os.environ,
+                    "NMRNET_TEST_WORKER_CASE": "success",
+                    "NMRNET_TEST_WORKER_CONTROL": str(worker_control),
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
+            )
+
+            self.assertEqual(0, build_result.returncode, msg=build_result.stderr)
+            (retained_run,) = source_fixture.repository.glob("tmp/*_build")
+            captured_inputs = retained_run / "inputs/build"
+            lock = captured_inputs / "context/requirements/provider-core-install.lock"
+            lock_hash = hashlib.sha256(lock.read_bytes()).hexdigest()
+            invocation_inputs = retained_run.with_name(retained_run.name + ".in-progress") / "inputs/build"
+
+            expected_arguments = [
+                "--offline",
+                "--timeout",
+                "120",
+                "--container-user",
+                "65532:65532",
+                "--retired-receipt",
+                str(invocation_inputs / "runtime.retired"),
+                "--image",
+                "PINNED_BASE",
+                "--",
+                "--read-only",
+                "--cap-drop",
+                "ALL",
+                "--security-opt",
+                "no-new-privileges:true",
+                "--tmpfs",
+                "/tmp:rw,nosuid,nodev,noexec,size=256m",
+                "--workdir",
+                "/workspace",
+                "--env",
+                "NMRNET_IN_CONTAINER=1",
+                "--mount",
+                f"type=bind,src={invocation_inputs}/context/tools/wheelhouse.py,dst=/workspace/tools/wheelhouse.py,readonly",
+                "--mount",
+                f"type=bind,src={invocation_inputs}/context/tools/artifacts.py,dst=/workspace/tools/artifacts.py,readonly",
+                "--mount",
+                f"type=bind,src={invocation_inputs}/context/tools/container_guard.py,dst=/workspace/tools/container_guard.py,readonly",
+                "--mount",
+                f"type=bind,src={invocation_inputs}/context/requirements/provider-core-install.lock,dst=/input/requirements.lock,readonly",
+                "--mount",
+                f"type=bind,src={source_fixture.wheelhouse},dst=/wheelhouse,readonly",
+                "--",
+                "python3",
+                "-B",
+                "-m",
+                "tools.wheelhouse",
+                "report",
+                "--lock",
+                "/input/requirements.lock",
+                "--lock-sha256",
+                lock_hash,
+                "--pool",
+                "/wheelhouse",
+            ]
+
+            self.assertEqual(expected_arguments, json.loads((worker_control / "argv.json").read_text()))
+            self.assertEqual(b"retired\n", (captured_inputs / "runtime.retired").read_bytes())
+            manifest = json.loads((captured_inputs / "runtime.manifest.json").read_text())
+
+            self.assertEqual(
+                ["providerfixture-1.0-py3-none-any.whl"],
+                [
+                    wheel_entry["filename"]
+                    for wheel_entry in manifest
+                ]
+            )
+
+    def test_controller_waits_for_acquisition_retirement_before_report_consumption(self):
+        with ImageSource() as source_fixture:
+            provider_state = source_fixture.repository / ".work/provider"
+
+            provider_state.mkdir()
+            worker_control = provider_state / "worker-control"
+
+            build_process = subprocess.Popen(
+                ["bash", "tests/fixtures/provider_image_build.sh", str(source_fixture.repository), "success"],
+                env={
+                    **os.environ,
+                    "NMRNET_TEST_WORKER_CASE": "hold",
+                    "NMRNET_TEST_WORKER_CONTROL": str(worker_control),
+                },
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+
+            try:
+                deadline = time.monotonic() + 8
+
+                while not (worker_control / "removal-held").exists() and (time.monotonic() < deadline):
+                    self.assertIsNone(
+                        build_process.poll(),
+                        "the image caller exited before acquisition cleanup was held"
+                    )
+
+                    time.sleep(0.01)
+
+                self.assertTrue(
+                    (worker_control / "removal-held").exists(),
+                    "the acquisition fixture did not reach held cleanup"
+                )
+
+                (retained_run,) = source_fixture.repository.glob("tmp/*_build.in-progress")
+                captured_inputs = retained_run / "inputs/build"
+                captured_report = captured_inputs / "runtime.report.json"
+                manifest = captured_inputs / "runtime.manifest.json"
+                receipt = captured_inputs / "runtime.retired"
+
+                self.assertTrue(captured_report.is_file(), "captured stdout may exist while cleanup is held")
+                self.assertFalse(manifest.exists(), "captured report must not be consumed before retirement")
+                self.assertFalse(receipt.exists())
+                self.assertNotIn("controller image build", (provider_state / "native-calls").read_text().splitlines())
+
+                build_process.send_signal(signal.SIGTERM)
+                time.sleep(2.2)
+                self.assertIsNone(build_process.poll(), "the controller returned before acquisition cleanup completed")
+                self.assertFalse(manifest.exists())
+                self.assertNotIn("controller image build", (provider_state / "native-calls").read_text().splitlines())
+                (worker_control / "release-removal").touch()
+                (stdout, stderr) = build_process.communicate(timeout=10)
+
+                self.assertEqual(143, build_process.returncode, msg=(stdout, stderr))
+                self.assertEqual(b"retired\n", receipt.read_bytes())
+                self.assertFalse(manifest.exists())
+                self.assertNotIn("controller image build", (provider_state / "native-calls").read_text().splitlines())
+            finally:
+                worker_control.mkdir(parents=True, exist_ok=True)
+                (worker_control / "release-removal").touch()
+
+                if build_process.poll() is None:
+                    try:
+                        build_process.communicate(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        build_process.kill()
+                        build_process.communicate()
+                else:
+                    build_process.communicate(timeout=10)
 
     def test_missing_local_base_or_changed_label_never_replaces_image_record(self):
         for failure in ("base", "label"):

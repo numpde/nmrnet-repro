@@ -2,9 +2,9 @@
 # Prepare target-selected wheels and committed source for the shared streamer.
 
 prepare_streamed_inputs() {
-    local description=$1 native=$2 item role lock lock_hash tool_line tool_url tool_name tool_hash observed status
-    local -n _stream_inventories=$3
-    shift 3
+    local description=$1 item role lock lock_hash tool_line tool_url tool_name tool_hash observed status
+    local -n _stream_inventories=$2
+    shift 2
     local -a manifests=()
     tool_line=$(grep '^https://github.com/numpde/nmr-provider-tools/releases/download/' "$image_input_directory/context/requirements/wheelhouse-tool-assets.in")
     tool_url=${tool_line%%#sha256=*}
@@ -27,20 +27,38 @@ prepare_streamed_inputs() {
         role=${item%%:*}; lock=${item#*:}
         lock_hash=$(sha256sum -- "$image_input_directory/context/requirements/$lock")
         lock_hash=${lock_hash%% *}
-        if "$native" "$description $role wheel selection" 120 stdio bash -eu -c '
-            output=$1; shift
-            exec "$@" > "$output"
-        ' bash "$image_input_directory/$role.report.json" "${engine[@]}" run --rm --pull never --network none --read-only \
-            --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges:true \
+        if controller_native "$description $role wheel selection" untimed stdio \
+            bash "$repository_root/tools/acquisition_run.sh" --offline --timeout 120 \
+            --container-user 65532:65532 --retired-receipt "$image_input_directory/$role.retired" \
+            --image "$image" -- --read-only \
+            --cap-drop ALL --security-opt no-new-privileges:true \
             --tmpfs /tmp:rw,nosuid,nodev,noexec,size=256m --workdir /workspace --env NMRNET_IN_CONTAINER=1 \
             --mount "type=bind,src=$image_input_directory/context/tools/wheelhouse.py,dst=/workspace/tools/wheelhouse.py,readonly" \
             --mount "type=bind,src=$image_input_directory/context/tools/artifacts.py,dst=/workspace/tools/artifacts.py,readonly" \
             --mount "type=bind,src=$image_input_directory/context/tools/container_guard.py,dst=/workspace/tools/container_guard.py,readonly" \
             --mount "type=bind,src=$image_input_directory/context/requirements/$lock,dst=/input/requirements.lock,readonly" \
-            --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly" "$image" \
-            python3 -B -m tools.wheelhouse report --lock /input/requirements.lock --lock-sha256 "$lock_hash" --pool /wheelhouse; then :; else
-            status=$?; pending_diagnostic+=$inference_diagnostic; exit "$status"
+            --mount "type=bind,src=$wheelhouse_directory,dst=/wheelhouse,readonly" -- \
+            python3 -B -m tools.wheelhouse report --lock /input/requirements.lock --lock-sha256 "$lock_hash" --pool /wheelhouse \
+            > "$image_input_directory/$role.report.json"; then status=0; else status=$?; fi
+        pending_diagnostic+=$inference_diagnostic
+        if ! "$inference_retirement_confirmed" || [[ ! -f $image_input_directory/$role.retired \
+            || -L $image_input_directory/$role.retired ]] \
+            || ! cmp -s -- "$image_input_directory/$role.retired" <(printf 'retired\n'); then
+            printf -v pending_diagnostic '%sCannot confirm %s wheel selection retirement; retained %s.\n' \
+                "$pending_diagnostic" "$role" "$image_input_directory"
+            if [[ $status == 0 ]]; then status=2; fi
+        elif [[ $status != 0 && $inference_cancellation_status == 0 ]]; then
+            # No build has started; the retired report worker leaves only retained host inputs.
+            if python3 -B "$repository_root/make/bootstrap/acquisition/tools/work.py" --root "$repository_root" \
+                fail "$image_run" --exit-status "$status"; then
+                image_run=${image_run%.in-progress}.failed
+                image_input_directory="$image_run/inputs/build"
+            else
+                printf -v pending_diagnostic '%sCannot record the failed wheel selection; inspect retained run %s.\n' \
+                    "$pending_diagnostic" "$image_run"
+            fi
         fi
+        if [[ $status != 0 ]]; then exit "$status"; fi
         python3 -I -S -B "$stream_tool" report --report "$image_input_directory/$role.report.json" \
             --pool /wheelhouse --directory "wheelhouse/$role" > "$image_input_directory/$role.manifest.json"
         manifests+=("$image_input_directory/$role.manifest.json")

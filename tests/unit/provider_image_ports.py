@@ -14,10 +14,13 @@ class ImageSource:
         self.scratch = tempfile.TemporaryDirectory()
         self.root = Path(self.scratch.name)
         self.repository = self.root / "repository"
+
         self.repository.mkdir()
+
         self.files = [
             "Makefile",
             "make/bootstrap/acquisition/tools/work.py",
+            "make/bootstrap/acquisition/tools/inference_native.sh",
             "make/images.py",
             "tools/provider.sh",
             "tools/provider_logging.sh",
@@ -63,35 +66,51 @@ class ImageSource:
             "nmrnet_provider/__init__.py",
             "nmrnet_provider/worker_main.py",
         ]
+
         for name in self.files:
             target = self.repository / name
+
             target.parent.mkdir(parents=True, exist_ok=True)
             body = (name + " authored fixture\n").encode()
-            if name.startswith("make/bootstrap/acquisition/") or name in (
-                "make/images.py",
-                "tools/provider_image.sh",
-                "tools/core_image.sh",
-                "tools/git_inputs.sh",
-                "tools/git_metadata.sh",
-                "tools/wheelhouse_path.sh",
-                "tools/operator_guidance.sh",
-                "tools/worker_retirement.sh",
-                "tools/wheelhouse.py",
-                "tools/artifacts.py",
-                "tools/container_guard.py",
-                "tools/streamed_build.sh",
-                "host/git_stream_sources.py",
+
+            if (
+                name.startswith("make/bootstrap/acquisition/") or
+                (
+                    name
+                    in (
+                        "make/images.py",
+                        "tools/provider_image.sh",
+                        "tools/core_image.sh",
+                        "tools/git_inputs.sh",
+                        "tools/git_metadata.sh",
+                        "tools/wheelhouse_path.sh",
+                        "tools/operator_guidance.sh",
+                        "tools/worker_retirement.sh",
+                        "tools/wheelhouse.py",
+                        "tools/artifacts.py",
+                        "tools/container_guard.py",
+                        "tools/streamed_build.sh",
+                        "host/git_stream_sources.py",
+                    )
+                )
             ):
                 body = Path(name).read_bytes()
             elif name == "requirements/provider-core-install.lock":
-                body = b"provider-fixture==1.0 \\\n+    --hash=sha256:PLACEHOLDER\n"
+                body = (
+                    b"provider-fixture==1.0 \\\n"
+                    b"+    --hash=sha256:PLACEHOLDER\n"
+                )
+
             target.write_bytes(body)
+
         wheelhouse = self.repository / ".work/wheelhouse"
+
         wheelhouse.mkdir(parents=True)
         runtime_wheel = wheel(wheelhouse, "providerfixture", "1.0")
         alternate_runtime = wheel(wheelhouse, "providerfixture", "2.0")
         unrelated = wheel(wheelhouse, "unrelated-project", "9.0")
         streamer = wheelhouse / "wheelhouse-tool-1.0.0.pyz"
+
         streamer.write_text("""import hashlib, json, pathlib, sys, tarfile
 from urllib.parse import urlsplit
 args = sys.argv
@@ -114,26 +133,100 @@ elif args[1] == "stream":
         for item in items:
             tar.add(pool / item["filename"], arcname=item["directory"] + "/" + item["filename"])
 """)
+
         pin = hashlib.sha256(streamer.read_bytes()).hexdigest()
+
         (self.repository / "requirements/wheelhouse-tool-assets.in").write_text(
             f"https://github.com/numpde/nmr-provider-tools/releases/download/v1/{streamer.name}#sha256={pin}\n"
         )
+
         locked(
             self.repository / "requirements/provider-core-install.lock",
             [("providerfixture", "1.0", [runtime_wheel])],
         )
+
         input_wheel = wheel(wheelhouse, "inputfixture", "1.0")
+
         locked(self.repository / "requirements/nmr-input-install.lock", [("inputfixture", "1.0", [input_wheel])])
         self.git("init", "--quiet")
         self.git("add", "--", *self.files)
         self.git("commit", "--quiet", "-m", "Authored image input fixture", "--", *self.files)
+
+        (self.repository / "tools/acquisition_run.sh").write_text(r'''#!/usr/bin/env bash
+set -euo pipefail
+repository_root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+worker_control=${NMRNET_TEST_WORKER_CONTROL:-$repository_root/.work/provider/worker-control}
+worker_case=${NMRNET_TEST_WORKER_CASE:-success}
+mkdir -p -- "$worker_control"
+python3 - "$worker_control/argv.json" "$@" <<'PY'
+import json, pathlib, sys
+pathlib.Path(sys.argv[1]).write_text(json.dumps(sys.argv[2:]))
+PY
+receipt=
+while [[ $# -gt 0 ]]; do
+    case $1 in
+        --offline|--print) shift ;;
+        --timeout|--container-user|--retired-receipt|--image)
+            option=$1; value=$2; shift 2
+            case $option in
+                --timeout) timeout=$value ;;
+                --container-user) container_user=$value ;;
+                --retired-receipt) receipt=$value ;;
+                --image) image=$value; break ;;
+            esac ;;
+        *) exit 97 ;;
+    esac
+done
+[[ -n $receipt && ${timeout-} == 120 && ${container_user-} == 65532:65532 && ${image-} == PINNED_BASE ]] || exit 98
+[[ $# -gt 0 && $1 == -- ]] || exit 98
+shift
+grants=()
+while [[ $# -gt 0 && $1 != -- ]]; do grants+=("$1"); shift; done
+[[ $# -gt 0 && $1 == -- ]] || exit 98
+shift
+app=("$@")
+wheel=$(find "$repository_root/.work/wheelhouse" -maxdepth 1 -name 'providerfixture-1.0-py3-none-any.whl' -print -quit)
+wheel_hash=$(sha256sum -- "$wheel")
+wheel_hash=${wheel_hash%% *}
+python3 - "$wheel" "$wheel_hash" <<'PY'
+import hashlib, json, pathlib, sys
+wheel = pathlib.Path(sys.argv[1])
+digest = sys.argv[2]
+print(json.dumps({"version": "1", "install": [{"download_info": {
+    "url": "file:///wheelhouse/" + wheel.name,
+    "archive_info": {"hashes": {"sha256": digest}},
+}}]}))
+PY
+touch "$worker_control/worker-started"
+cancelled=0
+trap 'cancelled=129' HUP
+trap 'cancelled=130' INT
+trap 'cancelled=143' TERM
+if [[ $worker_case == hold ]]; then
+    touch "$worker_control/removal-held"
+    while [[ ! -e $worker_control/release-removal ]]; do sleep 0.01 || :; done
+fi
+case $worker_case in
+    missing-receipt) ;;
+    bad-receipt) printf 'retired\r\n' > "$receipt" ;;
+    symlink-receipt)
+        printf 'retired\n' > "$receipt.target"
+        ln -s -- "$receipt.target" "$receipt" ;;
+    *) printf 'retired\n' > "$receipt" ;;
+esac
+if [[ $worker_case == failed-worker ]]; then exit 17; fi
+if [[ $worker_case == hold ]]; then exit "$cancelled"; fi
+''')
+
         self.pool_wheels = {
             "runtime": runtime_wheel,
             "alternate_runtime": alternate_runtime,
             "unrelated": unrelated,
         }
+
         self.capture_count = 0
         self.wheelhouse = wheelhouse
+
         return self
 
     def __exit__(self, *_failure):
@@ -161,7 +254,9 @@ elif args[1] == "stream":
     def capture(self):
         self.capture_count += 1
         capture_directory = self.root / str(self.capture_count)
+
         capture_directory.mkdir(mode=0o700)
+
         result = subprocess.run(
             [
                 "bash",
@@ -178,4 +273,5 @@ elif args[1] == "stream":
             text=True,
             check=False,
         )
-        return result, capture_directory
+
+        return (result, capture_directory)

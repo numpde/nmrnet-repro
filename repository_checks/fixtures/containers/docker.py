@@ -182,7 +182,7 @@ for (fault_name, accepted_values) in (("NMRNET_FAKE_CREATE_ROLE", {"proxy", "wor
         sys.stderr.write("unexpected fake docker invocation: unmodeled acquisition fault selector\n")
         raise SystemExit(97)
 
-if "NMRNET_FAKE_ACQUISITION_SCOPE" in os.environ:
+if ("NMRNET_FAKE_ACQUISITION_SCOPE" in os.environ) and (command in {"create", "start", "inspect", "logs", "rm", "ps"}):
     if os.environ["NMRNET_FAKE_ACQUISITION_SCOPE"] != "1":
         raise SystemExit(97)
 
@@ -507,65 +507,6 @@ elif command == "logs":
     sys.stderr.write("private native fixture output" + "\n")
     raise SystemExit(int(os.environ["NMRNET_FAKE_PROXY_LOG_STATUS"]))
 elif command == "run":
-    if (
-        ("python3" in arguments) and
-        (
-            arguments[arguments.index("python3") :][:5]
-            == [
-                "python3",
-                "-B",
-                "-m",
-                "tools.wheelhouse",
-                "report",
-            ]
-        )
-    ):
-        import subprocess
-
-        mounts = {}
-
-        for (index, value) in enumerate(arguments[:-1]):
-            if value == "--mount":
-                fields = dict(field.split("=", 1) for field in arguments[index + 1].split(",") if "=" in field)
-                mounts[fields["dst"]] = fields["src"]
-
-        lock = mounts["/input/requirements.lock"]
-        pool = mounts["/wheelhouse"]
-        requested_hash = arguments[arguments.index("--lock-sha256") + 1]
-
-        result = subprocess.run(
-            [
-                sys.executable,
-                "-B",
-                "-m",
-                "tools.wheelhouse",
-                "report",
-                "--lock",
-                lock,
-                "--lock-sha256",
-                requested_hash,
-                "--pool",
-                pool,
-            ],
-            check=False,
-            capture_output=True,
-            text=True,
-            cwd=Path(mounts["/workspace/tools/wheelhouse.py"]).parent.parent,
-        )
-
-        sys.stderr.write(result.stderr)
-
-        if result.returncode == 0:
-            report = json.loads(result.stdout)
-
-            for item in report["install"]:
-                url = item["download_info"]["url"]
-                item["download_info"]["url"] = "file:///wheelhouse/" + url.rsplit("/", 1)[-1]
-
-            json.dump(report, sys.stdout)
-
-        raise SystemExit(result.returncode)
-
     if os.environ.get("NMRNET_FAKE_HOLD_MODE"):
         import subprocess
         import time

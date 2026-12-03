@@ -68,7 +68,7 @@ build_core_image() {
     if "$print_command"; then printf '%q ' "${build[@]}"; printf '\n'; return; fi
     source "$image_input_directory/context/tools/streamed_build.sh"
     local -a stream_inventories=("$image_input_directory/inputs" . "$inputs_digest")
-    prepare_streamed_inputs "$description" container_native stream_inventories "$@"
+    prepare_streamed_inputs "$description" stream_inventories "$@"
     build=("${engine[@]}" build --builder default --progress plain --network none --pull=false
         --iidfile "$image_input_directory/built-image-id" --tag "nmrnet-repro/$kind:local" --build-arg "${kind^^}_INPUTS=$inputs_digest"
         --build-arg "${kind^^}_WHEELS=$stream_selection" --file "containers/$kind/Dockerfile" -)
