@@ -158,7 +158,7 @@ runtime/model observations. No execution.json or caller image/revision claims
 are accepted. A schema or hash establishes neither image attestation nor model
 accuracy. Model-byte verification remains in the original released loader.</p>
 <h2 id="persistent-user-service">Persistent deployment</h2>
-<p>The source port follows the Chef/Mol workflow: checked-in Compose defines the
+<p>Checked-in Compose defines the
 provider, three independent native runners and one bounded OpenAI proxy. Shared
 API/outbox services remain separately owned. Same-origin Upload requests use the
 shared API proxy. Other stores require an explicitly admitted route.</p>
@@ -184,8 +184,9 @@ retrying. Never bypass an unconfirmed provider retirement by stopping its worker
 selected model declaration remains <code>artifacts/prediction-models.json</code>;
 its native owner verifies dictionary, checkpoints, scalers and receipts. Up runs
 the selected provider's static admission and compiles each installed native
-role's SDK contract before draining. No model loads in those probes. Image
-builds and runtime qualification of this port remain deferred.</p>
+role's SDK contract before draining. The shared host owner runs these probes
+offline and confirms their retirement before stopping the incumbent. No model
+loads in those probes.</p>
 <p>For credential rotation, the API owner first registers a new credential
 reference. Run down and require clean retirement, explicitly install the new key
 atomically with the mapped runtime owner and private mode, then run up. Because
@@ -193,11 +194,13 @@ down removed the old provider, up recreates its file binding and startup signer.
 Confirm accepted signed Hello and review pending outbox deliveries before the
 API owner revokes the old credential. Ordinary up does not force recreation of
 an otherwise unchanged provider.</p>
-<p><strong>Readiness remains deferred:</strong> tests, image builds, IPC seeding
-qualification, model access and actual deployment qualification have
-not run for this port. Automatic generation capture, selection, rollback and
-retirement are removed. See <a href="notes/028_deployment_workflow_port.html">the deferred responsibilities</a>.
-Existing deployments and retained generations are preserved.</p>
+<p><strong>Local CPU acceptance:</strong> the maintained deployment
+workflow is qualified locally. The 3 December 2026 deployment used the released
+0.12.8 host owner with unchanged SDK 0.12.7 runtime images. All five roles were
+running with zero restarts, all four configured health checks passed, and the API
+accepted a fresh Hello. This does not qualify ProArt or protected CUDA profiles,
+or establish a live scientific Job result. Automatic generation selection and
+rollback are not provided. See <a href="notes/028_deployment_workflow_port.html#shared-deployment-owner">the acceptance record</a>.</p>
 <h2 id="routine-logs-and-private-diagnostics">Routine logs and private diagnostics</h2>
 <p>The provider, native runners, proxies and shared delivery service send stdout
 and stderr to bounded Docker logs:
@@ -276,8 +279,9 @@ have no deletion route. Source:
 <a href="https://github.com/numpde/nmr-provider-tools/blob/d9e7b18bbf5b7d0d310f2515e3f23500acfc4d35/packages/provider-core/src/provider_core/delivery_store.py">queue disposition owner</a>.</p>
 <p>The legacy API-Job qualification coordinators were removed with the generation
 controller. Scientific comparison helpers, original fixtures and actual native
-contribution tests remain in the repository. Qualification of the new Compose
-lane is deferred; no current command is claimed to prove its API deployment.</p>
+contribution tests remain in the repository. Local startup and accepted Hello
+are qualified separately from complete scientific Job execution; they do not
+replace the historical end-to-end scientific comparisons.</p>
 <h2 id="diagnostics-and-shutdown">Diagnostics and shutdown</h2>
 <p>Causal error graphs go to Docker stderr through the SDK diagnostic owner,
 with NMRNet's bounded scientific summaries and interpreter-secret redaction.
@@ -352,11 +356,12 @@ settlement. A hard cleanup failure instead exits nonzero; process exit releases
 the OS lock and leaves the maintained replacement gate refused.</p>
 <p>Earlier CPU/RDKit numerical and signed-delivery evidence is retained in
 <a href="notes/021_compose_runner_architecture_20261023.html">note 021</a>; it
-qualifies its recorded revisions, not this source port. Tests and image builds
-are explicitly deferred. The removed legacy policies and remaining installed
-qualification are listed in
-<a href="notes/028_deployment_workflow_port.html">note 028</a>. Compose readiness
-is not accepted Hello, live interpreter authentication or scientific success.</p>
+qualifies its recorded revisions. Subsequent local CPU model parity, installed
+SDK integration, admission cooldown and deployment acceptance are recorded in
+<a href="notes/028_deployment_workflow_port.html">note 028</a>. The SDK now gates
+Job discovery and START using the captured interpreter services' retry delay.
+Compose readiness alone does not prove accepted Hello, live interpreter
+authentication or scientific success.</p>
 <h2 id="check-the-interpreters-file-format-choices">Check the interpreter's file-format choices</h2>
 <p>The retired interpreter-format coordinator sent three fixed requests to the selected
 real model: one MOL structure, PDB models 2 then 1, and MOL2 records 2 then 1.
