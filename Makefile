@@ -447,7 +447,12 @@ provider/prepare:
 	bash tools/provider_prepare.sh
 
 .PHONY: up down config status logs
-up down config status logs:
+up down:
+	@source make/bootstrap/acquisition/tools/operator.sh "$$(pwd -P)"; \
+	deployment=$$(choose DEPLOYMENT '$(notdir $(patsubst %/,%,$(wildcard deployments/*/)))'); \
+	select_docker; exec bash make/deploy.sh "$@" "$$docker_host" "$$deployment"
+
+config status logs:
 	@source make/bootstrap/acquisition/tools/operator.sh "$$(pwd -P)"; \
 	deployment=$$(choose DEPLOYMENT '$(notdir $(patsubst %/,%,$(wildcard deployments/*/)))'); \
 	select_docker; python3 -B -m make.runtime "$@" --host "$$docker_host" --deployment "$$deployment"

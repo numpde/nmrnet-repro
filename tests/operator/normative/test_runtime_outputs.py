@@ -1,18 +1,15 @@
-"""A missing or retagged provider output must refuse before stopping services."""
+"""Selected image admission precedes live deployment inspection."""
 
-import fcntl
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
 from make import runtime
-from make.bootstrap.acquisition.tools.work import allocate_run, checkout_image_lease, publish_images
+from make.bootstrap.acquisition.tools.work import allocate_run, publish_images
 
 
 class RuntimeOutputTests(unittest.TestCase):
@@ -21,85 +18,247 @@ class RuntimeOutputTests(unittest.TestCase):
 
         (self.checkout / "make").mkdir()
         shutil.copytree(runtime.ROOT / "make/bootstrap", self.checkout / "make/bootstrap")
+        shutil.copyfile(runtime.ROOT / "make/images.py", self.checkout / "make/images.py")
+        shutil.copyfile(runtime.ROOT / "make/deployment.py", self.checkout / "make/deployment.py")
+        shutil.copyfile(runtime.ROOT / "make/deploy.sh", self.checkout / "make/deploy.sh")
+        (self.checkout / "deployments/local").mkdir(parents=True)
+        (self.checkout / "tmp").mkdir()
+        self.endpoint = "unix:///fixture.sock"
 
-        for name in ("images.py",):
-            shutil.copyfile(runtime.ROOT / "make" / name, self.checkout / "make" / name)
+        self.rendered = {
+            "services": {
+                role: {"image": f"nmrnet-repro/{role}:local", "command": [role]}
+                for role in ("provider", "prediction", "reader", "smiles")
+            },
+            "configs": {
+                "provider": {"file": "/fixture/provider.toml"},
+                "models": {"file": "/fixture/models.json"},
+            },
+            "secrets": {"credential": {"file": "/fixture/credential-secret.json"}},
+            "volumes": {},
+        }
 
-        self.enterContext(patch.object(runtime, "ROOT", self.checkout))
-        self.host = "unix:///fixture.sock"
-        self.runtime = runtime.Runtime(self.host, "")
-        self.plan = {"services": {role: {"image": role} for role in ("provider", "prediction", "reader", "smiles")}}
+        for role in ("provider", "prediction", "reader", "smiles"):
+            self.rendered["services"][role].update(
+                user="1000:1000",
+                read_only=True,
+                cap_drop=["ALL"],
+                security_opt=["no-new-privileges:true"],
+                network_mode="none",
+                ipc="private",
+                cgroup="private",
+                entrypoint=["/usr/local/bin/python", "-I", "-B", "-m", "fixture"],
+                volumes=[],
+                configs=[],
+                secrets=[],
+            )
 
-        self.enterContext(patch.object(self.runtime, "config", return_value=self.plan))
-        self.enterContext(patch.object(self.runtime, "compose", return_value=["compose"]))
-        self.containers = self.enterContext(patch.object(self.runtime, "containers", return_value=[]))
-        self.calls = []
+        self.rendered["services"]["provider"]["command"] = ["--config", "/provider.toml"]
 
-        self.enterContext(patch.object(self.runtime, "run", side_effect=self.run_port))
+        self.rendered["services"]["provider"]["volumes"] = [
+            {
+                "type": "bind",
+                "source": "/fixture/credential.json",
+                "target": "/credential.json",
+                "read_only": True,
+                "bind": {"create_host_path": False},
+            },
+            {"type": "volume", "source": "provider-lifetime", "target": "/attempts"},
+            {"type": "volume", "source": "interpreter-socket", "target": "/interpreter"},
+            {"type": "volume", "source": "api-proxy", "target": "/proxy"},
+            {
+                "type": "volume",
+                "source": "api-outbox",
+                "target": "/outbox",
+                "read_only": True,
+                "volume": {"nocopy": True},
+            },
+        ]
 
-    def run_port(self, command, **options):
-        self.calls.append(command)
+        self.rendered["services"]["provider"]["configs"] = [{"source": "provider", "target": "/provider.toml"}]
 
-        if command[0] == sys.executable:
-            return subprocess.run(command, check=True, **options)
+        self.rendered["services"]["provider"]["secrets"] = [
+            {"source": "credential", "target": "/secret/credential.json"}
+        ]
 
-        if command[:4] == ["docker", "--host", self.host, "image"]:
-            facts = [{"Id": "sha256:" + "b" * 64} for _role in self.plan["services"]]
+        self.rendered["services"]["prediction"]["volumes"] = [
+            {
+                "type": "bind",
+                "source": "/fixture/checkpoints",
+                "target": "/checkpoints",
+                "read_only": True,
+                "bind": {"create_host_path": False},
+            },
+            {"type": "volume", "source": "prediction", "target": "/native/prediction"},
+        ]
 
-            return subprocess.CompletedProcess(command, 0, stdout=json.dumps(facts))
+        self.rendered["services"]["prediction"]["configs"] = [{"source": "models", "target": "/models.json"}]
 
-        raise AssertionError(f"Unexpected lifecycle command: {command!r}")
+        self.rendered["services"]["reader"]["volumes"] = [
+            {"type": "volume", "source": "reader", "target": "/native/reader"},
+        ]
 
-    def test_missing_output_refuses_before_even_observing_live_containers(self):
-        with self.assertRaises(subprocess.CalledProcessError):
-            self.runtime._up()
+        self.rendered["services"]["smiles"]["volumes"] = [
+            {"type": "volume", "source": "smiles", "target": "/native/smiles"},
+        ]
 
-        self.containers.assert_not_called()
-        self.assertEqual(1, len(self.calls))
+        (self.checkout / "rendered.json").write_text(json.dumps(self.rendered))
+        tools = self.checkout / "make/bootstrap/acquisition/tools"
 
-    def test_resolved_image_mismatch_refuses_before_configuration_or_stop(self):
+        (tools / "deployment.sh").write_text(r'''set -euo pipefail
+deployment_plan() { "$@"; }
+deployment_images() {
+    cp "$TEST_IMAGE_FACTS" "$1"
+    touch "$TEST_ROOT/image-inspected"
+}
+deployment_probe() { touch "$TEST_ROOT/probe-$1"; }
+deployment_run() {
+    local root=$1 operation=$2 endpoint=$3 deployment=$4
+    printf '%s\0' "$@" > "$root/owner-args"
+    if [[ ${TEST_FRONTDOOR_ONLY-} == 1 ]]; then return 0; fi
+    mkdir -p "$root/tmp/run/inputs" "$root/tmp/run/logs"
+    deployment_compose_argv "$root" "$deployment" "$root/tmp/run/inputs/compose.argv"
+    deployment_admit "$root" "$root/rendered.json" "$root/tmp/run" "$endpoint" fixture-revision
+    touch "$root/next-phase-reached"
+}
+''')
+
+        (tools / "operator.sh").write_text(r'''choose() { printf 'local\n'; }
+select_docker() { docker_host='unix:///fixture.sock'; docker_context=fixture; }
+''')
+
+        shutil.copyfile(runtime.ROOT / "Makefile", self.checkout / "Makefile")
+
+        facts = [
+            {"id": "sha256:" + letter * 64, "user": "1000:1000", "os": "linux", "architecture": "amd64", "labels": {}}
+            for letter in "bcde"
+        ]
+
+        self.facts = facts
+
+        facts_path = self.checkout / "image-facts.jsonl"
+
+        facts_path.write_text("".join((json.dumps(item) + "\n") for item in facts))
+        self.facts_path = facts_path
+        self.command = ["bash", str(self.checkout / "make/deploy.sh"), "up", self.endpoint, "local"]
+        self.environment = dict(os.environ, TEST_ROOT=str(self.checkout), TEST_IMAGE_FACTS=str(facts_path))
+
+    def execute(self):
+        return subprocess.run(
+            self.command,
+            cwd=self.checkout,
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+
+    def publish_provider(self, identity):
         run = allocate_run(
             self.checkout,
             "build",
-            {"profile": "provider", "engine": self.host, "dependencies": []},
-            "images.json"
+            {"profile": "provider", "engine": self.endpoint, "dependencies": []},
+            "images.json",
         )
 
         receipt = run / "inputs/image-id"
 
-        receipt.write_text("sha256:" + "a" * 64 + "\n")
+        receipt.write_text(identity + "\n")
         publish_images(self.checkout, run, receipt, ["nmrnet-repro/provider:local"])
 
-        with self.assertRaisesRegex(ValueError, "differs from the latest successful build"):
-            self.runtime._up()
+    def test_missing_provider_output_refuses_before_image_or_live_inspection(self):
+        result = self.execute()
 
-        self.assertEqual(2, len(self.calls))
-        self.assertEqual(["docker", "--host", self.host, "image", "inspect"], self.calls[1][:5])
+        self.assertNotEqual(0, result.returncode, result.stderr)
+        self.assertFalse((self.checkout / "image-inspected").exists())
+        self.assertFalse((self.checkout / "next-phase-reached").exists())
 
-    def test_deployment_effects_hold_exclusive_lease_and_release_after_failure(self):
-        failure = RuntimeError("fixture effect failure")
-        for action in ("up", "down"):
-            with self.subTest(action=action):
-                def effect():
-                    descriptor = os.open(self.checkout, os.O_RDONLY | os.O_DIRECTORY)
-                    try:
-                        with self.assertRaises(BlockingIOError):
-                            fcntl.flock(descriptor, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                    finally:
-                        os.close(descriptor)
-                    raise failure
-                with patch.object(self.runtime, "_" + action, side_effect=effect):
-                    with self.assertRaises(RuntimeError) as caught:
-                        getattr(self.runtime, action)()
-                    self.assertIs(failure, caught.exception)
-                with checkout_image_lease(self.checkout, exclusive=True):
-                    pass
+    def test_retagged_provider_image_refuses_before_config_probe_or_live_inspection(self):
+        selected = "sha256:" + "a" * 64
 
-    def test_busy_checkout_refuses_up_and_down_before_effects(self):
-        with checkout_image_lease(self.checkout, exclusive=False):
-            for action in ("up", "down"):
-                with self.subTest(action=action):
-                    with patch.object(self.runtime, "_" + action) as effect:
-                        with self.assertRaisesRegex(RuntimeError, "another build or deployment is active"):
-                            getattr(self.runtime, action)()
-                        effect.assert_not_called()
+        self.publish_provider(selected)
+
+        result = self.execute()
+
+        self.assertNotEqual(0, result.returncode, result.stderr)
+        self.assertTrue((self.checkout / "image-inspected").exists())
+        self.assertFalse((self.checkout / "probe-config-provider").exists())
+        self.assertFalse((self.checkout / "next-phase-reached").exists())
+
+    def test_reader_and_smiles_must_share_the_declared_geometry_image(self):
+        selected = "sha256:" + "a" * 64
+
+        self.publish_provider(selected)
+        self.facts[0]["id"] = selected
+
+        self.facts_path.write_text("".join((json.dumps(item) + "\n") for item in self.facts))
+
+        result = self.execute()
+
+        self.assertNotEqual(0, result.returncode, result.stderr)
+        self.assertTrue((self.checkout / "image-inspected").exists())
+        self.assertFalse((self.checkout / "probe-config-provider").exists())
+        self.assertFalse((self.checkout / "next-phase-reached").exists())
+
+    def test_success_emits_and_runs_the_four_retained_config_probes(self):
+        self.publish_provider("sha256:" + "b" * 64)
+        self.facts[3]["id"] = self.facts[2]["id"]
+
+        self.facts_path.write_text("".join((json.dumps(item) + "\n") for item in self.facts))
+
+        result = self.execute()
+
+        self.assertEqual(0, result.returncode, result.stderr)
+        names = ("config-provider", "config-prediction", "config-reader", "config-smiles")
+        selected = (self.checkout / "tmp/run/inputs/config-probes.argv").read_bytes()
+
+        self.assertEqual(b"".join((name.encode() + b"\0") for name in names), selected)
+
+        for name in names:
+            prefix = self.checkout / "tmp/run/inputs" / name
+
+            self.assertTrue(prefix.with_suffix(".image").is_file())
+            self.assertTrue((self.checkout / f"probe-{name}").is_file())
+
+        self.assertTrue((self.checkout / "next-phase-reached").exists())
+        provider_grants = (self.checkout / "tmp/run/inputs/config-provider.grants").read_bytes().split(b"\0")
+        prediction_grants = (self.checkout / "tmp/run/inputs/config-prediction.grants").read_bytes().split(b"\0")
+
+        self.assertIn(b"type=bind,src=/fixture/credential.json,dst=/credential.json,readonly", provider_grants)
+        self.assertIn(b"type=bind,src=/fixture/provider.toml,dst=/provider.toml,readonly", provider_grants)
+
+        self.assertIn(
+            b"type=bind,src=/fixture/credential-secret.json,dst=/secret/credential.json,readonly",
+            provider_grants
+        )
+
+        self.assertIn(b"type=bind,src=/fixture/checkpoints,dst=/checkpoints,readonly", prediction_grants)
+
+        for name in ("provider", "prediction", "reader", "smiles"):
+            volumes = (self.checkout / "tmp/run/inputs" / f"config-{name}.volumes").read_bytes()
+
+            self.assertEqual(b"", volumes)
+
+    def test_make_up_and_down_forward_selected_endpoint_and_deployment(self):
+        for operation in ("up", "down"):
+            with self.subTest(operation=operation):
+                result = subprocess.run(
+                    ["make", "-f", str(self.checkout / "Makefile"), operation],
+                    cwd=self.checkout,
+                    env=self.environment | {"TEST_FRONTDOOR_ONLY": "1"},
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+
+                self.assertEqual(0, result.returncode, result.stderr)
+                forwarded = (self.checkout / "owner-args").read_bytes().split(b"\0")[:-1]
+
+                self.assertEqual(
+                    [str(self.checkout).encode(), operation.encode(), self.endpoint.encode(), b"local"],
+                    forwarded,
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()
