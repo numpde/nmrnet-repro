@@ -13,18 +13,31 @@ from nmrnet_provider.source_contribution import SmilesContribution, SmilesInput,
 
 
 class SmilesClient(SourceCall):
-    def __init__(self, *, policy, settings, operation_seconds, require_execution):
+    def __init__(self, *, policy, settings, operation_seconds, require_execution, reporting=None):
         require_generation_deadline(settings, operation_seconds)
+
         super().__init__(
-            policy=policy, role="smiles", contribution_type=SmilesContribution,
-            constructor=construct_smiles, startup=asdict(settings), seconds=operation_seconds,
+            policy=policy,
+            role="smiles",
+            contribution_type=SmilesContribution,
+            constructor=construct_smiles,
+            startup=asdict(settings),
+            seconds=operation_seconds,
             require_execution=require_execution,
+            reporting=reporting,
         )
+
         self.generation_settings = settings
 
     async def generate(self, source, requested_count):
         text = require_smiles_source(source, requested_count)
-        result = await self.invoke(SmilesContribution.generate, SmilesInput(
-            smiles_utf8=text, requested_count=requested_count,
-        ))
+
+        result = await self.invoke(
+            SmilesContribution.generate,
+            SmilesInput(
+                smiles_utf8=text,
+                requested_count=requested_count,
+            ),
+        )
+
         return prepared_conformers(result.document, source, requested_count, **asdict(self.generation_settings))

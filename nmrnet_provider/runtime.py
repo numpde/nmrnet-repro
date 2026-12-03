@@ -20,9 +20,13 @@ from provider_core.uploads import JobUploads, UploadRecovery
 def capture_interpreter_settings(config):
     """Share captured SDK factories across Jobs, with a fresh conversation per Job."""
     factories = config.interpreter.endpoints
+
     policy = {
         "interpretation_budget_seconds": config.interpreter.timeout_seconds,
-        "reject_combined_messages_and_tools_over_bytes": min(factory.context_bytes for factory in factories),
+        "reject_combined_messages_and_tools_over_bytes": min(
+            factory.context_bytes
+            for factory in factories
+        ),
         "end_model_visit_after_turns": 12,
         "end_model_visit_after_rejections": 3,
         "total_http_attempts_per_turn": 2,
@@ -30,20 +34,25 @@ def capture_interpreter_settings(config):
         "retain_history_up_to_bytes": 1024 * 1024,
         "retain_history_up_to_records": 48,
     }
+
     # As in SDK from_config, admit each routed carrier without starting I/O.
     for factory in factories:
         factory(
             exchange_seconds=policy["interpretation_budget_seconds"],
             connect_seconds=policy["connection_timeout_seconds"],
         )
+
     return InterpreterSettings(
         factories,
         policy=policy,
-        secrets=tuple(factory.spec.api_key for factory in factories),
+        secrets=tuple(
+            factory.spec.api_key
+            for factory in factories
+        ),
     )
 
 
-def open_prediction(config, *, declaration_sha256):
+def open_prediction(config, *, declaration_sha256, reporting=None):
     """Create the resident model call retained by the enclosing provider scope."""
     policy = config.service.native
     settings = execution_settings(policy, policy.prediction_seconds)
@@ -70,10 +79,11 @@ def open_prediction(config, *, declaration_sha256):
         startup=startup,
         method=PredictionContribution.predict,
         identity_method=PredictionContribution.runtime_identity,
+        load_reporting=None if reporting is None else lambda: reporting,
     )
 
 
-def new_input_preparation(config, job_ref, *, stopping, interpreter_settings, on_notice):
+def new_input_preparation(config, job_ref, *, stopping, interpreter_settings, on_notice, reporting=None):
     """Construct one acknowledged Job's source owners without starting I/O."""
     source_api_transport = config.api.http.new_transport()
     source_store_transport = config.uploads.http.new_transport()
@@ -100,7 +110,7 @@ def new_input_preparation(config, job_ref, *, stopping, interpreter_settings, on
     # The scientific owner gets a fresh managed conversation for this Attempt;
     # the provider-lifetime settings retain shared endpoint retry state.
     chooser = InputInterpreter(
-        interpreter_settings.new_interpreter,
+        partial(interpreter_settings.new_interpreter, reporting=reporting),
         secrets=interpreter_settings.diagnostic_secrets,
         on_endpoint_failure=lambda index, failure: on_notice(
             failure,
@@ -115,8 +125,8 @@ def new_input_preparation(config, job_ref, *, stopping, interpreter_settings, on
         on_source_observation=lambda failure: on_notice(failure, {"event": "source_observation", "job_ref": job_ref}),
         source_api_transport=source_api_transport,
         source_store_transport=source_store_transport,
-        allocate_reader=partial(GeometryClient, policy=config.service.native),
-        allocate_generator=partial(SmilesClient, policy=config.service.native),
+        allocate_reader=partial(GeometryClient, policy=config.service.native, reporting=reporting),
+        allocate_generator=partial(SmilesClient, policy=config.service.native, reporting=reporting),
         generation_settings=settings.generation_settings,
         generation_seconds=settings.generation_seconds,
         chooser=chooser,

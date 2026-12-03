@@ -29,6 +29,7 @@ from nmrnet_provider.config import ConfigurationRejected, load_provider_config, 
 from nmrnet_provider.process_reports import failure_evidence
 from nmrnet_provider.runtime import capture_interpreter_settings, new_input_preparation, open_prediction
 from nmrnet_provider.session import NMRNetSession
+from nmrnet_provider.runtime_logging import reporting_settings
 from tools.artifacts import safe_member_name
 
 # This module's logger holds no runtime policy or startup input.
@@ -62,6 +63,7 @@ def route_provider_config(config, *, api, interpreter, store):
 
     try:
         require_unix_socket_path(interpreter)
+
         return replace(
             config,
             api=replace(config.api, http=replace(config.api.http, proxy_socket=api)),
@@ -200,9 +202,12 @@ def runtime_facts(models_path, config):
     )
 
 
-async def run_provider(config, *, prediction, execution_identity, selected_artifacts):
+async def run_provider(config, *, prediction, execution_identity, selected_artifacts, reporting=None):
     """Retain the resident model until SDK Attempts and their input scopes settle."""
     stopping = asyncio.Event()
+
+    if reporting is None:
+        reporting = reporting_settings(os.environ.get("NMRNET_LOG_LEVEL"))
 
     clients = ProviderClients(
         config.api,
@@ -221,7 +226,7 @@ async def run_provider(config, *, prediction, execution_identity, selected_artif
             json.dumps(
                 {
                     "facts": facts,
-                    "failure": failure_evidence(failure, secrets=secrets),
+                    "failure": failure_evidence(failure, secrets=secrets, reporting=reporting),
                 },
                 ensure_ascii=True,
             ),
@@ -247,12 +252,15 @@ async def run_provider(config, *, prediction, execution_identity, selected_artif
                         prediction=prediction,
                         execution_identity=execution_identity,
                         selected_artifacts=selected_artifacts,
+                        reporting=reporting,
+                        diagnostic_secrets=secrets,
                         new_input_preparation=partial(
                             new_input_preparation,
                             config,
                             stopping=stopping,
                             interpreter_settings=interpreter_settings,
                             on_notice=notice,
+                            reporting=reporting,
                         ),
                     )
 
@@ -299,6 +307,7 @@ async def run_provider(config, *, prediction, execution_identity, selected_artif
                         for service in interpreter_settings.services
                     ),
                     diagnostic_secrets=secrets,
+                    reporting=reporting,
                 )
 
                 await service.serve()
@@ -322,7 +331,10 @@ async def run_provider(config, *, prediction, execution_identity, selected_artif
     failures.raise_if_any()
 
 
-def main(arguments=None):
+def main(arguments=None, *, reporting=None):
+    if reporting is None:
+        reporting = reporting_settings(os.environ.get("NMRNET_LOG_LEVEL"))
+
     parser = argparse.ArgumentParser(description=__doc__)
 
     parser.add_argument("--config", type=Path, required=True)
@@ -349,14 +361,28 @@ def main(arguments=None):
         (execution, artifacts) = runtime_facts(options.models, config)
 
         ProviderLifetime(config.lifecycle.lifetime_root)
-        prediction = open_prediction(config, declaration_sha256=execution["prediction_declaration_sha256"])
+
+        prediction = open_prediction(
+            config,
+            declaration_sha256=execution["prediction_declaration_sha256"],
+            reporting=reporting
+        )
 
         if not options.check_config:
             asyncio.run(
-                run_provider(config, prediction=prediction, execution_identity=execution, selected_artifacts=artifacts)
+                run_provider(
+                    config,
+                    prediction=prediction,
+                    execution_identity=execution,
+                    selected_artifacts=artifacts,
+                    reporting=reporting,
+                )
             )
     except BaseException as cause:
-        _LOG.error("NMRNet stopped: %s", json.dumps(failure_evidence(cause, secrets=secrets), ensure_ascii=True))
+        _LOG.error(
+            "NMRNet stopped: %s",
+            json.dumps(failure_evidence(cause, secrets=secrets, reporting=reporting), ensure_ascii=True),
+        )
 
         return 1
 
@@ -366,5 +392,4 @@ def main(arguments=None):
 if __name__ == "__main__":
     from nmrnet_provider.runtime_logging import configure_logging
 
-    configure_logging(os.environ.get("NMRNET_LOG_LEVEL"))
-    raise SystemExit(main())
+    raise SystemExit(main(reporting=configure_logging(os.environ.get("NMRNET_LOG_LEVEL"))))

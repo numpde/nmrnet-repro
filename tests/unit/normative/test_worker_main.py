@@ -26,6 +26,7 @@ COMMON = [
     "--cleanup-seconds",
     "1",
 ]
+
 SOURCE_COMMON = [*COMMON, "--operation-seconds", "10"]
 
 
@@ -54,15 +55,18 @@ child = subprocess.run(
      "logging.getLogger('nmrnet_provider.native_child').debug('inherited-debug')"],
     capture_output=True, text=True, check=True,
 )
-sys.stdout.write(child.stdout)
+sys.stderr.write(child.stderr)
 """
+
         for level in (None, "INFO", "DEBUG", "WARNING"):
             with self.subTest(level=level):
                 environment = dict(os.environ)
+
                 if level is None:
-                    environment = {key: value for key, value in environment.items() if key != "NMRNET_LOG_LEVEL"}
+                    environment = {key: value for (key, value) in environment.items() if key != "NMRNET_LOG_LEVEL"}
                 else:
                     environment["NMRNET_LOG_LEVEL"] = level
+
                 result = subprocess.run(
                     [sys.executable, "-B", "-c", script],
                     env=environment,
@@ -71,16 +75,17 @@ sys.stdout.write(child.stdout)
                     timeout=5,
                     check=False,
                 )
+
                 self.assertEqual(0, result.returncode, msg=result.stderr)
-                self.assertEqual("", result.stderr)
-                self.assertEqual(result.stdout.count("owned-info"), int(level != "WARNING"))
-                self.assertEqual(result.stdout.count("owned-debug"), int(level == "DEBUG"))
-                self.assertEqual(result.stdout.count("runner-info"), int(level != "WARNING"))
-                self.assertEqual(int(level != "WARNING"), result.stdout.count("inherited-info"))
-                self.assertEqual(int(level == "DEBUG"), result.stdout.count("inherited-debug"))
-                self.assertNotIn("dependency-info", result.stdout)
-                self.assertNotIn("dependency-debug", result.stdout)
-                self.assertEqual(1, result.stdout.count("dependency-warning"))
+                self.assertEqual("", result.stdout)
+                self.assertEqual(result.stderr.count("owned-info"), int(level != "WARNING"))
+                self.assertEqual(result.stderr.count("owned-debug"), int(level == "DEBUG"))
+                self.assertEqual(result.stderr.count("runner-info"), int(level != "WARNING"))
+                self.assertEqual(int(level != "WARNING"), result.stderr.count("inherited-info"))
+                self.assertEqual(int(level == "DEBUG"), result.stderr.count("inherited-debug"))
+                self.assertNotIn("dependency-info", result.stderr)
+                self.assertNotIn("dependency-debug", result.stderr)
+                self.assertEqual(1, result.stderr.count("dependency-warning"))
 
     def test_invalid_verbosity_refuses_before_installing_a_handler(self):
         script = """
@@ -93,9 +98,16 @@ except ValueError:
 else:
     raise AssertionError('Invalid verbosity admitted')
 """
+
         for level in ("", "TRACE"):
             with self.subTest(level=level):
-                result = subprocess.run([sys.executable, "-B", "-c", script, level], capture_output=True, timeout=5, check=False)
+                result = subprocess.run(
+                    [sys.executable, "-B", "-c", script, level],
+                    capture_output=True,
+                    timeout=5,
+                    check=False
+                )
+
                 self.assertEqual(0, result.returncode, msg=result.stderr)
                 self.assertEqual((result.stdout, result.stderr), (b"", b""))
 
@@ -104,8 +116,10 @@ class RunnerCompositionTests(unittest.TestCase):
     def test_reader_supplies_one_fixed_isolated_child_command(self):
         with patch.object(worker_main, "supervise") as supervise:
             worker_main.main(["reader", *SOURCE_COMMON])
+
         (arguments,) = supervise.call_args.args
         split = arguments.index("--")
+
         self.assertEqual(
             arguments[split + 1 :],
             [
@@ -116,27 +130,36 @@ class RunnerCompositionTests(unittest.TestCase):
                 "provider_core.process_worker",
             ],
         )
+
         self.assertEqual("10.0", arguments[arguments.index("--operation-seconds") + 1])
         self.assertEqual("reader", arguments[arguments.index("--role") + 1])
 
     def test_generator_uses_the_same_sdk_worker_with_a_bounded_source_lifetime(self):
         with patch.object(worker_main, "supervise") as supervise:
             worker_main.main(["smiles", *SOURCE_COMMON])
+
         (arguments,) = supervise.call_args.args
-        self.assertEqual(arguments[arguments.index("--") + 1:],
-                         [sys.executable, "-I", "-B", "-m", "provider_core.process_worker"])
+
+        self.assertEqual(
+            arguments[arguments.index("--") + 1 :],
+            [sys.executable, "-I", "-B", "-m", "provider_core.process_worker"]
+        )
+
         self.assertEqual("10.0", arguments[arguments.index("--operation-seconds") + 1])
         self.assertNotIn("--owner-session-lifetime", arguments)
 
     def test_prediction_uses_the_sdk_process_worker_child(self):
         with patch.object(worker_main, "supervise") as supervise:
             worker_main.main(["prediction", *COMMON])
+
         (arguments,) = supervise.call_args.args
         split = arguments.index("--")
+
         self.assertEqual(
             arguments[split + 1 :],
             [sys.executable, "-I", "-B", "-m", "provider_core.process_worker"],
         )
+
         self.assertEqual("prediction", arguments[arguments.index("--role") + 1])
         self.assertIn("--owner-session-lifetime", arguments[:split])
         self.assertNotIn("--operation-seconds", arguments[:split])

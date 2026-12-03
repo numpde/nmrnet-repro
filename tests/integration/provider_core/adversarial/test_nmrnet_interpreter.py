@@ -6,6 +6,8 @@ import unittest
 from unittest.mock import patch
 
 import httpcore
+from nmr_diagnostics import Sensitivity, render
+from provider_core.attempt_record import MAX_EVIDENCE_BYTES
 from tests.fakes.controller import cancel_task
 from tests.fakes.execution import unexpected_condition
 from tests.fakes.tls_peer import TlsPeer
@@ -36,15 +38,21 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
             return tool_reply("inspect", "inspect_uploads", {})
 
         ports.uploads.inspect.side_effect = inspect
+
         async with TlsPeer("success", response_factory=choose) as first, TlsPeer("success") as second:
             chooser = fixture_interpreter(
-                (chat_endpoint(first, identifier="first"), chat_endpoint(second, identifier="second")), timeout_seconds=0.3
+                (chat_endpoint(first, identifier="first"), chat_endpoint(second, identifier="second")),
+                timeout_seconds=0.3,
             )
+
             owner = ports.owner(chooser.run, chooser=chooser)
             session = ports.make_session(owner)
+
             self.addAsyncCleanup(session.retire)
+
             with self.assertRaises(InspectionUnavailable) as caught:
                 await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+
             self.assertIs(caught.exception.__cause__, failure)
             self.assertIs(owner.source_failure, failure)
             self.assertIsNone(owner._source_task)
@@ -65,7 +73,9 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
 
         async def observe_head(pool, request):
             response = await original(pool, request)
+
             received_head.set()
+
             return response
 
         async with TlsPeer(
@@ -74,7 +84,7 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
         ) as peer:
             chooser = fixture_interpreter((chat_endpoint(peer),), timeout_seconds=2)
             owner = ports.owner(chooser.run, chooser=chooser)
-            retiring, release_retirement = asyncio.Event(), asyncio.Event()
+            (retiring, release_retirement) = (asyncio.Event(), asyncio.Event())
             original_retire = chooser._conversation.retire
 
             async def held_retirement():
@@ -84,32 +94,57 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
 
             if repeated_cancellation:
                 chooser._conversation.retire = held_retirement
+
             task = None
+
             try:
                 with patch.object(httpcore.AsyncConnectionPool, "handle_async_request", new=observe_head):
                     task = asyncio.create_task(owner.prepare(ports.instructions, require_execution=lambda: None))
+
                     await asyncio.wait_for(received_head.wait(), chooser._conversation.interpretation_budget_seconds)
                     task.cancel()
+
                     if repeated_cancellation:
                         await asyncio.wait_for(retiring.wait(), 1)
                         task.cancel()
+
                     with self.assertRaises(asyncio.CancelledError):
                         await task
+
                     if repeated_cancellation:
                         # Only the outer waiter ended. The original shared
                         # retirement task finishes while preparation is FINISHED.
                         release_retirement.set()
+
                         await asyncio.wait_for(asyncio.shield(owner._chooser_retirement_task), 1)
-                diagnostics = json.loads(owner.interpreter_diagnostics)
-                rendered = json.dumps(diagnostics)
-                for fact in ("request:input-selection", '"status": 200', '"reason": "request_cancelled"'):
+
+                diagnostics = json.loads(owner.interpreter_diagnostics.content)
+
+                rendered = "\n".join(
+                    render(
+                        item,
+                        allowed=frozenset(
+                            {Sensitivity.PUBLIC, Sensitivity.INPUT, Sensitivity.OPERATOR, Sensitivity.EXTERNAL}
+                        ),
+                    )
+                    for item in owner.interpreter_diagnostics.diagnostics
+                )
+
+                for fact in ("request:input-selection", "200", "status", "request_cancelled"):
                     self.assertIn(fact, rendered)
+
                 for secret in ("PRIVATE_MODEL_KEY", "PRIVATE_HEADER", ports.instructions.specification_text):
                     self.assertNotIn(secret, rendered)
+
                 # Evidence-capacity failures use the same existing entry shape
                 # when projecting the final model cause to the operator.
-                limited = PreparationEvidenceFailed({"interpreter_diagnostics": diagnostics})
+                limited = PreparationEvidenceFailed(
+                    {"interpreter_diagnostics": diagnostics},
+                    interpreter_diagnostics=owner.interpreter_diagnostics.diagnostics,
+                )
+
                 summary = json.dumps(failure_evidence(limited, secrets=("PRIVATE_MODEL_KEY",)))
+
                 self.assertIn("request:input-selection", summary)
                 self.assertIn("request_cancelled", summary)
                 self.assertEqual(1, len(peer.requests))
@@ -117,41 +152,56 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 ports.allocate_generator.assert_not_called()
             finally:
                 release_retirement.set()
+
                 if task is not None:
                     await cancel_task(task)
+
                 await owner.retire()
 
     async def test_failed_interpreter_cannot_retarget_old_diagnostics_to_another_capability(self):
-        ports, other_ports = SessionPorts(), SessionPorts()
+        (ports, other_ports) = (SessionPorts(), SessionPorts())
+
         async with TlsPeer("success", response_status=503, response_body=b"PRIVATE_BODY") as peer:
             chooser = fixture_interpreter((chat_endpoint(peer),), timeout_seconds=2)
             owner = ports.owner(chooser.run, chooser=chooser)
             other = other_ports.owner(chooser.run, chooser=chooser)
+
             try:
                 with self.assertRaises(ConversationFailed):
                     await owner.prepare(ports.instructions, require_execution=lambda: None)
+
                 self.assertIsNotNone(owner.interpreter_diagnostics)
+
                 with self.assertRaisesRegex(ValueError, "diagnostic recipient"):
                     await chooser.run(other_ports.instructions, other)
+
                 await owner.retire()
                 self.assertIsNone(other.interpreter_diagnostics)
                 self.assertEqual(2, len(peer.requests))
             finally:
                 await owner.retire()
 
-    async def test_corrected_reader_rejection_keeps_private_diagnostics_and_prior_endpoint_failure_before_generation(self):
+    async def test_corrected_reader_rejection_keeps_private_diagnostics_and_prior_endpoint_failure_before_generation(
+        self,
+    ):
         ports = SessionPorts()
+
         rejection = InputRejected(
             "Cannot select those records.",
-            diagnostic="PRIVATE reader dump PRIVATE_MODEL_KEY api_key=PRIVATE_CREDENTIAL " + "x" * 12000 + " END_READER_DUMP",
+            diagnostic="PRIVATE reader dump PRIVATE_MODEL_KEY api_key=PRIVATE_CREDENTIAL "
+            + "x" * 12000
+            + " END_READER_DUMP",
         )
+
         ports.reader.read.side_effect = rejection
 
         async def generate(_smiles, _count):
-            diagnostics = json.loads(owner.interpreter_diagnostics)
+            diagnostics = json.loads(owner.interpreter_diagnostics.content)
+
             self.assertIn(1, [entry.get("turn_index") for entry in diagnostics])
             self.assertEqual(0, diagnostics[0]["endpoint_index"])
             self.assertIn(str(rejection), json.dumps(diagnostics))
+
             return ports.batch
 
         ports.generator.generate.side_effect = generate
@@ -161,10 +211,13 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
 
         async def respond(_headers, raw):
             messages = json.loads(raw)["messages"]
+
             if messages[-2]["role"] == "tool":
                 self.assertEqual(messages[-2]["content"].splitlines()[0], str(rejection))
                 self.assertNotIn("PRIVATE reader dump", json.dumps(messages))
+
                 return tool_reply("corrected", "prepare_smiles", {"smiles": "CCl", "requested_count": 2})
+
             return tool_reply(
                 "rejected",
                 "prepare_upload",
@@ -182,28 +235,52 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
             TlsPeer("success", response_factory=respond) as second,
         ):
             chooser = fixture_interpreter(
-                (chat_endpoint(first, identifier="first"), chat_endpoint(second, identifier="second")), timeout_seconds=3
+                (chat_endpoint(first, identifier="first"), chat_endpoint(second, identifier="second")),
+                timeout_seconds=3,
             )
+
             owner = ports.owner(chooser.run, chooser=chooser)
             session = ports.make_session(owner)
+
             self.addAsyncCleanup(session.retire)
-            handle = await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+
+            handle = await session.prepare(
+                ports.acknowledged,
+                ports.instructions,
+                report_condition=unexpected_condition
+            )
+
             prepared = json.loads(handle.identity.content)
             private = json.dumps(prepared["interpreter_diagnostics"])
+
             self.assertIn(str(rejection), private)
             self.assertIn("PRIVATE reader dump", private)
             self.assertIn("END_READER_DUMP", private)
             self.assertIn("omitted_characters", private)
             self.assertNotIn("PRIVATE_MODEL_KEY", private)
             self.assertNotIn("PRIVATE_CREDENTIAL", private)
-            self.assertLess(len(private), 16000)
+            self.assertLessEqual(len(handle.identity.content), MAX_EVIDENCE_BYTES)
+
+            rejected = next(
+                entry["input_rejection"]
+                for entry in prepared["interpreter_diagnostics"]
+                if "input_rejection" in entry
+            )
+
+            self.assertLessEqual(len(rejected["diagnostic"]["head"]) + len(rejected["diagnostic"]["tail"]), 8192)
             self.assertEqual(1, prepared["interpretation"]["visits"][-1]["corrections"])
             self.assertNotIn("Cannot select", json.dumps(prepared["interpretation"]))
             self.assertEqual([], ports.worker.events)
             outcome = await session.execute(handle, report_condition=unexpected_condition)
+
             self.assertNotIn("interpreter_diagnostics", json.loads(outcome.result.content))
             self.assertNotIn(b"PRIVATE reader dump", outcome.result.content)
-            self.assertEqual(json.loads(outcome.evidence.content)["interpreter_diagnostics"], prepared["interpreter_diagnostics"])
+
+            self.assertEqual(
+                json.loads(outcome.evidence.content)["interpreter_diagnostics"],
+                prepared["interpreter_diagnostics"]
+            )
+
             ports.generator.generate.assert_awaited_once_with(b"CCl", 2)
             ports.reader.read.assert_awaited_once()
             self.assertEqual(["prepare", "execute"], ports.worker.events)
@@ -216,16 +293,19 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 # silent-defaults: allow-contract -- Bind this finite subcase's ports and invalid value for the asynchronous local peer.
                 async def respond(_headers, raw, *, ports=ports, digits=digits):
                     messages = json.loads(raw)["messages"]
+
                     if messages[-2]["role"] == "tool":
                         self.assertIn("shift_significant_digits", messages[-2]["content"])
                         ports.allocate_reader.assert_not_called()
                         ports.allocate_generator.assert_not_called()
                         ports.uploads.acquire.assert_not_awaited()
+
                         return tool_reply(
                             "corrected",
                             "prepare_smiles",
                             {"smiles": "CCl", "requested_count": 2, "output": {"shift_significant_digits": 3}},
                         )
+
                     return tool_reply(
                         "invalid",
                         "prepare_smiles",
@@ -235,9 +315,17 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 async with TlsPeer("success", response_factory=respond) as peer:
                     chooser = fixture_interpreter((chat_endpoint(peer),), timeout_seconds=2)
                     session = ports.make_session(ports.owner(chooser.run, chooser=chooser))
+
                     self.addAsyncCleanup(session.retire)
-                    handle = await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+
+                    handle = await session.prepare(
+                        ports.acknowledged,
+                        ports.instructions,
+                        report_condition=unexpected_condition
+                    )
+
                     identity = json.loads(handle.identity.content)
+
                     self.assertEqual({"shift_significant_digits": 3, "verbosity": "medium"}, identity["output"])
                     self.assertEqual(1, identity["interpretation"]["visits"][-1]["corrections"])
                     self.assertEqual(2, identity["interpretation"]["visits"][-1]["turns_started"])
@@ -249,13 +337,16 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
 
         async def respond(_headers, raw):
             messages = json.loads(raw)["messages"]
+
             if messages[-2]["role"] == "tool":
                 self.assertEqual(
                     "The issue field must be one of the advertised choices.",
                     messages[-2]["content"],
                 )
+
                 self.assertNotIn("PRIVATE_UNKNOWN_ISSUE", json.dumps(messages[-2:]))
                 self.assertNotIn("PRIVATE_DISCARDED_REPORT", json.dumps(messages[-2:]))
+
                 return tool_reply(
                     "corrected",
                     "report_interpretation_problem",
@@ -264,6 +355,7 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
                         "message": "PRIVATE_RETAINED_REPORT",
                     },
                 )
+
             return tool_reply(
                 "invalid",
                 "report_interpretation_problem",
@@ -277,13 +369,23 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
             chooser = fixture_interpreter((chat_endpoint(peer),), timeout_seconds=2)
             owner = ports.owner(chooser.run, chooser=chooser)
             session = ports.make_session(owner)
+
             self.addAsyncCleanup(session.retire)
+
             with self.assertRaises(InterpretationFailed) as caught:
                 await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+
             self.assertIs(caught.exception, chooser._conversation.last_failure)
             self.assertNotIn("PRIVATE_", str(caught.exception))
-            self.assertIn("PRIVATE_RETAINED_REPORT", owner.interpreter_diagnostics.decode())
-            self.assertTrue(all(isinstance(error, ModelReportedInterpretationProblem) for _, error in caught.exception.failures))
+            self.assertIn("PRIVATE_RETAINED_REPORT", owner.interpreter_diagnostics.content.decode())
+
+            self.assertTrue(
+                all(
+                    isinstance(error, ModelReportedInterpretationProblem)
+                    for (_, error) in caught.exception.failures
+                )
+            )
+
             self.assertEqual(2, len(peer.request_bodies))
             ports.allocate_reader.assert_not_called()
             ports.allocate_generator.assert_not_called()
@@ -294,19 +396,30 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
 
         async def respond(_headers, raw):
             messages = json.loads(raw)["messages"]
+
             if messages[-2]["role"] == "tool":
                 self.assertIn("count", messages[-2]["content"])
                 self.assertEqual("fixture reasoning", messages[-3]["reasoning_content"])
+
                 return tool_reply("corrected", "prepare_smiles", {"smiles": "CCl", "requested_count": 2})
+
             return tool_reply("invalid", "prepare_smiles", {"smiles": "CCl", "requested_count": 0})
 
         async with TlsPeer("success", response_factory=respond) as peer:
             chooser = fixture_interpreter((chat_endpoint(peer),), timeout_seconds=2)
             session = ports.make_session(ports.owner(chooser.run, chooser=chooser))
+
             self.addAsyncCleanup(session.retire)
-            handle = await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+
+            handle = await session.prepare(
+                ports.acknowledged,
+                ports.instructions,
+                report_condition=unexpected_condition
+            )
+
             ports.generator.generate.assert_awaited_once_with(b"CCl", 2)
             observation = json.loads(handle.identity.content)["interpretation"]
+
             self.assertEqual(1, observation["visits"][-1]["corrections"])
             self.assertEqual(2, observation["visits"][-1]["turns_started"])
             self.assertEqual(2, len(peer.request_bodies))
@@ -319,7 +432,11 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
         report = "PRIVATE_SOURCE_EXCERPT " + "x" * 1500
 
         async def respond(_headers, _raw):
-            return tool_reply("report", "report_interpretation_problem", {"issue": "other_input_problem", "message": report})
+            return tool_reply(
+                "report",
+                "report_interpretation_problem",
+                {"issue": "other_input_problem", "message": report}
+            )
 
         async with TlsPeer("success", response_factory=respond) as peer:
             first = chat_endpoint(peer, identifier="first")
@@ -327,14 +444,24 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
             chooser = fixture_interpreter((first, unused), timeout_seconds=4)
             owner = ports.owner(chooser.run, chooser=chooser)
             session = ports.make_session(owner)
+
             self.addAsyncCleanup(session.retire)
+
             with self.assertRaises(InterpretationFailed) as caught:
                 await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+
             self.assertIs(caught.exception, chooser._conversation.last_failure)
             self.assertNotIn("PRIVATE_SOURCE_EXCERPT", str(caught.exception))
-            self.assertIn("PRIVATE_SOURCE_EXCERPT", owner.interpreter_diagnostics.decode())
+            self.assertIn("PRIVATE_SOURCE_EXCERPT", owner.interpreter_diagnostics.content.decode())
             self.assertEqual(2, len(caught.exception.failures))
-            self.assertTrue(all(isinstance(error, ModelReportedInterpretationProblem) for _, error in caught.exception.failures))
+
+            self.assertTrue(
+                all(
+                    isinstance(error, ModelReportedInterpretationProblem)
+                    for (_, error) in caught.exception.failures
+                )
+            )
+
             self.assertEqual(2, len(peer.request_bodies))
             self.assertNotIn("PRIVATE_SOURCE_EXCERPT", peer.request_bodies[1].decode())
             self.assertEqual([], ports.worker.events)
@@ -349,14 +476,17 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
 
         async def respond(_headers, raw):
             messages = json.loads(raw)["messages"]
+
             if messages[-2]["role"] == "tool":
                 self.assertNotIn("PRIVATE", json.dumps(messages))
                 self.assertEqual(messages[-2]["content"].splitlines()[0], str(failure))
+
                 return tool_reply(
                     "report",
                     "report_interpretation_problem",
                     {"issue": "record_selection_unclear", "message": "The selected records could not be read."},
                 )
+
             return tool_reply(
                 "prepare",
                 "prepare_upload",
@@ -373,11 +503,15 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
             chooser = fixture_interpreter((chat_endpoint(peer),), timeout_seconds=2)
             owner = ports.owner(chooser.run, chooser=chooser)
             session = ports.make_session(owner)
+
             self.addAsyncCleanup(session.retire)
+
             with self.assertRaises(InterpretationFailed) as caught:
                 await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+
             self.assertIs(caught.exception, chooser._conversation.last_failure)
-            private = json.loads(owner.interpreter_diagnostics)
+            private = json.loads(owner.interpreter_diagnostics.content)
+
             self.assertIn(1, [entry.get("turn_index") for entry in private])
             self.assertIn(str(failure), json.dumps(private))
             self.assertIn("PRIVATE reader dump", json.dumps(private))
@@ -407,10 +541,14 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 ),
                 timeout_seconds=4,
             )
+
             session = ports.make_session(ports.owner(chooser.run, chooser=chooser))
+
             self.addAsyncCleanup(session.retire)
+
             with self.assertRaises(OSError) as caught:
                 await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+
             self.assertIs(caught.exception, failure)
             self.assertEqual(1, len(peer.request_bodies))
             ports.generator.retire.assert_awaited_once()

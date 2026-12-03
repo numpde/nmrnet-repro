@@ -30,56 +30,89 @@ class NativePolicy:
 
 def execution_settings(policy, seconds):
     """Keep the existing bounded serial native lane, without automatic replay."""
-    return ExecutionSettings({
-        "backend": "process",
-        "host": {
-            "input_bytes": MAX_PAYLOAD_BYTES, "result_bytes": MAX_PAYLOAD_BYTES,
-            "state_values": 1, "progress_records": 1,
-            "initialization_seconds": policy.allocation_seconds,
-            "retirement_seconds": policy.allocation_seconds,
-        },
-        "operation_policy": {
-            "queue_stop_request_seconds": policy.phase_seconds,
-            "execution_stop_request_seconds": seconds,
-            "execution_stop_grace_seconds": 10,
-            "cleanup_overdue_flag_seconds": policy.phase_seconds,
-            "reject_encoded_input_over_bytes": MAX_PAYLOAD_BYTES,
-            "reject_encoded_result_over_bytes": MAX_PAYLOAD_BYTES,
-        },
-        "resource_requirement": [],
-        "error_policy": {
-            "max_attempts": 1, "retry_scientific_failures": False,
-            "retry_admission_codes": [], "total_seconds": seconds,
-        },
-    })
+
+    return ExecutionSettings(
+        {
+            "backend": "process",
+            "host": {
+                "input_bytes": MAX_PAYLOAD_BYTES,
+                "result_bytes": MAX_PAYLOAD_BYTES,
+                "state_values": 1,
+                "progress_records": 1,
+                "initialization_seconds": policy.allocation_seconds,
+                "retirement_seconds": policy.allocation_seconds,
+            },
+            "operation_policy": {
+                "queue_stop_request_seconds": policy.phase_seconds,
+                "execution_stop_request_seconds": seconds,
+                "execution_stop_grace_seconds": 10,
+                "cleanup_overdue_flag_seconds": policy.phase_seconds,
+                "reject_encoded_input_over_bytes": MAX_PAYLOAD_BYTES,
+                "reject_encoded_result_over_bytes": MAX_PAYLOAD_BYTES,
+            },
+            "resource_requirement": [],
+            "error_policy": {
+                "max_attempts": 1,
+                "retry_scientific_failures": False,
+                "retry_admission_codes": [],
+                "total_seconds": seconds,
+            },
+        }
+    )
 
 
 class SourceCall:
     """One use; the preparation owner retains this object until close succeeds."""
 
-    def __init__(self, *, policy, role, contribution_type, constructor, startup, seconds, require_execution):
+    def __init__(
+        self,
+        *,
+        policy,
+        role,
+        contribution_type,
+        constructor,
+        startup,
+        seconds,
+        require_execution,
+        reporting=None
+    ):
         self.settings = execution_settings(policy, seconds)
+
         self.runner = {
             "lease_file": f"/native/{role}/.owner-session.lock",
-            "socket": f"/native/{role}/runner.sock", "role": role,
-            "startup_seconds": policy.phase_seconds, "retirement_seconds": policy.allocation_seconds,
+            "socket": f"/native/{role}/runner.sock",
+            "role": role,
+            "startup_seconds": policy.phase_seconds,
+            "retirement_seconds": policy.allocation_seconds,
         }
-        self.contribution_type, self.constructor, self.startup = contribution_type, constructor, startup
+
+        (self.contribution_type, self.constructor, self.startup) = (contribution_type, constructor, startup)
         self.require_execution = require_execution
+        self.reporting = reporting
         self.call = None
 
     async def invoke(self, method, scientific_input):
         if self.call is not None:
             raise ValueError("Source worker accepts one operation; retire it before replacement.")
+
         self.require_execution()
+
         self.call = self.settings.open_process_call(
-            runner=self.runner, contribution_type=self.contribution_type,
-            constructor=self.constructor, startup=self.startup, method=method, identity_method=None,
+            runner=self.runner,
+            contribution_type=self.contribution_type,
+            constructor=self.constructor,
+            startup=self.startup,
+            method=method,
+            identity_method=None,
+            load_reporting=None if self.reporting is None else lambda: self.reporting,
         )
+
         await self.call.start()
         result = await self.call(scientific_input=scientific_input, require_execution=self.require_execution)
+
         if isinstance(result.outcome, SourceRejected):
             raise InputRejected(result.outcome.message, diagnostic=result.outcome.diagnostic)
+
         return result.outcome
 
     async def retire(self):

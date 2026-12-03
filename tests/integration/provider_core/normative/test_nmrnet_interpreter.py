@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import unittest
+from nmr_diagnostics import Sensitivity, render
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -11,22 +12,26 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from tests.fakes.execution import unexpected_condition
 from tests.fakes.tls_peer import TlsPeer
 from tests.fakes.uploads import UPLOAD_REF
+
 from tests.integration.nmrnet.interpreter_ports import (
     UploadPorts,
     chat_endpoint,
     fixture_interpreter,
     tool_reply,
 )
+
 from tests.integration.nmrnet.pasted_ports import PastedPorts
 from tests.integration.nmrnet.smiles_ports import SessionPorts
 
 from nmrnet_provider.input_geometry import PreparedUploadMember
 from nmrnet_provider.interpreter import PROMPT, ModelReportedInputProblem
+
 from nmrnet_provider.prepared_input import (
     DEFAULT_SHIFT_SIGNIFICANT_DIGITS,
     MAX_SHIFT_SIGNIFICANT_DIGITS,
     MIN_SHIFT_SIGNIFICANT_DIGITS,
 )
+
 from nmrnet_provider.upload_archive import inspect_upload, select_member
 from nmrnet_provider.xyz import prepare_xyz
 from provider_core.chat_errors import ChatFailed
@@ -40,20 +45,27 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
         ports = UploadPorts()
         member_bytes = ports.source
         stream = io.BytesIO()
+
         with ZipFile(stream, "w", compression=ZIP_DEFLATED) as archive:
             archive.writestr("molecules/two.xyz", member_bytes)
+
         zipped = stream.getvalue()
         digest = "sha256:" + hashlib.sha256(zipped).hexdigest()
         ports.uploads.acquire.return_value = VerifiedUpload("job:example", UPLOAD_REF, len(zipped), digest, zipped)
+
         ports.uploads.inspect.return_value = UploadSet(
-            "job:example", (UploadMember(UPLOAD_REF, "Two supplied geometries", len(zipped), digest),)
+            "job:example",
+            (UploadMember(UPLOAD_REF, "Two supplied geometries", len(zipped), digest),)
         )
+
         ports.reader.inspect_upload = AsyncMock(return_value=inspect_upload(zipped))
 
         async def read_member(source, *, member, **options):
             selected = select_member(source, member)
+
             return PreparedUploadMember(
-                prepare_xyz(selected, source_unit=options["source_unit"], selection=options["selection"]), selected
+                prepare_xyz(selected, source_unit=options["source_unit"], selection=options["selection"]),
+                selected
             )
 
         member_reader = SimpleNamespace(read_member=AsyncMock(side_effect=read_member), retire=AsyncMock())
@@ -62,13 +74,18 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
 
         def allocate(*, require_execution):
             require_execution()
+
             if allocated:
                 allocated[-1].retire.assert_awaited_once()
+
             reader = next(readers)
+
             allocated.append(reader)
+
             return reader
 
         ports.allocate_reader = Mock(side_effect=allocate)
+
         replies = iter(
             (
                 tool_reply("membership", "inspect_uploads", {}),
@@ -91,31 +108,53 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
 
         async def respond(_headers, raw):
             request = json.loads(raw)
+
             if request["messages"][-1].get("tool_call_id") == "archive":
                 inventory = json.loads(request["messages"][-1]["content"])
+
                 self.assertEqual(inventory["content_hash"], digest)
-                self.assertEqual(inventory["members"], [{"name": "molecules/two.xyz", "byte_length": len(member_bytes)}])
+
+                self.assertEqual(
+                    inventory["members"],
+                    [{"name": "molecules/two.xyz", "byte_length": len(member_bytes)}]
+                )
+
             return next(replies)
 
         async with TlsPeer("success", response_factory=respond) as peer:
             chooser = fixture_interpreter((chat_endpoint(peer),), timeout_seconds=4)
             session = ports.make_session(ports.owner(chooser.run, chooser=chooser))
+
             self.addAsyncCleanup(session.retire)
-            handle = await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+
+            handle = await session.prepare(
+                ports.acknowledged,
+                ports.instructions,
+                report_condition=unexpected_condition
+            )
+
             self.assertEqual([], ports.worker.events)
             outcome = await session.execute(handle, report_condition=unexpected_condition)
             document = json.loads(outcome.result.content)
-            self.assertEqual(["inspect_uploads", "inspect_upload", "prepare_upload"], document["interpretation"]["operations"])
+
+            self.assertEqual(
+                ["inspect_uploads", "inspect_upload", "prepare_upload"],
+                document["interpretation"]["operations"]
+            )
+
             self.assertEqual(3, document["interpretation"]["visits"][-1]["turns_started"])
             self.assertEqual(3, len(peer.request_bodies))
             self.assertEqual(1, ports.worker.events.count("execute"))
             self.assertEqual([row["source"]["record_number"] for row in document["geometries"]], [2, 1])
+
             for geometry in document["geometries"]:
                 self.assertEqual(geometry["source"]["sha256"], hashlib.sha256(member_bytes).hexdigest())
                 self.assertEqual(geometry["source"]["archive"]["sha256"], digest.removeprefix("sha256:"))
+
             ports.uploads.acquire.assert_awaited_once_with(UPLOAD_REF)
             member_reader.read_member.assert_awaited_once()
             self.assertEqual(2, len(allocated))
+
             for reader in allocated:
                 reader.retire.assert_awaited_once()
 
@@ -124,23 +163,36 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
 
         async def respond(_headers, raw):
             request = json.loads(raw)
+
             self.assertIn("shift_significant_digits=4", request["messages"][0]["content"])
+
             for tool in request["tools"]:
                 function = tool["function"]
+
                 if function["name"].startswith("prepare_"):
                     parameters = function["parameters"]
+
                     self.assertEqual(
-                        {"type": "integer", "minimum": MIN_SHIFT_SIGNIFICANT_DIGITS, "maximum": MAX_SHIFT_SIGNIFICANT_DIGITS},
+                        {
+                            "type": "integer",
+                            "minimum": MIN_SHIFT_SIGNIFICANT_DIGITS,
+                            "maximum": MAX_SHIFT_SIGNIFICANT_DIGITS,
+                        },
                         parameters["properties"]["output"]["properties"]["shift_significant_digits"],
                     )
+
                     self.assertEqual(
-                        ["low", "medium", "max"], parameters["properties"]["output"]["properties"]["verbosity"]["enum"]
+                        ["low", "medium", "max"],
+                        parameters["properties"]["output"]["properties"]["verbosity"]["enum"]
                     )
+
                     self.assertEqual(
                         {"verbosity": "medium", "shift_significant_digits": DEFAULT_SHIFT_SIGNIFICANT_DIGITS},
                         parameters["properties"]["output"]["default"],
                     )
+
                     self.assertNotIn("output", parameters["required"])
+
             return tool_reply(
                 "prepare",
                 "prepare_smiles",
@@ -150,10 +202,22 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
         async with TlsPeer("success", response_factory=respond) as peer:
             chooser = fixture_interpreter((chat_endpoint(peer),), timeout_seconds=2)
             session = ports.make_session(ports.owner(chooser.run, chooser=chooser))
+
             self.addAsyncCleanup(session.retire)
-            handle = await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
-            self.assertEqual({"shift_significant_digits": 3, "verbosity": "max"}, json.loads(handle.identity.content)["output"])
+
+            handle = await session.prepare(
+                ports.acknowledged,
+                ports.instructions,
+                report_condition=unexpected_condition
+            )
+
+            self.assertEqual(
+                {"shift_significant_digits": 3, "verbosity": "max"},
+                json.loads(handle.identity.content)["output"]
+            )
+
             result = json.loads((await session.execute(handle, report_condition=unexpected_condition)).result.content)
+
             self.assertEqual({"shift_significant_digits": 3, "verbosity": "max"}, result["output"])
             self.assertEqual(["prepare_smiles"], result["interpretation"]["operations"])
             self.assertEqual(1, result["interpretation"]["visits"][-1]["turns_started"])
@@ -166,12 +230,16 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
 
         async def first_reply(_headers, _raw):
             return tool_reply(
-                "report", "report_interpretation_problem", {"issue": "source_unit_unclear", "message": "PRIVATE REPORT"}
+                "report",
+                "report_interpretation_problem",
+                {"issue": "source_unit_unclear", "message": "PRIVATE REPORT"}
             )
 
         async def second_reply(_headers, _raw):
             return tool_reply(
-                "prepare", "prepare_smiles", {"smiles": "CCl", "requested_count": 2, "output": {"verbosity": "max"}}
+                "prepare",
+                "prepare_smiles",
+                {"smiles": "CCl", "requested_count": 2, "output": {"verbosity": "max"}}
             )
 
         async with (
@@ -181,13 +249,21 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
             endpoints = (chat_endpoint(first_peer, identifier="first"), chat_endpoint(second_peer, identifier="second"))
             chooser = fixture_interpreter(endpoints, timeout_seconds=4)
             session = ports.make_session(ports.owner(chooser.run, chooser=chooser))
+
             self.addAsyncCleanup(session.retire)
-            handle = await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+
+            handle = await session.prepare(
+                ports.acknowledged,
+                ports.instructions,
+                report_condition=unexpected_condition
+            )
+
             ports.generator.generate.assert_awaited_once_with(b"CCl", 2)
             self.assertEqual(1, len(first_peer.request_bodies))
             self.assertEqual(1, len(second_peer.request_bodies))
             self.assertNotIn("PRIVATE REPORT", second_peer.request_bodies[0].decode())
             outcome = await session.execute(handle, report_condition=unexpected_condition)
+
             self.assertEqual(["prepare", "execute"], ports.worker.events)
             self.assertNotIn(b"PRIVATE REPORT", outcome.result.content)
             self.assertTrue(all(endpoint.retirement_confirmed for endpoint in endpoints))
@@ -197,7 +273,9 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
 
         async def first_reply(_headers, _raw):
             return tool_reply(
-                "report", "report_interpretation_problem", {"issue": "source_unit_unclear", "message": "PRIVATE REPORT"}
+                "report",
+                "report_interpretation_problem",
+                {"issue": "source_unit_unclear", "message": "PRIVATE REPORT"}
             )
 
         async with (
@@ -208,19 +286,44 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
             chooser = fixture_interpreter(endpoints, timeout_seconds=4)
             owner = ports.owner(chooser.run, chooser=chooser)
             session = ports.make_session(owner)
+
             self.addAsyncCleanup(session.retire)
+
             with self.assertRaises(InterpretationFailed) as caught:
                 await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+
             failure = caught.exception
+
             self.assertIs(failure, chooser._conversation.last_failure)
-            handoff = next(error for visit, error in failure.failures if visit == 1)
+            handoff = next(error for (visit, error) in failure.failures if visit == 1)
+
             self.assertIs(type(handoff), ModelReportedInterpretationProblem)
             self.assertIs(type(handoff.__cause__), ModelReportedInputProblem)
             self.assertEqual("PRIVATE REPORT", handoff.__cause__.explanation)
-            self.assertTrue(any(visit == 2 and isinstance(error, ChatFailed) for visit, error in failure.failures))
-            diagnostics = owner.interpreter_diagnostics.decode()
+
+            self.assertTrue(
+                any(
+                    ((visit == 2) and isinstance(error, ChatFailed))
+                    for (visit, error) in failure.failures
+                )
+            )
+
+            diagnostics = owner.interpreter_diagnostics.content.decode()
+
             self.assertIn("PRIVATE REPORT", diagnostics)
-            self.assertIn('"status":503', diagnostics)
+
+            rendered = "\n".join(
+                render(
+                    item,
+                    allowed=frozenset(
+                        {Sensitivity.PUBLIC, Sensitivity.INPUT, Sensitivity.OPERATOR, Sensitivity.EXTERNAL}
+                    ),
+                )
+                for item in owner.interpreter_diagnostics.diagnostics
+            )
+
+            self.assertIn("status", rendered)
+            self.assertIn("503", rendered)
             self.assertNotIn("PRIVATE BODY", diagnostics)
             self.assertNotIn("PRIVATE REPORT", str(failure))
             self.assertEqual(1, len(first_peer.request_bodies))
@@ -235,7 +338,9 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
 
         async def second_reply(_headers, _raw):
             return tool_reply(
-                "prepare", "prepare_smiles", {"smiles": "CCl", "requested_count": 2, "output": {"verbosity": "max"}}
+                "prepare",
+                "prepare_smiles",
+                {"smiles": "CCl", "requested_count": 2, "output": {"verbosity": "max"}}
             )
 
         async with (
@@ -246,16 +351,34 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
             notices = Mock()
             chooser = fixture_interpreter(endpoints, timeout_seconds=2, on_endpoint_failure=notices)
             session = ports.make_session(ports.owner(chooser.run, chooser=chooser))
+
             self.addAsyncCleanup(session.retire)
-            handle = await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+
+            handle = await session.prepare(
+                ports.acknowledged,
+                ports.instructions,
+                report_condition=unexpected_condition
+            )
+
             ports.generator.generate.assert_awaited_once_with(b"CCl", 2)
             self.assertEqual([], ports.worker.events)
             self.assertTrue(all(endpoint.retirement_confirmed for endpoint in endpoints))
             observation = json.loads(handle.identity.content)["interpretation"]
+
             self.assertEqual(
-                [r["turns_started"] for r in [route for visit in observation["visits"] for route in visit["routes"]]], [1, 1]
+                [
+                    r["turns_started"]
+                    for r in [
+                        route
+                        for visit in observation["visits"]
+                        for route in visit["routes"]
+                    ]
+                ],
+                [1, 1],
             )
+
             outcome = await session.execute(handle, report_condition=unexpected_condition)
+
             self.assertEqual(json.loads(outcome.result.content)["interpretation"], observation)
             self.assertEqual(["prepare", "execute"], ports.worker.events)
             notices.assert_any_call(0, chooser._conversation.failures[0][1])
@@ -273,6 +396,7 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
                     ports = UploadPorts()
                 else:
                     ports = SessionPorts()
+
                 ports.uploads.inspect.return_value = UploadSet(
                     "job:example",
                     (UploadMember(UPLOAD_REF, "Authored XYZ source", len(ports.source), None),),
@@ -283,12 +407,14 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
                     request = json.loads(raw)
                     messages = request["messages"]
                     last = messages[-2]
+
                     if route == "smiles":
                         return tool_reply(
                             "prepare",
                             "prepare_smiles",
                             {"smiles": "CCl", "requested_count": 2, "output": {"verbosity": "max"}},
                         )
+
                     if route == "pasted":
                         return tool_reply(
                             "prepare",
@@ -300,8 +426,10 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
                                 "output": {"verbosity": "max"},
                             },
                         )
+
                     if last["role"] != "tool":
                         return tool_reply("inspect", "inspect_uploads", {})
+
                     return tool_reply(
                         "prepare",
                         "prepare_upload",
@@ -320,38 +448,60 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
                     chooser = fixture_interpreter((endpoint,), timeout_seconds=5)
                     owner = ports.owner(chooser.run, chooser=chooser)
                     session = ports.make_session(owner)
+
                     self.addAsyncCleanup(session.retire)
-                    handle = await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+
+                    handle = await session.prepare(
+                        ports.acknowledged,
+                        ports.instructions,
+                        report_condition=unexpected_condition
+                    )
+
                     self.assertEqual([], ports.worker.events)
                     self.assertTrue(endpoint.retirement_confirmed)
                     prepared_identity = json.loads(handle.identity.content)
                     outcome = await session.execute(handle, report_condition=unexpected_condition)
                     result = json.loads(outcome.result.content)
+
                     self.assertEqual(
-                        {"shift_significant_digits": DEFAULT_SHIFT_SIGNIFICANT_DIGITS, "verbosity": "max"}, result["output"]
+                        {"shift_significant_digits": DEFAULT_SHIFT_SIGNIFICANT_DIGITS, "verbosity": "max"},
+                        result["output"],
                     )
+
                     self.assertEqual(result["interpretation"], prepared_identity["interpretation"])
                     self.assertEqual("selected", result["interpretation"]["outcome"])
                     interpretation = result["interpretation"]
+
                     self.assertEqual(
                         interpretation["prompt_sha256"],
                         hashlib.sha256(PROMPT.encode()).hexdigest(),
                     )
+
                     requests = [json.loads(raw) for raw in peer.request_bodies]
+
                     # silent-defaults: allow-contract -- Upload first lists its attachments and then prepares; SMILES and pasted routes prepare in one model turn.
                     self.assertEqual(len(requests), 2 if route == "upload" else 1)
+
                     self.assertNotIn("submit", [tool["function"]["name"] for tool in requests[0]["tools"]])
-                    tools = json.dumps(
-                        requests[0]["tools"],
-                        ensure_ascii=True,
-                        sort_keys=True,
-                        separators=(",", ":"),
-                    ).encode()
+
+                    tools = (
+                        json
+                        .dumps(
+                            requests[0]["tools"],
+                            ensure_ascii=True,
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        )
+                        .encode()
+                    )
+
                     self.assertEqual(
                         interpretation["visits"][-1]["tools_sha256"],
                         hashlib.sha256(tools).hexdigest(),
                     )
+
                     self.assertEqual(interpretation["visits"][-1]["turns_started"], len(requests))
+
                     self.assertEqual(
                         interpretation["visits"][-1]["routes"],
                         [
@@ -361,6 +511,7 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
                             }
                         ],
                     )
+
                     for private in (
                         b"PRIVATE_MODEL_KEY",
                         b"fixture reasoning",
@@ -368,12 +519,18 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
                         b"PRIVATE_GENERATOR_DIAGNOSTIC",
                     ):
                         self.assertNotIn(private, json.dumps(result["interpretation"]).encode())
+
                     # silent-defaults: allow-contract -- Pasted input yields one geometry; SMILES generates two conformers and Upload selects two records.
                     self.assertEqual(len(ports.worker.requests), 1 if route == "pasted" else 2)
+
                     if route == "smiles":
                         ports.generator.generate.assert_awaited_once_with(b"CCl", 2)
+
                         self.assertEqual(
-                            [g["source"]["conformer_id"] for g in result["geometries"]],
+                            [
+                                g["source"]["conformer_id"]
+                                for g in result["geometries"]
+                            ],
                             [2, 0],
                         )
                     elif route == "pasted":
@@ -381,22 +538,37 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
                             [[1.25, 0.0, 0.0]],
                             json.loads(ports.worker.requests[0])["coordinates"],
                         )
+
                         geometry = result["geometries"][0]
+
                         self.assertEqual("interpreter_supplied_coordinates", geometry["source"]["origin"])
                         self.assertEqual("nm", geometry["preparation"]["source_unit"])
                     else:
                         ports.uploads.acquire.assert_awaited_once_with(UPLOAD_REF)
                         self.assertEqual(ports.reader.read.call_args.args, (ports.source,))
                         self.assertEqual((2, 1), ports.reader.read.call_args.kwargs["selection"])
+
                         self.assertEqual(
-                            [json.loads(raw)["atoms"] for raw in ports.worker.requests],
+                            [
+                                json.loads(raw)["atoms"]
+                                for raw in ports.worker.requests
+                            ],
                             [["H"], ["O"]],
                         )
+
                         self.assertEqual(
-                            [g["source"]["record_number"] for g in result["geometries"]],
+                            [
+                                g["source"]["record_number"]
+                                for g in result["geometries"]
+                            ],
                             [2, 1],
                         )
+
                         self.assertTrue(
-                            all(g["source"]["sha256"] == hashlib.sha256(ports.source).hexdigest() for g in result["geometries"])
+                            all(
+                                (g["source"]["sha256"] == hashlib.sha256(ports.source).hexdigest())
+                                for g in result["geometries"]
+                            )
                         )
+
                     await session.retire()

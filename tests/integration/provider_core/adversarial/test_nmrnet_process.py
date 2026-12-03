@@ -20,8 +20,10 @@ class ForegroundProcessRefusalTests(unittest.IsolatedAsyncioTestCase):
                         fixture.proxy_arguments[1] = "PRIVATE_RELATIVE"
                     else:
                         fixture.proxy_arguments[3] = "/" + "x" * 107
+
                     process = await fixture.start()
-                    stdout, stderr = await asyncio.wait_for(asyncio.shield(fixture.output), 5)
+                    (stdout, stderr) = await asyncio.wait_for(asyncio.shield(fixture.output), 5)
+
                     self.assertEqual(process.returncode, 2 if route == "missing" else 1)
                     self.assertEqual([], fixture.peer.requests)
                     self.assertFalse(fixture.files.state.exists())
@@ -34,6 +36,7 @@ class ForegroundProcessRefusalTests(unittest.IsolatedAsyncioTestCase):
                 async with ProcessPeers() as fixture:
                     models = json.loads(fixture.models.read_bytes())
                     member = models["elements"]["H"]["checkpoint"]
+
                     if change == "empty":
                         models.clear()
                     elif change == "unknown":
@@ -46,9 +49,14 @@ class ForegroundProcessRefusalTests(unittest.IsolatedAsyncioTestCase):
                         member["size"] = True
                     elif change == "path":
                         member["member"] = "../PRIVATE_PATH"
-                    fixture.models.write_text(json.dumps(models) if change != "deep-json" else "[" * 2000 + "0" + "]" * 2000)
+
+                    fixture.models.write_text(
+                        json.dumps(models) if change != "deep-json" else "[" * 2000 + "0" + "]" * 2000
+                    )
+
                     process = await fixture.start()
-                    stdout, stderr = await asyncio.wait_for(asyncio.shield(fixture.output), 5)
+                    (stdout, stderr) = await asyncio.wait_for(asyncio.shield(fixture.output), 5)
+
                     self.assertEqual(1, process.returncode)
                     self.assertEqual([], fixture.peer.requests)
                     self.assertFalse(fixture.files.state.exists())
@@ -60,7 +68,8 @@ class ForegroundProcessRefusalTests(unittest.IsolatedAsyncioTestCase):
         async with ProcessPeers() as fixture:
             fixture.files.write(fixture.files.raw + b'unknown = "PRIVATE_INVALID"\n')
             process = await fixture.start()
-            stdout, stderr = await asyncio.wait_for(asyncio.shield(fixture.output), 5)
+            (stdout, stderr) = await asyncio.wait_for(asyncio.shield(fixture.output), 5)
+
             self.assertEqual(1, process.returncode)
             self.assertEqual([], fixture.peer.requests)
             self.assertFalse(fixture.files.state.exists())
@@ -72,11 +81,12 @@ class ForegroundProcessRefusalTests(unittest.IsolatedAsyncioTestCase):
             def __str__(self):
                 raise AssertionError("Unknown exception text must not be rendered")
 
-        first, second = HostileError(), RuntimeError("PRIVATE_RUNTIME")
-        first.__cause__, first.__context__ = second, second
+        (first, second) = (HostileError(), RuntimeError("PRIVATE_RUNTIME"))
+        (first.__cause__, first.__context__) = (second, second)
         second.__cause__ = first
         report = failure_evidence(BaseExceptionGroup("PRIVATE_GROUP", [first] * 100), secrets=())
         rendered = json.dumps(report)
+
         self.assertIn("exception_reference", rendered)
         self.assertIn("omitted", rendered)
         self.assertNotIn("PRIVATE", rendered)

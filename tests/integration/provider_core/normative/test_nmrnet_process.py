@@ -38,28 +38,34 @@ class ForegroundProcessTests(unittest.IsolatedAsyncioTestCase):
     async def test_hello_timeout_recovers_in_same_foreground_process(self):
         async with ProcessPeers() as fixture:
             fixture.files.path.write_text(
-                fixture.files.path.read_text()
+                fixture.files.path
+                .read_text()
                 .replace("retry_max_seconds = 30", "retry_max_seconds = 2")
                 .replace("hello_seconds = 2", "hello_seconds = 60")
             )
 
             async def delay_first_hello(request, body):
                 response = await fixture.reply(request, body)
+
                 if len(fixture.hello_documents) == 1:
                     await asyncio.sleep(fixture.config.api.http.exchange_seconds + 0.5)
+
                 return response
 
             fixture.peer.response_factory = delay_first_hello
+
             fixture.files.state.mkdir(mode=0o700)
             process = await fixture.start()
             original_pid = process.pid
+
             await asyncio.wait_for(fixture.discovered.wait(), 10)
             self.assertIsNone(process.returncode)
             self.assertEqual(original_pid, process.pid)
             self.assertEqual(["hello", "hello", "jobs"], fixture.events[:3])
             self.assertEqual(fixture.hello_documents[0], fixture.hello_documents[1])
             process.send_signal(signal.SIGTERM)
-            stdout, stderr = await asyncio.wait_for(asyncio.shield(fixture.output), 5)
+            (stdout, stderr) = await asyncio.wait_for(asyncio.shield(fixture.output), 5)
+
             self.assertEqual(0, process.returncode, msg=stderr.decode())
             fixture.assert_lifetime_released()
             self.assertNotIn(b"PRIVATE", stdout + stderr)
@@ -71,16 +77,28 @@ class ForegroundProcessTests(unittest.IsolatedAsyncioTestCase):
 
             async def refuse_hello(request, body):
                 await fixture.reply(request, body)
-                return json.dumps({
-                    "type": "urn:nmr-api:problem:invalid-request", "title": "Invalid request",
-                    "status": 400, "instance": "urn:nmr-api:request:test",
-                    "request_id": "request:test", "code": "invalid_request",
-                }).encode()
+
+                return (
+                    json
+                    .dumps(
+                        {
+                            "type": "urn:nmr-api:problem:invalid-request",
+                            "title": "Invalid request",
+                            "status": 400,
+                            "instance": "urn:nmr-api:request:test",
+                            "request_id": "request:test",
+                            "code": "invalid_request",
+                        }
+                    )
+                    .encode()
+                )
 
             fixture.peer.response_factory = refuse_hello
+
             fixture.files.state.mkdir(mode=0o700)
             process = await fixture.start()
-            stdout, stderr = await asyncio.wait_for(asyncio.shield(fixture.output), 5)
+            (stdout, stderr) = await asyncio.wait_for(asyncio.shield(fixture.output), 5)
+
             self.assertNotEqual(0, process.returncode)
             self.assertEqual(["hello", "hello"], fixture.events)
             self.assertTrue(fixture.hello_documents[0]["analysis_offerings"])

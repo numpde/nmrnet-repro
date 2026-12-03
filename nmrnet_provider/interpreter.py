@@ -41,16 +41,21 @@ require_container()
 import asyncio
 import hashlib
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+
+from nmr_diagnostics import DiagnosticCodec, DiagnosticSnapshot, Sensitive, Sensitivity
 
 from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.prepared_input import DEFAULT_OUTPUT, MAX_SHIFT_SIGNIFICANT_DIGITS, MIN_SHIFT_SIGNIFICANT_DIGITS
+
 from provider_core.conversation import (
     ToolFinished,
     ToolRejected,
     ToolReply,
 )
+
 from provider_core.diagnostics import operator_redactor
+from provider_core.diagnostic_reporting import capture_diagnostic
 from provider_core.interpreter import ModelReportedInterpretationProblem, ModelWindowExpired
 from provider_core.response_json import ResponseRejected
 from provider_core.result_verbosity import ResultVerbosity
@@ -127,19 +132,25 @@ Do not describe a service or tool malfunction as a defect in the input.
 def _tool(name, description, properties):
     """Advertise one output fragment for every preparation route."""
     required = list(properties)
+
     if name == "prepare_upload":
         # A direct file has no archive member. Omission and null both select
         # its complete bytes; the reader refuses to treat a ZIP as a direct file.
         # JSON owns its unit; other formats reject an omitted unit before acquisition.
         required.remove("member")
+
         required.remove("source_unit")
+
     if name.startswith("prepare_"):
         properties = {
             **properties,
             "output": {
                 "type": "object",
                 "properties": {
-                    "verbosity": {"type": "string", "enum": [choice.value for choice in ResultVerbosity]},
+                    "verbosity": {"type": "string", "enum": [
+                        choice.value
+                        for choice in ResultVerbosity
+                    ]},
                     "shift_significant_digits": {
                         "type": "integer",
                         "minimum": MIN_SHIFT_SIGNIFICANT_DIGITS,
@@ -150,6 +161,7 @@ def _tool(name, description, properties):
                 "default": DEFAULT_OUTPUT.as_dict(),
             },
         }
+
     return {
         "type": "function",
         "function": {
@@ -168,9 +180,11 @@ def _tool(name, description, properties):
 # Tool declarations share this fixed JSON Schema integer vocabulary.
 # repo-check: allow-module-constant
 _INTEGER = {"type": "integer"}
+
 # Tool declarations share this fixed JSON Schema string vocabulary.
 # repo-check: allow-module-constant
 _TEXT = {"type": "string"}
+
 # Admitted input-problem codes map to these provider-authored public explanations.
 # repo-check: allow-module-constant
 _PROBLEM_GUIDANCE = {
@@ -191,66 +205,71 @@ _PROBLEM_GUIDANCE = {
         "or SMILES with an explicit conformer count."
     ),
 }
+
 # Each interpreter decodes its own tool declarations from this fixed serialized contract.
 # repo-check: allow-module-constant
-_TOOLS = json.dumps(
-    [
-        _tool(
-            "inspect_uploads",
-            "List attached files with upload_ref, description, byte length and content hash; inspect before selecting a file.",
-            {},
-        ),
-        _tool(
-            "inspect_upload",
-            "Inspect one attached file's verified bytes. Returns direct/ZIP container metadata and bounded ZIP member names "
-            "with declared sizes, without reading molecular content. Inspection uses one structure-reader call.",
-            {"upload_ref": _TEXT},
-        ),
-        _tool(
-            "prepare_smiles",
-            "Generate the explicitly requested number of conformers from supplied SMILES; success ends selection.",
-            {"smiles": _TEXT, "requested_count": _INTEGER},
-        ),
-        _tool(
-            "prepare_pasted",
-            "Prepare one supplied geometry from source_text, with table/xyz format and source unit; success ends selection.",
-            {
-                "source_text": _TEXT,
-                "source_format": _TEXT,
-                "source_unit": _TEXT,
-            },
-        ),
-        _tool(
-            "prepare_upload",
-            "Prepare structures from an inspected attached file; success ends selection. "
-            "For ZIPs, member is one exact member name (use inspect_upload if unknown). "
-            "For direct files, omit member or set it to null. "
-            "For JSON, coordinate_unit in the file owns the unit; omit source_unit or pass null, or assert the same unit. "
-            "For xyz, sdf and mol2, selection is 'all' or a list of unique 1-based record numbers in requested order. "
-            "For pdb, use 'all' or explicit MODEL numbers (record 1 if the file has no MODEL records). "
-            "For json, table and mol, which each contain one geometry, set selection to null. "
-            "Set alternate_location to a requested single-character PDB label, or null when no label is selected; "
-            "use null for other formats.",
-            {
-                "upload_ref": _TEXT,
-                "member": {"type": ["string", "null"]},
-                "source_format": _TEXT,
-                "source_unit": {"type": ["string", "null"]},
-                "selection": {"type": ["array", "string", "null"], "items": _INTEGER},
-                "alternate_location": {"type": ["string", "null"]},
-            },
-        ),
-        _tool(
-            "report_interpretation_problem",
-            "Report unverified interpretation difficulty and end this model visit. The issue category determines safe guidance; "
-            "message is a private explanation. Report an input obstacle, not a service or tool malfunction.",
-            {"issue": {"type": "string", "enum": list(_PROBLEM_GUIDANCE)}, "message": _TEXT},
-        ),
-    ],
-    ensure_ascii=True,
-    sort_keys=True,
-    separators=(",", ":"),
-).encode("ascii")
+_TOOLS = (
+    json
+    .dumps(
+        [
+            _tool(
+                "inspect_uploads",
+                "List attached files with upload_ref, description, byte length and content hash; inspect before selecting a file.",
+                {},
+            ),
+            _tool(
+                "inspect_upload",
+                "Inspect one attached file's verified bytes. Returns direct/ZIP container metadata and bounded ZIP member names "
+                "with declared sizes, without reading molecular content. Inspection uses one structure-reader call.",
+                {"upload_ref": _TEXT},
+            ),
+            _tool(
+                "prepare_smiles",
+                "Generate the explicitly requested number of conformers from supplied SMILES; success ends selection.",
+                {"smiles": _TEXT, "requested_count": _INTEGER},
+            ),
+            _tool(
+                "prepare_pasted",
+                "Prepare one supplied geometry from source_text, with table/xyz format and source unit; success ends selection.",
+                {
+                    "source_text": _TEXT,
+                    "source_format": _TEXT,
+                    "source_unit": _TEXT,
+                },
+            ),
+            _tool(
+                "prepare_upload",
+                "Prepare structures from an inspected attached file; success ends selection. "
+                "For ZIPs, member is one exact member name (use inspect_upload if unknown). "
+                "For direct files, omit member or set it to null. "
+                "For JSON, coordinate_unit in the file owns the unit; omit source_unit or pass null, or assert the same unit. "
+                "For xyz, sdf and mol2, selection is 'all' or a list of unique 1-based record numbers in requested order. "
+                "For pdb, use 'all' or explicit MODEL numbers (record 1 if the file has no MODEL records). "
+                "For json, table and mol, which each contain one geometry, set selection to null. "
+                "Set alternate_location to a requested single-character PDB label, or null when no label is selected; "
+                "use null for other formats.",
+                {
+                    "upload_ref": _TEXT,
+                    "member": {"type": ["string", "null"]},
+                    "source_format": _TEXT,
+                    "source_unit": {"type": ["string", "null"]},
+                    "selection": {"type": ["array", "string", "null"], "items": _INTEGER},
+                    "alternate_location": {"type": ["string", "null"]},
+                },
+            ),
+            _tool(
+                "report_interpretation_problem",
+                "Report unverified interpretation difficulty and end this model visit. The issue category determines safe guidance; "
+                "message is a private explanation. Report an input obstacle, not a service or tool malfunction.",
+                {"issue": {"type": "string", "enum": list(_PROBLEM_GUIDANCE)}, "message": _TEXT},
+            ),
+        ],
+        ensure_ascii=True,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    .encode("ascii")
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -266,12 +285,14 @@ class ModelReportedInputProblem(RuntimeError):
 
     def __init__(self, report):
         """Expose provider-written guidance and keep the model explanation private."""
+
         # Even after credential redaction, the admitted explanation may contain
         # private molecular data. Public guidance comes only from the issue category.
         super().__init__(
             _PROBLEM_GUIDANCE[report.issue]
             + " This report was not independently verified. The provider retains the model's explanation as private evidence."
         )
+
         self.issue = report.issue
         self.explanation = report.explanation
 
@@ -281,6 +302,27 @@ class InspectionUnavailable(RuntimeError):
 
     def __init__(self):
         super().__init__("Input inspection could not finish within the model window.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class InterpreterEvidence:
+    """Keep classified diagnostics beside the independently admitted private record."""
+
+    content: bytes
+    diagnostics: tuple[DiagnosticSnapshot, ...]
+
+    def __post_init__(self):
+        if type(self.content) is not bytes:
+            raise TypeError("Interpreter evidence requires immutable private record bytes.")
+
+        if (
+            (type(self.diagnostics) is not tuple) or
+            any(
+                (type(item) is not DiagnosticSnapshot)
+                for item in self.diagnostics
+            )
+        ):
+            raise TypeError("Interpreter evidence requires an immutable tuple of classified snapshots.")
 
 
 class InputInterpreter:
@@ -301,53 +343,80 @@ class InputInterpreter:
         self._diagnostic_recipient = None
 
     async def run(self, instructions, capability):
-        if self._diagnostic_recipient is not None and self._diagnostic_recipient is not capability:
-            raise ValueError(
-                "This interpreter already has its diagnostic recipient; create a new interpreter for another input owner."
-            )
+        if (self._diagnostic_recipient is not None) and (self._diagnostic_recipient is not capability):
+            raise ValueError("This interpreter already has its diagnostic recipient; create a new interpreter for another input owner.")
+
         self._diagnostic_recipient = capability
 
         async def dispatch(name, arguments, *, not_after):
             self._retain_diagnostics()
+
             if name not in ("inspect_uploads", "inspect_upload"):
                 return await self._dispatch(capability, name, arguments)
+
             deadline = asyncio.timeout_at(not_after)
+
             try:
                 async with deadline:
                     return await self._dispatch(capability, name, arguments)
             except TimeoutError as failure:
                 cancellation = failure.__cause__
+
                 if not deadline.expired() or not isinstance(cancellation, asyncio.CancelledError):
                     raise
+
                 retained = await capability.settle_interrupted_inspection()
+
                 failures = [
                     item
-                    for index, item in enumerate((cancellation.__cause__, retained))
-                    if item is not None and (index == 0 or item is not cancellation.__cause__)
+                    for (index, item) in enumerate((cancellation.__cause__, retained))
+                    if (item is not None) and ((index == 0) or (item is not cancellation.__cause__))
                 ]
+
                 if failures:
-                    cause = failures[0] if len(failures) == 1 else BaseExceptionGroup("Input inspection failures", failures)
+                    cause = (
+                        failures[0] if len(failures) == 1 else BaseExceptionGroup("Input inspection failures", failures)
+                    )
+
                     raise InspectionUnavailable() from cause
+
                 raise ModelWindowExpired() from failure
 
         messages = [{"role": "system", "content": PROMPT}, {"role": "user", "content": instructions.specification_text}]
+
         try:
             result = await self._conversation.run(messages, self._tools, dispatch)
         finally:
             if self._on_endpoint_failure is not None:
                 reported = set()
-                for visit, failure in self._conversation.failures:
-                    if visit not in reported and not isinstance(failure, ModelReportedInterpretationProblem):
+
+                for (visit, failure) in self._conversation.failures:
+                    if (visit not in reported) and not isinstance(failure, ModelReportedInterpretationProblem):
                         reported.add(visit)
                         self._on_endpoint_failure(visit - 1, failure)
+
         observation = {
             "schema_id": "nmrnet.input_interpretation.v2",
             "prompt_sha256": hashlib.sha256(PROMPT.encode()).hexdigest(),
-            "visits": [json.loads(item) for item in result.observations],
+            "visits": [
+                json.loads(item)
+                for item in result.observations
+            ],
             "operations": self._operations,
             "outcome": "selected",
         }
-        return json.dumps(observation, ensure_ascii=True, allow_nan=False, sort_keys=True, separators=(",", ":")).encode("ascii")
+
+        return (
+            json
+            .dumps(
+                observation,
+                ensure_ascii=True,
+                allow_nan=False,
+                sort_keys=True,
+                separators=(",", ":")
+            )
+            .encode("ascii")
+        )
 
     async def retire(self):
         try:
@@ -362,71 +431,171 @@ class InputInterpreter:
     def retirement_confirmed(self):
         return self._conversation.retirement_confirmed
 
+    def _capture_failure(self, failure):
+        diagnostic = capture_diagnostic(failure, diagnostic_secrets=self._secrets)
+
+        if (
+            (type(failure) is ModelReportedInterpretationProblem) and
+            (
+                type(failure.__cause__) is ModelReportedInputProblem
+            )
+        ):
+            report = failure.__cause__
+            issue = Sensitive(report.issue, Sensitivity.OPERATOR)
+
+            explanation = Sensitive(
+                Sensitive(self._redact(report.explanation), Sensitivity.INPUT),
+                Sensitivity.EXTERNAL
+            )
+
+            model_report = DiagnosticSnapshot.from_message(t"Unverified model input report: {issue=}; {explanation=}")
+            diagnostic = replace(diagnostic, children=(*diagnostic.children, model_report))
+
+        return diagnostic
+
     def _retain_diagnostics(self):
         if self._diagnostic_recipient is None:
             return
-        from nmrnet_provider.process_reports import failure_evidence  # noqa: PLC0415
 
-        history = [
-            {"endpoint_index": visit - 1, "failure": failure_evidence(failure, secrets=self._secrets)}
-            for visit, failure in self._conversation.failures
-        ]
-        history.extend(
-            {"endpoint_index": visit - 1, "turn_index": turn, "failure": failure_evidence(failure, secrets=self._secrets)}
-            for visit, turn, failure in self._conversation.correction_failures
-        )
-        history.extend({"input_rejection": rejection} for rejection in self._input_rejections)
-        if self._conversation.last_failure is not None:
-            history.append({"failure": failure_evidence(self._conversation.last_failure, secrets=self._secrets)})
-        if history:
-            self._diagnostic_recipient.retain_interpreter_diagnostics(
-                json.dumps(history, allow_nan=False, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("ascii")
+        history = []
+        diagnostics = []
+
+        for (visit, failure) in self._conversation.failures:
+            diagnostic = self._capture_failure(failure)
+
+            history.append({"endpoint_index": visit - 1, "failure": json.loads(DiagnosticCodec().encode(diagnostic))})
+            endpoint_index = Sensitive(visit - 1, Sensitivity.OPERATOR)
+
+            diagnostics.append(
+                replace(
+                    DiagnosticSnapshot.from_message(t"Interpreter endpoint failure: {endpoint_index=}"),
+                    cause=diagnostic,
+                )
             )
+
+        for (visit, turn, failure) in self._conversation.correction_failures:
+            diagnostic = self._capture_failure(failure)
+
+            history.append(
+                {
+                    "endpoint_index": visit - 1,
+                    "turn_index": turn,
+                    "failure": json.loads(DiagnosticCodec().encode(diagnostic)),
+                }
+            )
+
+            endpoint_index = Sensitive(visit - 1, Sensitivity.OPERATOR)
+            turn_index = Sensitive(turn, Sensitivity.OPERATOR)
+
+            diagnostics.append(
+                replace(
+                    DiagnosticSnapshot.from_message(t"Interpreter correction: {endpoint_index=}; {turn_index=}"),
+                    cause=diagnostic,
+                )
+            )
+
+        for (diagnostic, record) in self._input_rejections:
+            history.append({"input_rejection": record})
+            diagnostics.append(diagnostic)
+
+        if self._conversation.last_failure is not None:
+            diagnostic = self._capture_failure(self._conversation.last_failure)
+
+            history.append({"failure": json.loads(DiagnosticCodec().encode(diagnostic))})
+            diagnostics.append(diagnostic)
+
+        if history:
+            content = (
+                json
+                .dumps(
+                    history,
+                    allow_nan=False,
+                    ensure_ascii=True,
+                    sort_keys=True,
+                    separators=(",", ":")
+                )
+                .encode("ascii")
+            )
+
+            self._diagnostic_recipient.retain_interpreter_diagnostics(InterpreterEvidence(content, tuple(diagnostics)))
 
     def _admit_arguments(self, name, arguments):
         """Check tool names, argument fields and scalar values before preparation.
 
         The preparation tools validate molecular content and reading options.
         """
+
         tool = next(
-            (tool["function"] for tool in self._tools if tool["function"]["name"] == name),
+            (
+                tool["function"]
+                for tool in self._tools
+                if tool["function"]["name"] == name
+            ),
             None,
         )
+
         if tool is None:
             raise ToolRejected("Choose one of the advertised input tools.")
+
         properties = tool["parameters"]["properties"]
         required = tool["parameters"]["required"]
+
         if not (set(required) <= set(arguments) <= set(properties)):
             raise ToolRejected(f"The {name} tool requires these fields: {', '.join(required)}; use only advertised fields.")
-        for field_name, value in arguments.items():
+
+        for (field_name, value) in arguments.items():
             schema = properties[field_name]
-            if schema["type"] == "integer" and type(value) is not int:
-                raise ToolRejected(
-                    f"The {field_name} field must be a JSON integer; decimal values such as 2.0 and booleans are not accepted."
-                )
-            if schema["type"] == "string" and type(value) is not str:
+
+            if (schema["type"] == "integer") and (type(value) is not int):
+                raise ToolRejected(f"The {field_name} field must be a JSON integer; decimal values such as 2.0 and booleans are not accepted.")
+
+            if (schema["type"] == "string") and (type(value) is not str):
                 raise ToolRejected(f"The {field_name} field must be text.")
-            if schema["type"] == "object" and type(value) is not dict:
+
+            if (schema["type"] == "object") and (type(value) is not dict):
                 raise ToolRejected(f"The {field_name} field must be a JSON object.")
-            if "enum" in schema and value not in schema["enum"]:
+
+            if ("enum" in schema) and (value not in schema["enum"]):
                 raise ToolRejected(f"The {field_name} field must be one of the advertised choices.")
 
     async def _dispatch(self, capability, name, arguments):
         """Return safe input-correction feedback to the model; propagate operational failures."""
         self._admit_arguments(name, arguments)
+
         try:
             result = await self._invoke(capability, name, arguments)
         except (InputRejected, UploadInputRejected) as rejection:
             # These exception types provide messages suitable for model feedback.
             # Parser diagnostics and cleanup causes remain private; other failure
             # types stop interpretation instead of inviting a corrected tool call.
-            from nmrnet_provider.process_reports import failure_evidence  # noqa: PLC0415
+            # Reader diagnostics remain a separate scientific record. A bounded
+            # snapshot is an output projection, not proof that record is complete.
+            message = self._redact(str(rejection))
 
-            # The SDK owns model correction snapshots. Preserve the parser's
-            # bounded private scientific evidence before that conversion.
-            self._input_rejections.append(failure_evidence(rejection, secrets=self._secrets))
+            record = {"message": message}
+
+            if (type(rejection) is InputRejected) and (rejection.diagnostic is not None):
+                native = self._redact(rejection.diagnostic)
+
+                record["diagnostic"] = {
+                    "head": native[:4096],
+                    "tail": native[-4096:] if len(native) > 8192 else native[4096:],
+                    "omitted_characters": max(0, len(native) - 8192),
+                }
+
+            input_message = Sensitive(message, Sensitivity.INPUT)
+
+            diagnostic = replace(
+                DiagnosticSnapshot.from_message(t"Input tool rejected: {input_message=}"),
+                cause=capture_diagnostic(rejection, diagnostic_secrets=self._secrets),
+            )
+
+            self._input_rejections.append((diagnostic, record))
+
             raise ToolRejected(str(rejection)) from rejection
+
         self._operations.append(name)
+
         return result
 
     async def _invoke(self, capability, name, arguments):
@@ -435,8 +604,10 @@ class InputInterpreter:
         Inspection returns file metadata so the model can choose a preparation
         call. Problem reports retain only a bounded, credential-redacted explanation.
         """
+
         if name == "inspect_uploads":
             observed = await capability.inspect()
+
             return ToolReply(
                 {
                     "job_ref": observed.job_ref,
@@ -451,29 +622,39 @@ class InputInterpreter:
                     ],
                 }
             )
+
         if name in ("inspect_upload", "prepare_upload"):
             try:
                 require_upload_ref(arguments["upload_ref"])
             except ResponseRejected as rejection:
                 raise ToolRejected(str(rejection)) from rejection
+
         if name == "inspect_upload":
             return ToolReply(await capability.inspect_upload(arguments["upload_ref"]))
+
         if name == "report_interpretation_problem":
             message = self._redact(arguments["message"])
-            if not message.strip() or not message.isprintable() or len(message.encode("utf-8")) > 2048:
+
+            if not message.strip() or not message.isprintable() or (len(message.encode("utf-8")) > 2048):
                 raise ToolRejected("Provide a nonblank, single-line printable explanation within 2048 UTF-8 bytes.")
+
             report = _InputProblemReport(arguments["issue"], message)
             cause = ModelReportedInputProblem(report)
+
             raise ModelReportedInterpretationProblem(model_summary=_PROBLEM_GUIDANCE[report.issue]) from cause
+
         if name == "prepare_smiles":
             await capability.prepare_smiles(**arguments)
         elif name == "prepare_pasted":
             await capability.prepare_pasted(**arguments)
         elif name == "prepare_upload":
             options = dict(arguments)
+
             if type(options["selection"]) is list:
                 options["selection"] = tuple(options["selection"])
+
             await capability.prepare_upload(**options)
         else:
             raise AssertionError("Advertised input tool has no dispatch implementation.")
+
         return ToolFinished(None)

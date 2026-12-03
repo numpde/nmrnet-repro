@@ -15,24 +15,29 @@ import asyncio
 import copy
 import hashlib
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from enum import Enum, auto
 
-from nmr_diagnostics import DiagnosticSnapshot, Sensitive, Sensitivity, snapshot
+from nmr_diagnostics import DiagnosticError, Sensitive, Sensitivity, snapshot
 
 from nmrnet_inference.prediction_contribution import PredictionBatch
 from nmrnet_provider.input_geometry import InputRejected
+from nmrnet_provider.interpreter import InterpreterEvidence
 from nmrnet_provider.prepared_input import GeneratedJobInput, PreparedJobInput
 from nmrnet_provider.result import ResultCapacityExceeded, ResultPlan
+
 from provider_core.analysis import (
     AnalysisFailure,
     AnalysisOutcomeUnresolved,
     AnalysisSuccess,
     PreparedAnalysis,
 )
+
 from provider_core.attempt_record import AcknowledgedAttempt, LocalExecutionPhase, ProtectedEvidence
 from provider_core.contribution_errors import ErrorCode
 from provider_core.execution import ExecutionStopped
+from provider_core.diagnostic_reporting import ReportingSettings
+from provider_core.diagnostics import operator_redactor
 from provider_core.validation.upstream.nmr.v1.job_input import VerifiedJobInput
 
 
@@ -44,6 +49,7 @@ class ResultAssemblyFailed(RuntimeError):
             "Cannot assemble the scientific result; the full worker reply remains only in memory. "
             "The process report contains partial metadata and the underlying cause."
         )
+
         self.worker_result = worker_result
         self.prepared_identity = prepared_identity
 
@@ -51,20 +57,25 @@ class ResultAssemblyFailed(RuntimeError):
 class PreparationEvidenceFailed(RuntimeError):
     """Keep unadmitted evidence in memory for a bounded private process report."""
 
-    def __init__(self, document, *, preparation_failure=None):
+    def __init__(self, document, *, preparation_failure=None, interpreter_diagnostics=()):
         super().__init__(
             "Cannot retain preparation evidence before prediction; its full payload remains only in memory. "
             "The process report contains partial diagnostic evidence and the underlying cause."
         )
+
         self.document = document
         self.preparation_failure = preparation_failure
+        self.interpreter_diagnostics = interpreter_diagnostics
 
 
 class SessionRetirementFailed(RuntimeError):
     """Safe context with ordered private failures from independent cleanup owners."""
 
     def __init__(self, failures):
-        super().__init__("Scientific retirement is unconfirmed; preserve the allocation and all private cleanup failures.")
+        super().__init__(
+            "Scientific retirement is unconfirmed; preserve the allocation and all private cleanup failures."
+        )
+
         self.failures = tuple(failures)
         self.cause = self.failures[0][1]
         self.interruption_cause = None
@@ -95,12 +106,18 @@ def _evidence(document):
 def _scientific_evidence_document(outcomes, identity):
     document = {
         "geometries": [
-            {key: item[key] for key in ("request_sha256", "prediction", "provenance", "private_warnings")} for item in outcomes
+            {
+                key: item[key]
+                for key in ("request_sha256", "prediction", "provenance", "private_warnings")
+            }
+            for item in outcomes
         ]
     }
+
     for key in ("preparation_diagnostics", "interpreter_diagnostics"):
         if key in identity:
             document[key] = identity[key]
+
     return document
 
 
@@ -109,12 +126,16 @@ def _unrounded_prediction(prediction):
     # value, without the potentially 309-character spelling of a Python int.
     return {
         "unit": prediction["unit"],
-        "predictions": [{**row, "shift_ppm": float(row["shift_ppm"])} for row in prediction["predictions"]],
+        "predictions": [
+            {**row, "shift_ppm": float(row["shift_ppm"])}
+            for row in prediction["predictions"]
+        ],
     }
 
 
 def _preparation_diagnostics(prepared):
     """Project private observations without source text, coordinates or stereo."""
+
     if type(prepared) is GeneratedJobInput:
         return [
             {
@@ -123,6 +144,7 @@ def _preparation_diagnostics(prepared):
                 "diagnostic": prepared.generated.diagnostic,
             }
         ]
+
     return [
         {
             "geometry_id": f"geometry-{index}",
@@ -130,7 +152,7 @@ def _preparation_diagnostics(prepared):
             "source_record_number": geometry.source_record_number,
             "diagnostic": geometry.diagnostic,
         }
-        for index, geometry in enumerate(prepared.geometries, 1)
+        for (index, geometry) in enumerate(prepared.geometries, 1)
         if geometry.diagnostic is not None
     ]
 
@@ -138,19 +160,32 @@ def _preparation_diagnostics(prepared):
 def _prepared_identity(plan, prepared, interpreter_diagnostics):
     document = json.loads(plan.prepared_identity)
     diagnostics = _preparation_diagnostics(prepared)
+
     if diagnostics:
         document["preparation_diagnostics"] = diagnostics
+
     if interpreter_diagnostics is not None:
-        document["interpreter_diagnostics"] = json.loads(interpreter_diagnostics)
+        if type(interpreter_diagnostics) is not InterpreterEvidence:
+            raise TypeError("Prepared input requires classified interpreter evidence.")
+
+        document["interpreter_diagnostics"] = json.loads(interpreter_diagnostics.content)
+
     try:
         # Carry these observations in the prepared evidence owned by the live
         # Attempt; core applies its existing evidence limit.
         return ProtectedEvidence(
             "nmrnet.prepared_input.v1",
-            json.dumps(document, allow_nan=False, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode("ascii"),
+            json
+            .dumps(document, allow_nan=False, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+            .encode(
+                "ascii"
+            ),
         )
     except Exception as cause:
-        raise PreparationEvidenceFailed(document) from cause
+        raise PreparationEvidenceFailed(
+            document,
+            interpreter_diagnostics=() if interpreter_diagnostics is None else interpreter_diagnostics.diagnostics,
+        ) from cause
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -177,52 +212,73 @@ class NMRNetSession:
         execution_identity,
         selected_artifacts,
         new_input_preparation,
+        reporting=None,
+        diagnostic_secrets=(),
     ):
         self._prediction = prediction
         self._new_input_preparation = new_input_preparation
         self._input_preparation = None
         self._acknowledged = None
+
         self._facts = copy.deepcopy(
             {
                 "execution_identity": execution_identity,
                 "selected_artifacts": selected_artifacts,
             }
         )
+
         self._phase = _Phase.NEW
         self._prepared = None
         self.last_retirement_failure = None
+        self._reporting = ReportingSettings.load() if reporting is None else reporting
+        self._diagnostic_secrets = diagnostic_secrets
+        self._redact = operator_redactor(secrets=diagnostic_secrets)
 
     async def prepare(self, acknowledged, instructions, *, report_condition):
         if self._phase is not _Phase.NEW:
             raise ValueError("Scientific session already accepted preparation or retirement; create a new session.")
+
         self._phase = _Phase.PREPARING
+
         if (
-            type(acknowledged) is not AcknowledgedAttempt
-            or type(instructions) is not VerifiedJobInput
-            or acknowledged.local_phase is not LocalExecutionPhase.NOT_ENTERED
-            or acknowledged.admission.state != "in_progress"
-            or acknowledged.start.input != instructions.identity
+            (type(acknowledged) is not AcknowledgedAttempt) or
+            (type(instructions) is not VerifiedJobInput) or
+            (acknowledged.local_phase is not LocalExecutionPhase.NOT_ENTERED) or
+            (acknowledged.admission.state != "in_progress") or
+            (acknowledged.start.input != instructions.identity)
         ):
             raise ValueError("Scientific preparation requires the active unexecuted Attempt and its exact verified input.")
+
         self._acknowledged = acknowledged
         self._input_preparation = self._new_input_preparation(instructions.job_ref)
+
         try:
-            prepared = await self._input_preparation.prepare(instructions, require_execution=report_condition.require_execution)
+            prepared = await self._input_preparation.prepare(
+                instructions,
+                require_execution=report_condition.require_execution
+            )
         # silent-defaults: allow-exception-outcome -- Route invalid user input through _failed_preparation; evidence failures still propagate.
         except InputRejected as cause:
             return self._failed_preparation(cause, instructions)
+
         if self._phase is not _Phase.PREPARING:
             raise ValueError("Input preparation finished after retirement began; scientific dispatch is blocked.")
+
         if type(prepared) not in (PreparedJobInput, GeneratedJobInput):
             raise TypeError("Scientific preparation requires the input owner's frozen supplied or generated geometry collection.")
+
         report_condition.require_execution()
+
         if self._phase is not _Phase.PREPARING:
             raise ValueError("Scientific startup finished after retirement began; prediction dispatch is blocked.")
+
         runtime = self._prediction.runtime_identity
+
         self._facts["runtime_expectations"] = {
             "python": runtime.python,
             "installed_distributions": runtime.installed_distributions,
         }
+
         try:
             plan = ResultPlan(
                 prepared,
@@ -234,13 +290,23 @@ class NMRNetSession:
         # silent-defaults: allow-exception-outcome -- Route result capacity refusal through _failed_preparation; evidence failures still propagate.
         except ResultCapacityExceeded as cause:
             return self._failed_preparation(cause, instructions)
+
         diagnostics = self._input_preparation.interpreter_diagnostics
         handle = PreparedAnalysis(_prepared_identity(plan, prepared, diagnostics))
-        reservation = _scientific_evidence_document(plan.scientific_evidence_reservation(), json.loads(handle.identity.content))
+
+        reservation = _scientific_evidence_document(
+            plan.scientific_evidence_reservation(),
+            json.loads(handle.identity.content)
+        )
+
         try:
             _evidence(reservation)
         except Exception as cause:
-            raise PreparationEvidenceFailed({"scientific_evidence_reservation": reservation}) from cause
+            raise PreparationEvidenceFailed(
+                {"scientific_evidence_reservation": reservation},
+                interpreter_diagnostics=() if diagnostics is None else diagnostics.diagnostics,
+            ) from cause
+
         # Core binds this identity to the live Attempt before execute(). Keep
         # the admitted bytes here so the worker receives that same preparation.
         if type(prepared) is GeneratedJobInput:
@@ -249,49 +315,101 @@ class NMRNetSession:
         else:
             # repo-check: allow-tuple-generator -- PredictionBatch requires a tuple of exact bytes; retain the supplied batch for execution; proof=tests/integration/provider_core/test_nmrnet_session.py::NMRNetSessionTests.test_preparation_owner_supplies_one_ordered_batch_and_retires_with_session
             requests = tuple(geometry.request_bytes for geometry in prepared.geometries)
+
         self._prepared = _PreparedExecution(handle, requests, plan)
         self._phase = _Phase.PREPARED
+
         return handle
 
     def _failed_preparation(self, cause, instructions):
         if self._phase is not _Phase.PREPARING:
-            raise ValueError("Preparation failure arrived after retirement began; it cannot become a Job outcome.") from cause
+            raise ValueError(
+                "Preparation failure arrived after retirement began; it cannot become a Job outcome."
+            ) from cause
+
         self._phase = _Phase.FINISHED
+
         document = {"input_fingerprint": instructions.identity.input_fingerprint}
+        interpreter_evidence = self._input_preparation.interpreter_diagnostics
+
+        if (interpreter_evidence is not None) and (type(interpreter_evidence) is not InterpreterEvidence):
+            raise TypeError("Failed preparation requires classified interpreter evidence.")
+
         try:
-            if self._input_preparation.interpreter_diagnostics is not None:
-                document["interpreter_diagnostics"] = json.loads(self._input_preparation.interpreter_diagnostics)
+            if interpreter_evidence is not None:
+                document["interpreter_diagnostics"] = json.loads(interpreter_evidence.content)
+
             if isinstance(cause, ResultCapacityExceeded):
                 code = FailureCode.RESULT_SIZE_LIMIT
                 message = "The requested result may exceed the publication size limit. Prediction did not run; reduce the requested input or output detail."
             else:
                 code = FailureCode.INVALID_INPUT
-                message = "NMRNet could not prepare the selected input. Review the supplied structure and input instructions."
-                document.update(preparation_failure=str(cause), diagnostic=cause.diagnostic)
+
+                message = (
+                    "NMRNet could not prepare the selected input. Review the supplied structure and input instructions."
+                )
+
+                document.update(
+                    preparation_failure=self._redact(str(cause)),
+                    diagnostic=None if cause.diagnostic is None else self._redact(cause.diagnostic),
+                )
+
             evidence = _evidence(document)
         except Exception as evidence_failure:
             # Retain the original typed failure too: a capacity/encoding error
             # must not erase its complete private observations or partial batch.
-            raise PreparationEvidenceFailed(document, preparation_failure=cause) from evidence_failure
-        preparation = Sensitive(evidence.content.decode("ascii"), Sensitivity.INPUT)
-        diagnostic = replace(
-            DiagnosticSnapshot.from_message(t"Input preparation failed: {preparation=}"),
-            cause=snapshot(cause),
+            raise PreparationEvidenceFailed(
+                document,
+                preparation_failure=cause,
+                interpreter_diagnostics=() if interpreter_evidence is None else interpreter_evidence.diagnostics,
+            ) from evidence_failure
+
+        input_reason = Sensitive(str(cause), Sensitivity.INPUT)
+        source_fingerprint = Sensitive(instructions.identity.input_fingerprint, Sensitivity.INPUT)
+
+        native_diagnostic = Sensitive(
+            Sensitive(cause.diagnostic if isinstance(cause, InputRejected) else None, Sensitivity.INPUT),
+            Sensitivity.EXTERNAL,
         )
-        return AnalysisFailure(code=code, message=message, error=diagnostic)
+
+        failure = DiagnosticError(
+            t"Input preparation failed: {input_reason=}; {source_fingerprint=}; {native_diagnostic=}"
+        )
+
+        failure.__cause__ = cause
+
+        diagnostic = snapshot(
+            failure,
+            related=lambda current: (
+                interpreter_evidence.diagnostics if (current is failure) and (interpreter_evidence is not None) else ()
+            ),
+        )
+
+        return AnalysisFailure(
+            code=code,
+            message=message,
+            error=diagnostic,
+            evidence=evidence,
+            reporting=self._reporting,
+            diagnostic_secrets=self._diagnostic_secrets,
+        )
 
     async def execute(self, handle, *, report_condition):
         """Run the prepared batch once and preserve original operational failures."""
-        if self._phase is not _Phase.PREPARED or handle is not self._prepared.handle:
+
+        if (self._phase is not _Phase.PREPARED) or (handle is not self._prepared.handle):
             raise ValueError("Scientific execution requires this session's current prepared handle.")
+
         prepared = self._prepared
         self._prepared = None
         self._phase = _Phase.EXECUTING
+
         try:
             result = await self._prediction(
                 scientific_input=PredictionBatch(requests=prepared.requests),
                 require_execution=report_condition.require_execution,
             )
+
             result = result.outcomes
         except ExecutionStopped:
             raise
@@ -299,44 +417,62 @@ class NMRNetSession:
             # A worker exception establishes no reviewed public scientific
             # failure; retain the Attempt and its original SDK evidence
             raise AnalysisOutcomeUnresolved("NMRNet did not return a complete prediction result") from cause
+
         try:
             if self._phase is not _Phase.EXECUTING:
                 raise ValueError("Scientific result arrived after retirement began; it cannot be accepted.")
+
             payload = prepared.plan.finish(result)
+
             document = _scientific_evidence_document(
-                ({**item, "prediction": _unrounded_prediction(item["prediction"])} for item in result),
+                (
+                    {**item, "prediction": _unrounded_prediction(item["prediction"])}
+                    for item in result
+                ),
                 json.loads(prepared.handle.identity.content),
             )
+
             evidence = _evidence(document)
         except Exception as cause:
             # The model already returned. Keep that exact outcome if assembly or
             # evidence capacity fails; core must not rerun science to recover it.
             raise ResultAssemblyFailed(result, prepared.handle.identity) from cause
+
         self._phase = _Phase.FINISHED
+
         return AnalysisSuccess(result=payload, evidence=evidence)
 
     async def retire(self):
         """Retire this Job's inputs; the enclosing SDK scope owns the resident model."""
+
         if self._phase is _Phase.RETIRED:
             return
+
         self._phase = _Phase.RETIRING
         self._prepared = None
+
         failures = []
+
         if self._input_preparation is not None:
             try:
                 await self._input_preparation.retire()
             except (Exception, asyncio.CancelledError, BaseExceptionGroup) as cause:
                 failures.append(("input_retirement", cause))
+
         if failures:
             self._raise_retirement_failure(failures)
+
         self._phase = _Phase.RETIRED
 
     def _raise_retirement_failure(self, failures):
         self.last_retirement_failure = SessionRetirementFailed(failures)
+
         # Both replacement and final retirement preserve cancellation, along
         # with the earliest cleanup cause and independent later observations.
-        for _, cause in failures:
+        for (_, cause) in failures:
             if isinstance(cause, asyncio.CancelledError):
                 self.last_retirement_failure.interruption_cause = cause.__cause__
+
                 raise cause from self.last_retirement_failure
+
         raise self.last_retirement_failure from None

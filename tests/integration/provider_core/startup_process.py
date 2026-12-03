@@ -13,18 +13,23 @@ if __name__ == "__main__":
     root = Path(sys.argv[1])
     runners = []
 
-    def fixture_prediction(_config, *, declaration_sha256):
+    def fixture_prediction(_config, *, declaration_sha256, reporting):
         if len(declaration_sha256) != 64:
             raise AssertionError("Foreground skipped declaration admission")
-        call, runner = open_fixture_prediction(root)
+
+        (call, runner) = open_fixture_prediction(root)
+
         runners.append(runner)
+
         return call
 
     try:
-        configure_logging(None)
+        reporting = configure_logging(None)
+
         with patch.object(process, "open_prediction", side_effect=fixture_prediction):
-            status = process.main(sys.argv[2:])
+            status = process.main(sys.argv[2:], reporting=reporting)
     finally:
         for runner in runners:
             runner.close()
+
     raise SystemExit(status)
