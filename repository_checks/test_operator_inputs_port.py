@@ -31,6 +31,27 @@ from repository_checks.fixtures.containers.fixture import ROOT, LauncherFixture
 
 
 class OperatorInputTests(unittest.TestCase):
+    def test_native_image_pattern_is_literal_explicit_and_lane_scoped(self):
+        with tempfile.TemporaryDirectory() as directory:
+            fixture = LauncherFixture(Path(directory))
+            (fixture.root / "tools/container.sh").write_text(
+                '#!/bin/bash\nprintf "%s\\n" "$NMRNET_TEST_PATTERN_INPUT_ORIGIN" "${NMRNET_TEST_PATTERN_INPUT-unset}" "${TEST_PATTERN-unset}"\n'
+            )
+            result = fixture.make("test/repository/native-images", "TEST_PATTERN=test_inference_inputs.py")
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn("command line\ntest_inference_inputs.py\nunset", result.stdout)
+            result = fixture.make("test/repository/native-images", additions={"TEST_PATTERN": "test_ambient.py"})
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn("environment\nunset\nunset", result.stdout)
+            result = fixture.make("help", "TEST_PATTERN=test_inference_inputs.py")
+            self.assertEqual(2, result.returncode)
+            sentinel = fixture.root / "expanded-pattern"
+            literal = "$(shell touch " + str(sentinel) + ")"
+            result = fixture.make("test/repository/native-images", "TEST_PATTERN=" + literal)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertIn(literal, result.stdout)
+            self.assertFalse(sentinel.exists())
+
     def test_api_client_test_lane_requires_an_immutable_image_before_engine_effects(self):
         with tempfile.TemporaryDirectory() as directory:
             fixture = LauncherFixture(Path(directory))
@@ -265,11 +286,16 @@ class OperatorInputTests(unittest.TestCase):
 
             archive.write_bytes(b"synthetic archive")
             before = (archive.read_bytes(), archive.stat().st_ino, archive.stat().st_mtime_ns, archive.stat().st_mode)
-            result = fixture.run("container.sh", "check", additions={
-                "NMRNET_ARCHIVE_INPUT": "weight.zip",
-                "NMRNET_FAKE_ACQUISITION_SCOPE": "1",
-                "NMRNET_FAKE_ACQ_WORKER_MODES": json.dumps({"worker-1": "offline"}),
-            })
+
+            result = fixture.run(
+                "container.sh",
+                "check",
+                additions={
+                    "NMRNET_ARCHIVE_INPUT": "weight.zip",
+                    "NMRNET_FAKE_ACQUISITION_SCOPE": "1",
+                    "NMRNET_FAKE_ACQ_WORKER_MODES": json.dumps({"worker-1": "offline"}),
+                },
+            )
 
             self.assertEqual(0, result.returncode, msg=result.stderr)
 
@@ -279,9 +305,11 @@ class OperatorInputTests(unittest.TestCase):
             )
 
             creates = [call["arguments"] for call in fixture.calls() if call["arguments"][:1] == ["create"]]
+
             self.assertEqual(1, len(creates))
             run = creates[0]
             receipts = list((fixture.root / "tmp").glob("*_weights-check/inputs/acquisition-retired"))
+
             self.assertEqual(1, len(receipts))
             self.assertEqual(b"retired\n", receipts[0].read_bytes())
             self.assertEqual({}, json.loads((fixture.root / "acquisition-containers.json").read_text()))
@@ -457,22 +485,30 @@ class OperatorInputTests(unittest.TestCase):
             archive = downloads / "weight.zip"
 
             archive.write_bytes(b"fixture archive")
-            result = fixture.make("weights/check", "ARCHIVE=weight.zip", additions={
-                "NMRNET_FAKE_ACQUISITION_SCOPE": "1",
-                "NMRNET_FAKE_ACQ_WORKER_MODES": json.dumps({"worker-1": "offline"}),
-            })
+
+            result = fixture.make(
+                "weights/check",
+                "ARCHIVE=weight.zip",
+                additions={
+                    "NMRNET_FAKE_ACQUISITION_SCOPE": "1",
+                    "NMRNET_FAKE_ACQ_WORKER_MODES": json.dumps({"worker-1": "offline"}),
+                },
+            )
 
             self.assertEqual(0, result.returncode, msg=result.stderr)
             self.assertEqual(b"fixture archive", archive.read_bytes())
             creates = [call["arguments"] for call in fixture.calls() if call["arguments"][:1] == ["create"]]
+
             self.assertEqual(1, len(creates))
             arguments = creates[0]
 
             self.assertEqual(
                 ["check", "--declaration", "/inputs/release.json", "--directory", "/downloads", "--name", "weight.zip"],
-                arguments[arguments.index("tools.artifacts") + 1:],
+                arguments[arguments.index("tools.artifacts") + 1 :],
             )
+
             receipts = list((fixture.root / "tmp").glob("*_weights-check/inputs/acquisition-retired"))
+
             self.assertEqual(1, len(receipts))
             self.assertEqual(b"retired\n", receipts[0].read_bytes())
             self.assertEqual({}, json.loads((fixture.root / "acquisition-containers.json").read_text()))

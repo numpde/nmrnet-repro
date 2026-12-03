@@ -2,6 +2,15 @@ override SHELL := bash
 override .SHELLFLAGS := -eu -o pipefail -c
 override .DEFAULT_GOAL := help
 
+unexport TEST_PATTERN NMRNET_TEST_PATTERN_INPUT NMRNET_TEST_PATTERN_INPUT_ORIGIN
+override export NMRNET_TEST_PATTERN_INPUT_ORIGIN := $(origin TEST_PATTERN)
+ifeq ($(origin TEST_PATTERN),command line)
+ifneq ($(strip $(MAKECMDGOALS)),test/repository/native-images)
+$(error TEST_PATTERN requires only test/repository/native-images)
+endif
+override export NMRNET_TEST_PATTERN_INPUT := $(value TEST_PATTERN)
+endif
+
 .PHONY: help test test/unit test/repository test/probe weights/download weights/check
 .PHONY: packages/base-images/python/download
 .PHONY: test/unit/prediction-input test/unit/baseline-prepare test/unit/baseline-run test/unit/baseline-launcher
@@ -363,6 +372,7 @@ help:
 		'make test/integration/provider-core/delivery Test actual local delivery handoff and recovery.' \
 		'make test/integration/provider-core    Test the real NMRNet consumer of core.' \
 		'make test/repository/native-images     Check scientific image source/wheel capture and exact metadata admission offline.' \
+		'  TEST_PATTERN=test_<name>.py          Run only that file’s existing curated cases; omit for the full lane.' \
 		'make test/integration/provider-core/compose WHEELHOUSE=<path> Check fixed Compose deployment grants and role profiles offline.' \
 		'make test/repository/operator-inputs   Check literal selectors, Docker context selection and image inspection admission offline.' \
 		'make test/repository/acquisition      Check acquisition adapters, verified snapshots and engine fixtures offline.' \

@@ -462,6 +462,38 @@ exec bash "$(dirname "$0")/docker-real.sh" "$@"
             self.assertFalse(any((f"src={checkout / 'config'}," in mount) for mount in mounts))
             self.assertNotIn("PRIVATE_MACHINE_CANARY", result.stdout + result.stderr)
 
+    def test_native_image_pattern_preserves_curated_cases_and_grants(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            checkout, environment = self.checker_checkout(temporary)
+            command = ["bash", str(checkout / "tools/container.sh"), "--print", "test/repository/native-images"]
+            full = subprocess.run(command, env=environment, text=True, capture_output=True)
+            self.assertEqual(0, full.returncode, full.stderr)
+            full_arguments = shlex.split(full.stdout)
+            for pattern, selected in (
+                ("test_inference_inputs.py", "repository_checks.test_inference_inputs"),
+                ("test_source_closure.py", "repository_checks.test_source_closure.ImageSelectorDetectionTests"),
+                ("test_source_inventory.py", "repository_checks.quality.test_source_inventory"),
+            ):
+                with self.subTest(pattern=pattern):
+                    result = subprocess.run(command, env=environment | {
+                        "NMRNET_TEST_PATTERN_INPUT_ORIGIN": "command line",
+                        "NMRNET_TEST_PATTERN_INPUT": pattern,
+                    }, text=True, capture_output=True)
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    arguments = shlex.split(result.stdout)
+                    boundary = full_arguments.index("-v")
+                    self.assertEqual(full_arguments[:boundary + 1], arguments[:boundary + 1])
+                    self.assertEqual([selected], arguments[boundary + 1:])
+            for pattern in ("", "../test_inference_inputs.py", "test_*.py", "test_absent.py"):
+                with self.subTest(refused=pattern):
+                    result = subprocess.run(command, env=environment | {
+                        "NMRNET_TEST_PATTERN_INPUT_ORIGIN": "command line",
+                        "NMRNET_TEST_PATTERN_INPUT": pattern,
+                    }, text=True, capture_output=True)
+                    self.assertEqual(2, result.returncode, result.stderr)
+            self.assertFalse((checkout / "engine-log").exists())
+            self.assertFalse((checkout / "tmp").exists())
+
     def test_repository_print_has_no_record_scaffold_or_engine_effects(self):
         with tempfile.TemporaryDirectory() as temporary:
             (checkout, environment) = self.checker_checkout(temporary)

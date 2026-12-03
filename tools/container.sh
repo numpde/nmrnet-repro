@@ -18,6 +18,29 @@ if [[ $# -ne 1 ]]; then
 fi
 readonly lane=$1
 
+# Select only cases already admitted by this lane, before any engine work.
+native_image_tests=(repository_checks.test_geometry_image repository_checks.test_inference_inputs
+    repository_checks.test_build_inputs_port repository_checks.test_git_metadata repository_checks.test_inference_client_config
+    repository_checks.test_engine_metadata_fixture repository_checks.test_source_closure.ImageSelectorDetectionTests
+    repository_checks.quality.test_source_inventory)
+if [[ ${NMRNET_TEST_PATTERN_INPUT_ORIGIN-undefined} == 'command line' ]]; then
+    if [[ $lane != test/repository/native-images || ! ${NMRNET_TEST_PATTERN_INPUT-} =~ ^test_[A-Za-z0-9_]+\.py$ ]]; then
+        printf '%s\n' 'Cannot select tests: TEST_PATTERN must name one test_<name>.py file in test/repository/native-images.' >&2
+        exit 2
+    fi
+    selected_tests=()
+    for test_entry in "${native_image_tests[@]}"; do
+        if [[ .$test_entry. == *".${NMRNET_TEST_PATTERN_INPUT%.py}."* ]]; then
+            selected_tests+=("$test_entry")
+        fi
+    done
+    if [[ ${#selected_tests[@]} == 0 ]]; then
+        printf 'Cannot select tests: TEST_PATTERN=%s has no cases in test/repository/native-images.\n' "$NMRNET_TEST_PATTERN_INPUT" >&2
+        exit 2
+    fi
+    native_image_tests=("${selected_tests[@]}")
+fi
+
 source "$repository_root/tools/docker_client.sh"
 source "$repository_root/make/bootstrap/acquisition/tools/inference_native.sh"
 next_actions=
@@ -59,6 +82,9 @@ network=none
 
 begin_lane_run() {
     local operation=$1 profile=${2:-$lane} revision status
+    if [[ $lane == test/repository/native-images && ${NMRNET_TEST_PATTERN_INPUT_ORIGIN-undefined} == 'command line' ]]; then
+        profile+="/$NMRNET_TEST_PATTERN_INPUT"
+    fi
     if "$print_command"; then
         artifact_run="$repository_root/tmp/20000101-000000-000000_$operation.in-progress"
         return
@@ -956,10 +982,7 @@ case "$1" in
                     )
                 fi
                 if [[ "$1" == test/repository/native-images ]]; then
-                    repository_tests=(-v repository_checks.test_geometry_image repository_checks.test_inference_inputs
-                        repository_checks.test_build_inputs_port repository_checks.test_git_metadata repository_checks.test_inference_client_config
-                        repository_checks.test_engine_metadata_fixture repository_checks.test_source_closure.ImageSelectorDetectionTests
-                        repository_checks.quality.test_source_inventory)
+                    repository_tests=(-v "${native_image_tests[@]}")
                 fi
                 if [[ "$1" == test/repository/operator-inputs ]]; then
                     repository_tests=(-v repository_checks.test_acquisition_inputs repository_checks.test_operator_inputs_port.OperatorInputTests
