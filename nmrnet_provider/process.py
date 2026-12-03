@@ -6,6 +6,7 @@ require_container()
 
 import argparse
 import asyncio
+from collections.abc import Sequence
 from dataclasses import replace
 from functools import partial
 import hashlib
@@ -17,6 +18,7 @@ import re
 import signal
 
 from provider_core.failure_collection import FailureCollector
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.execution import ConditionRecovery, ObservationRecovery
 from provider_core.api_errors import ApiFailure
 from provider_core.job_service import HostFailurePolicy, JobOffering, JobService
@@ -25,7 +27,7 @@ from provider_core.provider_clients import ProviderClients
 from provider_core.response_json import ResponseRejected, read_document
 from provider_core.transport import require_unix_socket_path
 
-from nmrnet_provider.config import ConfigurationRejected, load_provider_config, read_startup_file
+from nmrnet_provider.config import ConfigurationRejected, ProviderConfig, load_provider_config, read_startup_file
 from nmrnet_provider.process_reports import failure_evidence
 from nmrnet_provider.runtime import capture_interpreter_settings, new_input_preparation, open_prediction
 from nmrnet_provider.session import NMRNetSession
@@ -49,37 +51,37 @@ def hello_retry_policy(api, *, retry_seconds):
     return retry
 
 
-def route_provider_config(config, *, api, interpreter, store):
-    """Bind host-granted routes to every HTTP role before acquiring resources.
+def route_provider_config(config: ProviderConfig, *, proxy_socket: str | None) -> ProviderConfig:
+    """Bind the shared host proxy to every HTTP role before acquiring resources.
 
-    TOML identity still describes only its original bytes. These socket grants
-    belong to the host run's private evidence, not public scientific results.
+    TOML identity still describes only its original bytes. The socket grant
+    belongs to the host run's private evidence, not public scientific results.
     Core and in-code runtime users retain their explicitly absent direct route;
-    the process CLI requires all three grants and offers no direct-mode switch.
+    the process CLI requires one shared grant and offers no direct-mode switch.
     """
 
-    if any((path is None) for path in (api, interpreter, store)):
-        raise ConfigurationRejected("all foreground HTTP roles require an explicit Unix proxy socket.")
+    if proxy_socket is None:
+        raise ConfigurationRejected("foreground HTTP roles require an explicit shared Unix proxy socket.")
 
     try:
-        require_unix_socket_path(interpreter)
+        require_unix_socket_path(proxy_socket)
 
         return replace(
             config,
-            api=replace(config.api, http=replace(config.api.http, proxy_socket=api)),
+            api=replace(config.api, http=replace(config.api.http, proxy_socket=proxy_socket)),
             interpreter=replace(
                 config.interpreter,
                 # repo-check: allow-tuple-generator -- Capture routed endpoint membership and order while retaining the original startup settings; proof=tests/integration/provider_core/normative/test_nmrnet_process.py::test_required_process_routes_reach_every_http_role_without_changing_owner_settings
                 endpoints=tuple(
-                    replace(endpoint, proxy_socket=interpreter)
+                    replace(endpoint, proxy_socket=proxy_socket)
                     for endpoint in config.interpreter.endpoints
                 ),
             ),
-            uploads=replace(config.uploads, http=replace(config.uploads.http, proxy_socket=store)),
+            uploads=replace(config.uploads, http=replace(config.uploads.http, proxy_socket=proxy_socket)),
         )
     except ValueError as cause:
         raise ConfigurationRejected(
-            "foreground routes require valid absolute Unix socket paths.",
+            "the foreground proxy requires a valid absolute Unix socket path.",
             cause=cause
         ) from None
 
@@ -331,7 +333,7 @@ async def run_provider(config, *, prediction, execution_identity, selected_artif
     failures.raise_if_any()
 
 
-def main(arguments=None, *, reporting=None):
+def main(arguments: Sequence[str] | None = None, *, reporting: ReportingSettings | None = None) -> int:
     if reporting is None:
         reporting = reporting_settings(os.environ.get("NMRNET_LOG_LEVEL"))
 
@@ -340,8 +342,7 @@ def main(arguments=None, *, reporting=None):
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--models", type=Path, required=True)
 
-    for role in ("api", "interpreter", "store"):
-        parser.add_argument("--" + role + "-proxy-socket", required=True)
+    parser.add_argument("--proxy-socket", required=True)
 
     parser.add_argument("--check-config", action="store_true")
     options = parser.parse_args(arguments)
@@ -350,9 +351,7 @@ def main(arguments=None, *, reporting=None):
     try:
         config = route_provider_config(
             load_provider_config(options.config),
-            api=options.api_proxy_socket,
-            interpreter=options.interpreter_proxy_socket,
-            store=options.store_proxy_socket,
+            proxy_socket=options.proxy_socket,
         )
 
         # repo-check: allow-tuple-generator -- Keep the admitted keys available if any later startup phase fails; proof=tests/integration/provider_core/adversarial/test_nmrnet_process.py::test_bad_selected_model_identity_refuses_before_native_or_api_work

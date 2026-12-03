@@ -64,7 +64,6 @@ class RuntimeOutputTests(unittest.TestCase):
                 "bind": {"create_host_path": False},
             },
             {"type": "volume", "source": "provider-lifetime", "target": "/attempts"},
-            {"type": "volume", "source": "interpreter-socket", "target": "/interpreter"},
             {"type": "volume", "source": "api-proxy", "target": "/proxy"},
             {
                 "type": "volume",

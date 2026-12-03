@@ -35,14 +35,3 @@ services:
       timeout: 2s
       retries: 3
       start_period: 30s
-  proxy:
-    extends: {service: isolated}
-    image: nmrnet-repro/provider:local
-    entrypoint: [/opt/provider/environment/bin/python, -I, -B, -m, provider_core.provider_proxy]
-    stop_grace_period: 5s
-    healthcheck:
-      test: [CMD, /opt/provider/environment/bin/python, -I, -B, -m, provider_core.process_status, /run/status.json, proxy]
-      interval: 5s
-      timeout: 2s
-      retries: 3
-      start_period: 5s

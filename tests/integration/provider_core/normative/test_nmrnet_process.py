@@ -116,14 +116,12 @@ class ForegroundProcessTests(unittest.IsolatedAsyncioTestCase):
 
             routed = route_provider_config(
                 original,
-                api="/routes/api.sock",
-                interpreter="/routes/model.sock",
-                store="/routes/store.sock"
+                proxy_socket="/routes/shared.sock",
             )
 
             pairs = [
-                (original.api.http, routed.api.http, "/routes/api.sock"),
-                (original.uploads.http, routed.uploads.http, "/routes/store.sock"),
+                (original.api.http, routed.api.http, "/routes/shared.sock"),
+                (original.uploads.http, routed.uploads.http, "/routes/shared.sock"),
             ]
 
             for (old, new, socket_path) in pairs:
@@ -149,16 +147,14 @@ class ForegroundProcessTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 route_provider_config(
                     original,
-                    api="/routes/api.sock",
-                    interpreter="relative.sock",
-                    store="/routes/store.sock"
+                    proxy_socket="relative.sock",
                 )
 
             for (old, new) in zip(original.interpreter.endpoints, routed.interpreter.endpoints, strict=True):
                 self.assertIs(new.spec, old.spec)
                 self.assertIs(new.trust, old.trust)
                 self.assertIsNone(old.proxy_socket)
-                self.assertEqual("/routes/model.sock", new.proxy_socket)
+                self.assertEqual("/routes/shared.sock", new.proxy_socket)
                 self.assertEqual((new.request_bytes, new.response_bytes), (old.request_bytes, old.response_bytes))
 
     async def test_actual_service_waits_for_captured_model_cooldown_before_discovery(self):

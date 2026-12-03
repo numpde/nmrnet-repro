@@ -19,7 +19,7 @@ class ForegroundProcessRefusalTests(unittest.IsolatedAsyncioTestCase):
                     elif route == "relative":
                         fixture.proxy_arguments[1] = "PRIVATE_RELATIVE"
                     else:
-                        fixture.proxy_arguments[3] = "/" + "x" * 107
+                        fixture.proxy_arguments[1] = "/" + "x" * 107
 
                     process = await fixture.start()
                     (stdout, stderr) = await asyncio.wait_for(asyncio.shield(fixture.output), 5)

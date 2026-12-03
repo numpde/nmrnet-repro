@@ -18,7 +18,6 @@ RUNTIME_VOLUMES = frozenset(
         "prediction",
         "reader",
         "smiles",
-        "interpreter-socket",
         "provider-lifetime",
         "api-proxy",
         "api-outbox",
@@ -95,7 +94,6 @@ def _probe_mounts(rendered, role):
 def admit(rendered_path, selected_path, image_facts_path, inputs):
     rendered = json.loads(Path(rendered_path).read_text())
     selected = Path(selected_path).read_text().strip()
-
 
     facts = [json.loads(line) for line in Path(image_facts_path).read_text().splitlines() if line]
 

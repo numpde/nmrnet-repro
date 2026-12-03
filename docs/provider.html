@@ -150,8 +150,8 @@ TLS rules follow the pinned runtime's
 <h2 id="launching-the-provider">Launching the provider</h2>
 <p>The contained foreground entrypoint is <code>python -m nmrnet_provider.process</code> with
 required <code>--config</code> and <code>--models</code> paths, plus
-<code>--api-proxy-socket</code>, <code>--interpreter-proxy-socket</code> and <code>--store-proxy-socket</code>.
-Every foreground HTTP role uses its explicit Unix route; omission or an invalid
+one <code>--proxy-socket</code> path shared by API, interpreter and Upload-store requests.
+Every foreground HTTP role uses that Unix route; omission or an invalid
 socket path refuses startup before retained storage or network acquisition. The selected image admits startup TOML and the released model declaration before
 resource acquisition. Results record hashes of those actual bytes and native
 runtime/model observations. No execution.json or caller image/revision claims
