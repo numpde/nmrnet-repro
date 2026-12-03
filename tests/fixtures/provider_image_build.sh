@@ -26,12 +26,8 @@ container_native() {
         'controller image input capture')
             if [[ $build_case == capture-unconfirmed ]]; then inference_retirement_confirmed=false; fi
             "$@" ;;
-        'controller runtime wheel selection'|'controller input wheel selection')
+        'controller runtime wheel selection')
             local selected_lock=provider-core-install.lock selected_wheel=providerfixture-1.0-py3-none-any.whl
-            if [[ $operation == 'controller input wheel selection' ]]; then
-                selected_lock=nmr-input-install.lock
-                selected_wheel=inputfixture-1.0-py3-none-any.whl
-            fi
             selector=("${@:7}")
             expected_selector=(fixture run --rm --pull never --network none --read-only
                 --user 65532:65532 --cap-drop ALL --security-opt no-new-privileges:true
@@ -67,14 +63,12 @@ PY
 import hashlib, json, pathlib, sys, tarfile
 archive, sources_path, manifest_path, pool = map(pathlib.Path, sys.argv[1:])
 sources = json.loads(sources_path.read_text())
+assert all(not item["destination"].endswith("/nmr-input-install.lock") for item in sources)
 wheels = json.loads(manifest_path.read_text())
-assert len(wheels) == 2
+assert len(wheels) == 1
 assert wheels[0]["directory"] == "wheelhouse/runtime"
 assert wheels[0]["filename"] == "providerfixture-1.0-py3-none-any.whl"
 assert wheels[0]["sha256"] == hashlib.sha256((pool / wheels[0]["filename"]).read_bytes()).hexdigest()
-assert wheels[1]["directory"] == "wheelhouse/input"
-assert wheels[1]["filename"] == "inputfixture-1.0-py3-none-any.whl"
-assert wheels[1]["sha256"] == hashlib.sha256((pool / wheels[1]["filename"]).read_bytes()).hexdigest()
 expected = {item["destination"]: pathlib.Path(item["path"]).read_bytes() for item in sources}
 expected.update({item["directory"] + "/" + item["filename"]: (pool / item["filename"]).read_bytes() for item in wheels})
 with tarfile.open(archive) as stream:

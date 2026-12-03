@@ -16,7 +16,11 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from acquisition_tool.installer.tools.adapters.pip_install import check_environment_command, install_locked_wheels_command
+from acquisition_tool.installer.tools.adapters.pip_install import (
+    check_environment_command,
+    install_locked_wheels_command,
+)
+
 from tools.wheelhouse import requirements, wheel_inputs_from_report
 
 
@@ -43,7 +47,12 @@ def _install_dependencies(python, lock, runtime_wheels):
 
         subprocess.run(
             install_locked_wheels_command(
-                python, lock, runtime_wheels, report, (), constraints=None,
+                python,
+                lock,
+                runtime_wheels,
+                report,
+                (),
+                constraints=None,
             ),
             check=True,
         )
@@ -55,17 +64,13 @@ def _install_dependencies(python, lock, runtime_wheels):
     return identities
 
 
-def _install_runtime(python, source, lock, runtime_wheels, evidence_root):
-    """Keep SDK release provenance separate from the binding's input dependency."""
-    input_lock = source / "requirements/nmr-input-install.lock"
-
-    identities = {
-        "runtime": _install_dependencies(python, lock, runtime_wheels),
-        "input": _install_dependencies(python, input_lock, runtime_wheels),
-    }
-
+def _install_runtime(python, lock, runtime_wheels, evidence_root, input_lock):
+    """Install the selected role's locks and retain their separate provenance."""
+    identities = {"runtime": _install_dependencies(python, lock, runtime_wheels)}
     shutil.copyfile(lock, evidence_root / "provider-core-install.lock")
-    shutil.copyfile(input_lock, evidence_root / "nmr-input-install.lock")
+    if input_lock is not None:
+        identities["input"] = _install_dependencies(python, input_lock, runtime_wheels)
+        shutil.copyfile(input_lock, evidence_root / "nmr-input-install.lock")
     (evidence_root / "dependency-inputs.json").write_text(json.dumps(identities, sort_keys=True) + "\n")
 
 
@@ -94,7 +99,7 @@ def _install_binding(python, source):
         shutil.copyfile(source / "tools" / name, support / name)
 
 
-def install_provider(root, source, install_lock, runtime_wheels):
+def install_provider(root, source, install_lock, runtime_wheels, *, input_lock=None):
     root.mkdir(mode=0o755)
 
     # Existing scientific images extend their interpreter after build-only SDK files are removed.
@@ -102,15 +107,15 @@ def install_provider(root, source, install_lock, runtime_wheels):
 
     python = create_environment(root / "environment")
 
-    _install_runtime(python, source, install_lock, runtime_wheels, root)
+    _install_runtime(python, install_lock, runtime_wheels, root, input_lock)
     _install_binding(python, source)
 
     return python
 
 
-def install_provider_into(python, source, install_lock, runtime_wheels, evidence_root):
+def install_provider_into(python, source, install_lock, runtime_wheels, evidence_root, *, input_lock=None):
     """Keep scientific versions unchanged while adding the pinned core closure."""
-    _install_runtime(python, source, install_lock, runtime_wheels, evidence_root)
+    _install_runtime(python, install_lock, runtime_wheels, evidence_root, input_lock)
     _install_binding(python, source)
 
     return python
@@ -128,15 +133,17 @@ if __name__ == "__main__":
         help="Extend this existing scientific interpreter; otherwise create the controller environment.",
     )
 
+    parser.add_argument("--input-lock", type=Path, help="Install archive-reader dependencies for geometry or mixed consumer tests.")
     options = parser.parse_args()
 
     if options.python is None:
-        install_provider(options.root, options.source, options.install_lock, options.runtime_wheels)
+        install_provider(options.root, options.source, options.install_lock, options.runtime_wheels, input_lock=options.input_lock)
     else:
         install_provider_into(
             options.python,
             options.source,
             options.install_lock,
             options.runtime_wheels,
-            options.root
+            options.root,
+            input_lock=options.input_lock,
         )

@@ -19,8 +19,13 @@ def run_suite(suite, arguments):
     with tempfile.TemporaryDirectory(prefix="consumer-", dir="/runtime") as temporary:
         root = Path(temporary)
         lock = root / "install.lock"
+
         shutil.copyfile("/input/provider-core-install.lock", lock)
-        python = install_provider(root / "provider", Path("/consumer"), lock, Path("/wheelhouse"))
+        python = install_provider(
+            root / "provider", Path("/consumer"), lock, Path("/wheelhouse"),
+            input_lock=Path("/consumer/requirements/nmr-input-install.lock"),
+        )
+
         if suite == "integration":
             command = [
                 str(python),
@@ -33,16 +38,20 @@ def run_suite(suite, arguments):
                 "--pool",
                 "/wheelhouse",
             ]
+
             if arguments:
                 command.extend(["--pattern", *arguments])
         else:
             command = [str(python), "-B", "-m", "unittest", *arguments]
+
         return subprocess.run(command, check=False).returncode
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+
     parser.add_argument("suite", choices=("unit", "integration"))
     parser.add_argument("arguments", nargs=argparse.REMAINDER)
     options = parser.parse_args()
+
     raise SystemExit(run_suite(options.suite, options.arguments))

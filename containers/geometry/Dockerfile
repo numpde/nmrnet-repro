@@ -28,7 +28,7 @@ RUN --mount=type=bind,from=preparation_wheels,source=/wheels,target=/wheels \
     NMR_PROVIDER_TOOLS_IN_CONTAINER=1 python3 -B -m tools.rdkit_environment --root /opt/rdkit \
         --wheels /wheels --lock /opt/rdkit/preparation.lock \
     && NMR_PROVIDER_TOOLS_IN_CONTAINER=1 python3 -B -m tools.provider_environment --root /opt/rdkit --source /opt/build \
-        --python /opt/rdkit/environment/bin/python --install-lock /opt/build/requirements/provider-core-native-install.lock --runtime-wheels /runtime-wheels \
+        --python /opt/rdkit/environment/bin/python --install-lock /opt/build/requirements/provider-core-native-install.lock --input-lock /opt/build/requirements/nmr-input-install.lock --runtime-wheels /runtime-wheels \
     && /opt/rdkit/environment/bin/python -I -B -m nmrnet_provider.worker_main --help \
     && rm -rf /opt/build
 

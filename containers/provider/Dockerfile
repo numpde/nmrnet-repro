@@ -1,13 +1,11 @@
 FROM scratch AS runtime_wheels
 COPY wheelhouse/runtime/ /wheels/
-COPY wheelhouse/input/ /wheels/
 FROM docker.io/library/python:3.14.10-slim-bookworm@sha256:59f6892d5620527923071f2ae8c374f90a9208728b70ff6e72e80d75ae2dc8ff
 
 ENV NMRNET_IN_CONTAINER=1 PROVIDER_CORE_IN_CONTAINER=1 PYTHONDONTWRITEBYTECODE=1
 WORKDIR /opt/build
 COPY tools/container_guard.py tools/artifacts.py tools/wheelhouse.py tools/provider_environment.py tools/baseline_prepare.py tools/container_resources.py ./tools/
 COPY requirements/provider-core-install.lock ./requirements/
-COPY requirements/nmr-input-install.lock ./requirements/
 COPY make/bootstrap/acquisition/acquisition_tool/__init__.py ./acquisition_tool/__init__.py
 COPY make/bootstrap/acquisition/type_requirements.py ./type_requirements.py
 COPY make/bootstrap/acquisition/acquisition_tool/installer/tools/ ./acquisition_tool/installer/tools/

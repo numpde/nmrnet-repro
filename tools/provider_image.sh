@@ -4,7 +4,7 @@
 # Source/context labels identify committed inputs; immutable IDs identify output.
 
 provider_image_inputs=(containers/provider/Dockerfile containers/provider/Dockerfile.dockerignore
-    requirements/provider-core-install.lock requirements/nmr-input-install.lock requirements/wheelhouse-tool-assets.in nmrnet_provider/about/hello.md
+    requirements/provider-core-install.lock requirements/wheelhouse-tool-assets.in nmrnet_provider/about/hello.md
     make/bootstrap/acquisition/acquisition_tool/__init__.py
     make/bootstrap/acquisition/acquisition_tool/installer/requirements/installer-release.json
     make/bootstrap/acquisition/type_requirements.py
@@ -32,7 +32,7 @@ capture_provider_inputs() {
 }
 
 build_provider_image() {
-    build_core_image provider controller runtime:provider-core-install.lock input:nmr-input-install.lock
+    build_core_image provider controller runtime:provider-core-install.lock
     if "$print_command"; then return; fi
     source "$repository_root/tools/operator_guidance.sh"
     local -a acquisition_interface=()

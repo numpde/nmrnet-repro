@@ -349,7 +349,7 @@ class CapturedInputTests(unittest.TestCase):
 
                 self.assertEqual(
                     set(fixture.build_evidence()["wheelhouse_manifest"]),
-                    {selected.name, "nmr_input-0.2.5-py3-none-any.whl", "Uni-Core-" + "a" * 40 + ".tar.gz"},
+                    {selected.name, "Uni-Core-" + "a" * 40 + ".tar.gz"},
                 )
 
                 self.assertTrue(entry.exists() or entry.is_symlink())

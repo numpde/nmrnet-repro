@@ -37,7 +37,7 @@ class ProviderRuntimeTests(unittest.TestCase):
         # rows independently qualify the complete installed distribution set.
         expected_distributions = sorted(
             (package_version[1], package_version[2])
-            for lock_name in ("provider-core-install.lock", "nmr-input-install.lock")
+            for lock_name in ("provider-core-install.lock",)
             for lock_line in (Path("/opt/provider") / lock_name).read_text().splitlines()
             if (package_version := re.fullmatch(r"([A-Za-z0-9_.-]+)==([^\s;]+) \\", lock_line))
         )
@@ -78,7 +78,6 @@ class ProviderRuntimeTests(unittest.TestCase):
 
         for name in (
             "provider_core",
-            "nmr_input",
             "nmrnet_provider.process",
             "nmrnet_provider.config",
             "nmrnet_provider.runtime",
@@ -143,16 +142,9 @@ class ProviderRuntimeTests(unittest.TestCase):
     def test_consumed_dependency_inventory_is_retained_in_the_image(self):
         evidence = json.loads(Path("/opt/provider/dependency-inputs.json").read_bytes())
 
-        self.assertEqual({"runtime", "input"}, set(evidence))
-        input_lock = Path("/opt/provider/nmr-input-install.lock").read_bytes()
-
-        self.assertEqual(hashlib.sha256(input_lock).hexdigest(), evidence["input"]["lock_sha256"])
-        version = importlib.metadata.version("nmr-input")
-
-        self.assertIn(f"nmr-input=={version}", input_lock.decode())
-        (input_digest,) = re.findall(r"--hash=sha256:([0-9a-f]{64})", input_lock.decode())
-
-        self.assertEqual({f"nmr_input-{version}-py3-none-any.whl": input_digest}, evidence["input"]["files"])
+        self.assertEqual({"runtime"}, set(evidence))
+        self.assertFalse(Path("/opt/provider/nmr-input-install.lock").exists())
+        self.assertIsNone(importlib.util.find_spec("nmr_input"))
 
         self.assertEqual(
             evidence["runtime"]["files"],

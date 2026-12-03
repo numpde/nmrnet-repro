@@ -5,7 +5,6 @@
 !containers/provider/Dockerfile.dockerignore
 !requirements/
 !requirements/provider-core-install.lock
-!requirements/nmr-input-install.lock
 !nmrnet_provider/
 !nmrnet_provider/*.py
 !nmrnet_provider/about/
