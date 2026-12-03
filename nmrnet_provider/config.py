@@ -29,14 +29,13 @@ from provider_core.api_config import (
     HttpsSettings,
     api_settings_with_material,
     https_settings,
-    https_trust,
 )
 
 from provider_core.attempt_record import RecoveryScope
-from provider_core.chat import ChatEndpointFactory, ChatEndpointSpec
+from provider_core.chat import ChatEndpointFactory
 from provider_core.delivery_client import DeliveryEndpoint
 from provider_core.ownership import LiveAttemptLimits
-from provider_core.interpreter_settings import read_interpreter_endpoints
+from provider_core.interpreter_settings import capture_interpreter_endpoint, read_interpreter_endpoints
 from provider_core.job_service import JobServicePolicy
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 from provider_core.startup_file import StartupFileRejected
@@ -259,75 +258,13 @@ def _interpreter(table, read_file, digest):
             {"ca_file", "reasoning_effort"},
         )
 
-        endpoint = {
-            **definition,
-            "request_bytes": 65536,
-            "response_bytes": 262144,
-            "retirement_seconds": 5,
-        }
-
-        endpoints.append(_endpoint(endpoint, read_file))
+        endpoints.append(capture_interpreter_endpoint(
+            definition,
+            transport={"request_bytes": 65536, "response_bytes": 262144, "retirement_seconds": 5},
+            read_material=read_file,
+        ))
 
     return InterpreterConfig(tuple(endpoints), table["timeout_seconds"])
-
-
-def _endpoint(table, read_file):
-    _fields(
-        table,
-        {
-            "configuration_id",
-            "url",
-            "model",
-            "key_file",
-            "request_bytes",
-            "response_bytes",
-            "retirement_seconds",
-        },
-        "interpreter endpoint",
-        {"ca_file", "reasoning_effort"},
-    )
-
-    raw = read_file(table["key_file"], maximum_bytes=16384, secret=True)
-
-    try:
-        # Allow one editor-added line ending, not arbitrary whitespace trimming.
-        key = raw.removesuffix(b"\r\n") if raw.endswith(b"\r\n") else raw.removesuffix(b"\n")
-
-        key = key.decode("ascii")
-    except UnicodeError as cause:
-        raise ConfigurationRejected(
-            "interpreter key must be header-safe ASCII with at most one final LF or CRLF.",
-            cause=cause
-        ) from None
-
-    spec = ChatEndpointSpec(
-        configuration_id=table["configuration_id"],
-        model=table["model"],
-        url=table["url"],
-        api_key=key,
-        reasoning_effort=table.get("reasoning_effort"),
-    )
-
-    raw_ca = None
-
-    if "ca_file" in table:
-        raw_ca = read_file(table["ca_file"], maximum_bytes=1048576)
-
-    if (raw_ca is not None) and (type(raw_ca) is not bytes):
-        raise ConfigurationRejected("interpreter CA reader must return bytes.")
-
-    try:
-        trust = https_trust(raw_ca, label="interpreter")
-    except ApiConfigurationRejected as failure:
-        raise ConfigurationRejected(str(failure), cause=failure.cause) from None
-
-    return ChatEndpointFactory(
-        spec=spec,
-        trust=trust,
-        request_bytes=table["request_bytes"],
-        response_bytes=table["response_bytes"],
-        retirement_seconds=table["retirement_seconds"],
-    )
 
 
 def _uploads(table, read_file):

@@ -44,6 +44,10 @@ configured credential, interpreter keys and TLS roots before any HTTP request,
 native operation or network acquisition.
 Run its focused, offline container tests with
 <code>make test/integration/provider-core/config</code>.</p>
+<p>Interpreter keys use the shared SDK startup rules: at most 16 KiB of
+header-safe ASCII, with trailing CR/LF bytes removed. Other whitespace remains
+invalid. Optional CA files are limited to 1 MiB. Key and trust bytes are captured
+once; selecting the later proxy route does not reopen them.</p>
 <p>Write the complete policy, API references and delivery socket settings in
 <code>deployments/&lt;name&gt;/provider.toml</code>. Its Compose overlay grants the
 selected API proxy/outbox volumes, signer file and ordered interpreter directory.
@@ -112,7 +116,7 @@ a final-component symlink. Secrets must belong to the container user and have
 mode <code>0400</code> or <code>0600</code>; configuration and CA files must belong to root or that user,
 with no group or other write permission. Parent mounts remain host-controlled.
 Keys and signing credentials are limited to 16 KiB each; CA files to 1 MiB.
-Interpreter keys allow one final LF or CRLF; other whitespace is rejected.
+Interpreter keys follow the shared SDK rules: trailing CR/LF bytes are removed; other whitespace is rejected.
 The API-issued signing credential must match the intended profile and provider.
 Set API <code>topology</code> explicitly to <code>dev-local</code>, <code>dev</code> or <code>web</code>; it is a different
 vocabulary from credential profiles (<code>dev-local</code>, <code>dev</code>, <code>run</code>). Every API reply

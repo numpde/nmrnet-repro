@@ -14,14 +14,22 @@ from nmrnet_provider.config import ConfigurationRejected, load_provider_config
 
 class ProviderConfigurationBoundaryTests(unittest.TestCase):
     def test_shared_directory_limits_refuse_before_runtime_effects(self):
-        for scenario in ("empty", "five-endpoints", "thirty-three-entries", "oversized-definition", "private-parser-text"):
+        for scenario in (
+            "empty",
+            "five-endpoints",
+            "thirty-three-entries",
+            "oversized-definition",
+            "private-parser-text",
+        ):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as directory:
                 files = ConfigFiles(directory)
+
                 if scenario == "empty":
                     files.endpoint.unlink()
                 elif scenario == "five-endpoints":
                     for index in range(4):
                         path = files.endpoint_directory / f"extra-{index}.toml"
+
                         path.write_bytes(files.endpoint.read_bytes())
                         path.chmod(0o600)
                 elif scenario == "thirty-three-entries":
@@ -31,8 +39,10 @@ class ProviderConfigurationBoundaryTests(unittest.TestCase):
                     files.endpoint.write_bytes(files.endpoint.read_bytes() + b"#" + b"x" * 65536)
                 else:
                     files.endpoint.write_bytes(b'PRIVATE_PARSER_TEXT = "unterminated')
+
                 with self.assertRaises(ConfigurationRejected) as raised:
                     load_provider_config(files.path)
+
                 self.assertNotIn("PRIVATE", str(raised.exception))
                 self.assertNotIn(directory, str(raised.exception))
                 self.assertFalse(files.state.exists())
@@ -307,14 +317,12 @@ class ProviderConfigurationBoundaryTests(unittest.TestCase):
             with self.assertRaises(ConfigurationRejected):
                 load_provider_config(files.path)
 
-    def test_key_text_allows_one_text_file_newline_but_no_extra_whitespace(self):
+    def test_key_text_uses_sdk_line_endings_and_rejects_other_whitespace(self):
         with tempfile.TemporaryDirectory() as directory:
             files = ConfigFiles(directory)
 
             for value in (
                 b" PRIVATE_MODEL_KEY\n",
-                b"PRIVATE_MODEL_KEY\n"
-                b"\n",
                 b"PRIVATE_MODEL_KEY\t",
                 b"\xff"
             ):
@@ -326,12 +334,13 @@ class ProviderConfigurationBoundaryTests(unittest.TestCase):
 
                     self.assertNotIn("PRIVATE_MODEL_KEY", str(caught.exception))
 
-            files.key.write_bytes(b"PRIVATE_MODEL_KEY\r\n")
-
-            self.assertEqual(
-                "PRIVATE_MODEL_KEY",
-                load_provider_config(files.path).interpreter.endpoints[0].spec.api_key
-            )
+            for ending in (b"", b"\n", b"\r\n", b"\r\n\n"):
+                with self.subTest(ending=ending):
+                    files.key.write_bytes(b"PRIVATE_MODEL_KEY" + ending)
+                    self.assertEqual(
+                        "PRIVATE_MODEL_KEY",
+                        load_provider_config(files.path).interpreter.endpoints[0].spec.api_key,
+                    )
 
     def test_ambient_trust_overrides_cannot_change_configured_trust(self):
         with tempfile.TemporaryDirectory() as directory:
