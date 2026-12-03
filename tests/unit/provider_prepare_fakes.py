@@ -15,12 +15,19 @@ class PreparationFixture:
     def __init__(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name) / "repository"
+
         native = self.root / "make/bootstrap/acquisition/tools/inference_native.sh"
+
         native.parent.mkdir(parents=True, exist_ok=True)
         native.write_bytes(Path("make/bootstrap/acquisition/tools/inference_native.sh").read_bytes())
+        shutil.copyfile(
+            Path("make/bootstrap/acquisition/tools/operator.sh"),
+            native.parent / "operator.sh",
+        )
         (self.root / "tools").mkdir(parents=True)
         shutil.copyfile("Makefile", self.root / "Makefile")
         shutil.copyfile("tools/docker_client.sh", self.root / "tools/docker_client.sh")
+
         for name in (
             "provider_prepare.sh",
             "wheelhouse_path.sh",
@@ -28,25 +35,33 @@ class PreparationFixture:
             "operator_guidance.sh",
         ):
             shutil.copyfile(Path("tools") / name, self.root / "tools" / name)
+
         self.journal = self.root / "calls"
         self.environment = os.environ | {"TEST_PREPARE_ROOT": str(self.root), "TEST_PREPARE_JOURNAL": str(self.journal)}
+
         binary = self.root / "bin"
+
         binary.mkdir()
         (binary / "docker").symlink_to(Path(__file__).resolve().parents[1] / "test_docker_context_selection.py")
+
         self.environment.update(
             PATH=str(binary) + ":" + os.environ["PATH"],
             PYTHONPATH=str(Path.cwd()),
             FAKE_LOCAL_ENDPOINT="unix:///var/run/docker.sock",
         )
+
         self.environment["FAKE_CONTEXT_CALLS"] = str(self.root / "context-calls")
+
         (self.root / "tools/image_retirement.sh").write_text(
             'touch "$TEST_PREPARE_ROOT/retirement-called"\n'
             "if [[ ${TEST_WAIT_RETIRE:-0} == 1 ]]; then\n"
             "  trap 'sleep 0.1; printf settled > \"$TEST_PREPARE_ROOT/retirement-settled\"; exit 143' TERM INT\n"
             '  touch "$TEST_PREPARE_ROOT/retirement-ready"\n'
             "  sleep 2\n"
-            'fi\nexit "${TEST_RETIRE_STATUS:-0}"\n'
+            'fi\n'
+            'exit "${TEST_RETIRE_STATUS:-0}"\n'
         )
+
         for owner in ("wheelhouse.sh", "inference_image.sh", "container.sh"):
             (self.root / "tools" / owner).write_text(r"""#!/bin/bash
 set -eu
@@ -86,10 +101,16 @@ report_next_actions 'NEXT_FROM_CHILD'
 
     def run(self, selection):
         return subprocess.run(
-            self.command(selection), env=self.environment, text=True, capture_output=True, timeout=15, check=False
+            self.command(selection),
+            env=self.environment,
+            text=True,
+            capture_output=True,
+            timeout=15,
+            check=False
         )
 
     def calls(self):
         fields = self.journal.read_bytes().split(b"\0")[:-1]
+
         # repo-check: allow-tuple-generator -- Captured commands are fixed positional tuple records compared with tuple literals; proof=tests/unit/normative/test_provider_prepare.py.
         return [tuple(value.decode() for value in fields[index : index + 4]) for index in range(0, len(fields), 4)]

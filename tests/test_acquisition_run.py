@@ -36,6 +36,7 @@ class AcquisitionRunTests(unittest.TestCase):
         owner = self.root / "make/bootstrap/acquisition/acquisition_tool"
 
         owner.mkdir(parents=True)
+        shutil.copyfile(ROOT / "make/bootstrap/acquisition/tools/operator.sh", native.parent / "operator.sh")
         (owner / "source_update.py").write_text("# The SDK tests own verifier mechanics.\n")
 
         (owner / "owner.sh").write_text("""
@@ -94,31 +95,44 @@ acquisition_worker() {
 
     def test_offline_worker_preserves_arguments_and_receipt_without_route_selection(self):
         receipt = self.root / "retired"
+
         self.env.pop("NMRNET_NETWORK_INTERFACE_INPUT")
         result = self.run_worker("--offline", "--retired-receipt", str(receipt), WORKER_STATUS="17")
+
         self.assertEqual(17, result.returncode, msg=result.stderr)
         self.assertEqual("worker data\n", result.stdout)
         self.assertEqual("retired\n", receipt.read_text())
         events = self.events.read_text()
-        self.assertIn("mode:offline\nimage:fixture-image", events)
-        self.assertIn("grants:--read-only\napp:tool --network argument", events)
+
+        self.assertIn("mode:offline\n"
+            "image:fixture-image",
+            events)
+
+        self.assertIn("grants:--read-only\n"
+            "app:tool --network argument",
+            events)
+
         self.assertNotIn("route:", events)
         self.assertNotIn("next", result.stderr)
 
     def test_explicit_execution_identity_reaches_shared_owner_without_becoming_a_raw_grant(self):
         receipt = self.root / "retired"
-        result = self.run_worker(
-            "--offline", "--container-user", "1000:1001", "--retired-receipt", str(receipt)
-        )
+        result = self.run_worker("--offline", "--container-user", "1000:1001", "--retired-receipt", str(receipt))
+
         self.assertEqual(0, result.returncode, msg=result.stderr)
         events = self.events.read_text()
-        self.assertIn("user:1000:1001\nmode:offline", events)
+
+        self.assertIn("user:1000:1001\n"
+            "mode:offline",
+            events)
+
         self.assertIn("grants:--read-only\n", events)
         self.assertNotIn("--user", events)
         self.assertEqual("retired\n", receipt.read_text())
 
     def test_offline_worker_requires_retirement_receipt_before_dispatch(self):
         result = self.run_worker("--offline")
+
         self.assertEqual(2, result.returncode)
         self.assertIn("require an explicit retirement receipt", result.stderr)
         self.assertFalse(self.events.exists())

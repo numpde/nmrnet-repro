@@ -19,13 +19,22 @@ ROOT = Path.cwd()
 class WheelhouseLauncherTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
+
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
+
         native = self.root / "make/bootstrap/acquisition/tools/inference_native.sh"
+
         native.parent.mkdir(parents=True, exist_ok=True)
         native.write_bytes(Path("make/bootstrap/acquisition/tools/inference_native.sh").read_bytes())
+        shutil.copyfile(
+            Path("make/bootstrap/acquisition/tools/operator.sh"),
+            native.parent / "operator.sh",
+        )
+
         for directory in ("tools", "host", "requirements", "state", "pool"):
             (self.root / directory).mkdir()
+
         for name in (
             "wheelhouse.sh",
             "wheelhouse_path.sh",
@@ -34,6 +43,7 @@ class WheelhouseLauncherTests(unittest.TestCase):
             "acquisition_wheelhouse.sh",
         ):
             shutil.copyfile(ROOT / "tools" / name, self.root / "tools" / name)
+
         for name in (
             "inference.lock",
             "preparation.lock",
@@ -48,13 +58,17 @@ class WheelhouseLauncherTests(unittest.TestCase):
             "inference.in",
         ):
             (self.root / "requirements" / name).write_text("fixture\n")
+
         (
             self.root / "tools/docker_client.sh"
         ).write_text("""docker_client_prepare() { NMRNET_DOCKER_CONTEXT_INPUT=fixture; NMRNET_DOCKER_ENDPOINT_INPUT=unix:///fixture.sock; }
 """)
+
         owner = self.root / "make/bootstrap/acquisition/acquisition_tool"
+
         owner.mkdir(parents=True)
         (owner / "source_update.py").write_text("# The SDK tests own verifier mechanics.\n")
+
         (owner / "owner.sh").write_text("""
 acquisition_scope() { shift 5; "$@"; }
 acquisition_set_route() { :; }
@@ -76,8 +90,10 @@ acquisition_worker() {
     printf -v "$result_name" '%s' "$status"
 }
 """)
+
         interface_inputs = {"NMRNET_NETWORK_INTERFACE_INPUT", "NMRNET_NETWORK_INTERFACE_INPUT_ORIGIN"}
-        ambient = {name: value for name, value in os.environ.items() if name not in interface_inputs}
+        ambient = {name: value for (name, value) in os.environ.items() if name not in interface_inputs}
+
         self.env = ambient | {
             "NMRNET_WHEELHOUSE_INPUT": str(self.root / "pool"),
             "NMRNET_WHEELHOUSE_INPUT_ORIGIN": "command line",
@@ -86,8 +102,9 @@ acquisition_worker() {
 
     # silent-defaults: allow-contract -- Omitted profile and statuses select the inference fixture with one successful offline probe; callers select other profiles or probe outcomes explicitly.
     def launch(self, profile="inference", *, statuses=(0,), additions=None):
-        for index, status in enumerate(statuses, 1):
+        for (index, status) in enumerate(statuses, 1):
             (self.root / "state" / f"probe-{index}").write_text(f"{status}\n")
+
         # silent-defaults: allow-contract -- Omitted or empty additions leave the fixture environment unchanged; supplied entries override it for this launch.
         return subprocess.run(
             ["bash", str(self.root / "tools/wheelhouse.sh"), "download", profile],
@@ -101,6 +118,7 @@ acquisition_worker() {
 
     def events(self):
         path = self.root / "state/events"
+
         # silent-defaults: allow-contract -- The fixture appends its event file on worker dispatch; an absent file means no recorded fixture worker call.
         return path.read_text().splitlines() if path.exists() else []
 
@@ -110,6 +128,7 @@ acquisition_worker() {
                 (self.root / "state/count").unlink(missing_ok=True)
                 (self.root / "state/events").unlink(missing_ok=True)
                 result = self.launch(profile)
+
                 self.assertEqual(0, result.returncode, msg=result.stderr)
                 self.assertIn("already available", result.stdout)
                 self.assertEqual(1, len(self.events()))
@@ -118,8 +137,10 @@ acquisition_worker() {
 
     def test_missing_runs_one_acquisition_and_rechecks(self):
         result = self.launch(statuses=(3, 0), additions={"NMRNET_NETWORK_INTERFACE_INPUT": "lo"})
+
         self.assertEqual(0, result.returncode, msg=result.stderr)
         events = self.events()
+
         self.assertEqual(["offline", "online", "offline"], [event.split()[0] for event in events])
 
     def test_preview_shows_context_route_and_session_without_dispatch(self):
@@ -131,6 +152,7 @@ acquisition_worker() {
             text=True,
             check=False,
         )
+
         self.assertEqual(0, result.returncode, msg=result.stderr)
         self.assertIn("fixture (unix:///fixture.sock)", result.stdout)
         self.assertIn("route: lo", result.stdout)
@@ -140,6 +162,7 @@ acquisition_worker() {
 
     def test_missing_after_acquisition_stops_without_retry(self):
         result = self.launch(statuses=(3, 3), additions={"NMRNET_NETWORK_INTERFACE_INPUT": "lo"})
+
         self.assertNotEqual(0, result.returncode)
         self.assertIn("remain missing", result.stderr)
         self.assertEqual(3, len(self.events()))
@@ -150,18 +173,21 @@ acquisition_worker() {
                 (self.root / "state/count").unlink(missing_ok=True)
                 (self.root / "state/events").unlink(missing_ok=True)
                 result = self.launch(statuses=(status,))
+
                 self.assertEqual(status, result.returncode, msg=result.stderr)
                 self.assertEqual(1, len(self.events()))
 
     def test_invalid_explicit_interface_does_not_create_pool(self):
         (self.root / "pool").rmdir()
         result = self.launch(additions={"NMRNET_NETWORK_INTERFACE_INPUT": "not-an-interface"})
+
         self.assertNotEqual(0, result.returncode)
         self.assertFalse((self.root / "pool").exists())
         self.assertEqual([], self.events())
 
     def test_signal_waits_for_probe_owner_and_never_dispatches_acquisition(self):
         (self.root / "state/probe-1").write_text("99\n")
+
         process = subprocess.Popen(
             ["bash", str(self.root / "tools/wheelhouse.sh"), "download", "inference"],
             env=self.env,
@@ -171,13 +197,17 @@ acquisition_worker() {
             text=True,
             start_new_session=True,
         )
+
         try:
             deadline = time.monotonic() + 5
-            while not (self.root / "state/probe-ready").exists() and time.monotonic() < deadline:
+
+            while not (self.root / "state/probe-ready").exists() and (time.monotonic() < deadline):
                 time.sleep(0.01)
+
             self.assertTrue((self.root / "state/probe-ready").exists())
             process.send_signal(signal.SIGTERM)
-            _stdout, stderr = process.communicate(timeout=8)
+            (_stdout, stderr) = process.communicate(timeout=8)
+
             self.assertEqual(143, process.returncode, msg=stderr)
             self.assertTrue((self.root / "state/probe-done").exists())
             self.assertEqual(1, len(self.events()))

@@ -638,24 +638,34 @@ while :; do sleep 0.1; done
             self.assertFalse((runs[0] / "inputs/repository/mapped-owner").exists())
 
     def test_cancellation_after_controller_join_settles_only_confirmed_worker(self):
-        for receipt, suffix in (("retired", ".failed"), ("unconfirmed", ".in-progress")):
+        for (receipt, suffix) in (("retired", ".failed"), ("unconfirmed", ".in-progress")):
             with self.subTest(receipt=receipt), tempfile.TemporaryDirectory() as temporary:
-                checkout, environment = self.checker_checkout(temporary, run_status=0)
+                (checkout, environment) = self.checker_checkout(temporary, run_status=0)
+
                 publish_image(checkout, "checker", "sha256:" + "a" * 64, "unix:///var/run/docker.sock")
                 (checkout / "bin/cmp").symlink_to(Path(__file__).resolve())
                 marker = checkout / "signal-sent"
+
                 environment.update(FAKE_RETIREMENT_TEXT=receipt, RETIREMENT_SIGNAL_MARKER=str(marker))
+
                 result = subprocess.run(
                     ["bash", str(checkout / "tools/container.sh"), "test/repository"],
-                    env=environment, capture_output=True, text=True, timeout=10, check=False,
+                    env=environment,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                    check=False,
                 )
+
                 self.assertEqual(143, result.returncode, msg=result.stderr)
                 self.assertTrue(marker.is_file())
                 runs = list((checkout / "tmp").glob("*_test*"))
+
                 self.assertEqual(1, len(runs))
                 self.assertTrue(runs[0].name.endswith(suffix), msg=str(runs))
                 self.assertEqual(receipt + "\n", (runs[0] / "inputs/acquisition-retired").read_text())
                 self.assertTrue((runs[0] / "inputs/repository/root-entries").is_file())
+
                 if receipt == "retired":
                     self.assertEqual(143, json.loads((runs[0] / "result.json").read_text())["exit_status"])
 
@@ -1061,6 +1071,10 @@ while :; do sleep 0.1; done
                 Path("make/bootstrap/acquisition/tools/inference_native.sh").read_bytes()
             )
 
+            (checkout / "make/bootstrap/acquisition/tools/operator.sh").write_bytes(
+                Path("make/bootstrap/acquisition/tools/operator.sh").read_bytes()
+            )
+
             (checkout / "tools/operator_guidance.sh").write_bytes(Path("tools/operator_guidance.sh").read_bytes())
 
             result = subprocess.run(
@@ -1162,11 +1176,14 @@ while :; do sleep 0.1; done
 if __name__ == "__main__":
     if Path(sys.argv[0]).name == "cmp":
         marker = Path(os.environ["RETIREMENT_SIGNAL_MARKER"])
+
         if any(argument.endswith("/inputs/acquisition-retired") for argument in sys.argv[1:]) and not marker.exists():
             result = subprocess.run(["/usr/bin/cmp", *sys.argv[1:]], close_fds=False, check=False)
+
             marker.write_text("signal after controller join\n")
             os.kill(os.getppid(), signal.SIGTERM)
             raise SystemExit(result.returncode)
+
         os.execv("/usr/bin/cmp", ["cmp", *sys.argv[1:]])
     elif Path(sys.argv[0]).name == "docker":
         from tools.container_guard import require_container

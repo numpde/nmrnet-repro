@@ -53,20 +53,19 @@ and the two local object stores. Original Git configuration and hooks are not
 granted. Test containers use an init process to reap orphaned probe children
 under the existing resource limits.</p>
 <h2 id="acquire-and-prepare">Acquire and prepare</h2>
-<p>Every networked acquisition requires a selected interface. Pass
-<code>NETWORK_INTERFACE=YOUR_INTERFACE</code> on the Make command line for automation,
-or omit it to choose from the host's available interfaces on the controlling
-terminal. The numbered menu has no default, even when only one interface is
-listed. It lists available devices without guessing connectivity or a route;
-hardware/VM adapters appear first, followed by other interfaces. Each entry shows
-its type and kernel link state; virtual links and loopback remain selectable.
-Loopback serves local destinations. An environment-only setting does not select
-the interface. Without a terminal, an omitted value fails before image checks
-or network activity and lists explicit selections to use. HTTP(S)
-connections and IPv4 DNS queries use the selected device through the contained
-proxy. DNS requires a configured non-loopback IPv4 resolver; no unbound system
-resolver fallback is used.
-Offline commands need no interface setting.</p>
+<p>Every networked acquisition requires an explicit route. Pass
+<code>NETWORK_INTERFACE=YOUR_INTERFACE</code> or <code>NETWORK_INTERFACE=system</code>
+on the Make command line for automation, or omit it to use the shared operator
+chooser on the controlling terminal. Enter a listed name or its number; there
+is no default. The choices are <code>system</code> and the host's available
+interfaces, including virtual links and loopback. The list does not infer
+connectivity. An environment-only setting does not select the route. Without a
+terminal, an omitted value fails before image checks or network activity.
+For an interface selection, HTTP(S) connections and IPv4 DNS queries use that
+device through the contained proxy. DNS requires a configured non-loopback IPv4
+resolver; no unbound system resolver fallback is used. The explicit
+<code>system</code> selection uses system routing. Offline commands need no route
+setting.</p>
 <p>Archive downloads report the request/resume phase, then percentage and byte
 counts about every five seconds as data arrives, followed by checksum
 verification. Successful download and extraction messages give the host output
@@ -74,9 +73,7 @@ paths.</p>
 <p>For an interactive wheel acquisition, run <code>make packages/wheelhouse</code>.
 It asks first for <code>WHEELHOUSE</code>, then <code>NETWORK_INTERFACE</code>, before
 inspecting images or acquiring files. The selected interface is passed through
-the preflight and execution owners, so they do not ask again. The menu follows
-<a href="https://github.com/numpde/magnet-deploy/blob/0619d9ffd92a4326758b442c532aa09496161098/scripts/provider-deployment.sh#L905-L923">the sibling interface inventory</a>
-and its <a href="https://github.com/numpde/magnet-deploy/blob/0619d9ffd92a4326758b442c532aa09496161098/scripts/operator-input.sh#L19-L92">controlling-terminal choice owner</a>.
+the preflight and execution owners, so they do not ask again. The released SDK operator owns the same chooser used by the sibling providers.
 The explicit Python-base bootstrap uses Docker daemon routing, as described above.</p>
 <p>Use the checked-in dependency lock:</p>
 <pre><code class="language-sh">make packages/wheelhouse WHEELHOUSE=/absolute/cache/root NETWORK_INTERFACE=YOUR_SETUP_INTERFACE SHARED_RUNTIME_IMAGE=sha256:YOUR_SHARED_IMAGE
