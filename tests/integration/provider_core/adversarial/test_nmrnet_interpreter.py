@@ -18,6 +18,7 @@ from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.interpreter import InspectionUnavailable
 from nmrnet_provider.process_reports import failure_evidence
 from nmrnet_provider.session import PreparationEvidenceFailed
+from provider_core.analysis import AnalysisFailure
 from provider_core.conversation import ConversationFailed
 from provider_core.interpreter import InterpretationFailed, ModelReportedInterpretationProblem
 
@@ -332,7 +333,7 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
                     ports.generator.generate.assert_awaited_once_with(b"CCl", 2)
                     self.assertEqual([], ports.worker.events)
 
-    async def test_unknown_report_issue_invites_correction_without_echoing_untrusted_text(self):
+    async def test_unknown_report_issue_invites_correction_without_echoing_untrusted_text(self) -> None:
         ports = SessionPorts()
 
         async def respond(_headers, raw):
@@ -372,17 +373,31 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
 
             self.addAsyncCleanup(session.retire)
 
-            with self.assertRaises(InterpretationFailed) as caught:
-                await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+            outcome = await session.prepare(
+                ports.acknowledged,
+                ports.instructions,
+                report_condition=unexpected_condition
+            )
 
-            self.assertIs(caught.exception, chooser._conversation.last_failure)
-            self.assertNotIn("PRIVATE_", str(caught.exception))
+            self.assertIsInstance(outcome, AnalysisFailure)
+            self.assertEqual("interpretation_failed", outcome.code.value)
+            interpretation_failure = chooser._conversation.last_failure
+
+            self.assertIsInstance(interpretation_failure, InterpretationFailed)
+            self.assertIn("InterpretationFailed", render(outcome.error))
+            self.assertNotIn("PRIVATE_", outcome.message)
+            self.assertNotIn("PRIVATE_", str(interpretation_failure))
             self.assertIn("PRIVATE_RETAINED_REPORT", owner.interpreter_diagnostics.content.decode())
+
+            self.assertEqual(
+                json.loads(owner.interpreter_diagnostics.content),
+                json.loads(outcome.evidence.content)["interpreter_diagnostics"],
+            )
 
             self.assertTrue(
                 all(
                     isinstance(error, ModelReportedInterpretationProblem)
-                    for (_, error) in caught.exception.failures
+                    for (_, error) in interpretation_failure.failures
                 )
             )
 
@@ -427,7 +442,7 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_model_reports_exhaust_ladder_without_disclosing_private_explanation(
         self,
-    ):
+    ) -> None:
         ports = SessionPorts()
         report = "PRIVATE_SOURCE_EXCERPT " + "x" * 1500
 
@@ -447,18 +462,32 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
 
             self.addAsyncCleanup(session.retire)
 
-            with self.assertRaises(InterpretationFailed) as caught:
-                await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+            outcome = await session.prepare(
+                ports.acknowledged,
+                ports.instructions,
+                report_condition=unexpected_condition
+            )
 
-            self.assertIs(caught.exception, chooser._conversation.last_failure)
-            self.assertNotIn("PRIVATE_SOURCE_EXCERPT", str(caught.exception))
+            self.assertIsInstance(outcome, AnalysisFailure)
+            self.assertEqual("interpretation_failed", outcome.code.value)
+            interpretation_failure = chooser._conversation.last_failure
+
+            self.assertIsInstance(interpretation_failure, InterpretationFailed)
+            self.assertIn("InterpretationFailed", render(outcome.error))
+            self.assertNotIn("PRIVATE_SOURCE_EXCERPT", outcome.message)
+            self.assertNotIn("PRIVATE_SOURCE_EXCERPT", str(interpretation_failure))
             self.assertIn("PRIVATE_SOURCE_EXCERPT", owner.interpreter_diagnostics.content.decode())
-            self.assertEqual(2, len(caught.exception.failures))
+            self.assertEqual(2, len(interpretation_failure.failures))
+
+            self.assertEqual(
+                json.loads(owner.interpreter_diagnostics.content),
+                json.loads(outcome.evidence.content)["interpreter_diagnostics"],
+            )
 
             self.assertTrue(
                 all(
                     isinstance(error, ModelReportedInterpretationProblem)
-                    for (_, error) in caught.exception.failures
+                    for (_, error) in interpretation_failure.failures
                 )
             )
 
@@ -469,7 +498,7 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
             ports.uploads.acquire.assert_not_awaited()
             self.assertTrue(first.retirement_confirmed and unused.retirement_confirmed)
 
-    async def test_expected_reader_rejection_returns_only_its_safe_reason(self):
+    async def test_expected_reader_rejection_returns_only_its_safe_reason(self) -> None:
         ports = SessionPorts()
         failure = InputRejected("Cannot select those records.", diagnostic="PRIVATE reader dump")
         ports.reader.read.side_effect = failure
@@ -506,16 +535,27 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
 
             self.addAsyncCleanup(session.retire)
 
-            with self.assertRaises(InterpretationFailed) as caught:
-                await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+            outcome = await session.prepare(
+                ports.acknowledged,
+                ports.instructions,
+                report_condition=unexpected_condition
+            )
 
-            self.assertIs(caught.exception, chooser._conversation.last_failure)
+            self.assertIsInstance(outcome, AnalysisFailure)
+            self.assertEqual("interpretation_failed", outcome.code.value)
+            interpretation_failure = chooser._conversation.last_failure
+
+            self.assertIsInstance(interpretation_failure, InterpretationFailed)
+            self.assertIn("InterpretationFailed", render(outcome.error))
             private = json.loads(owner.interpreter_diagnostics.content)
+
+            self.assertEqual(private, json.loads(outcome.evidence.content)["interpreter_diagnostics"])
 
             self.assertIn(1, [entry.get("turn_index") for entry in private])
             self.assertIn(str(failure), json.dumps(private))
             self.assertIn("PRIVATE reader dump", json.dumps(private))
-            self.assertNotIn("PRIVATE reader dump", str(caught.exception))
+            self.assertNotIn("PRIVATE reader dump", str(interpretation_failure))
+            self.assertNotIn("PRIVATE reader dump", outcome.message)
             ports.reader.retire.assert_awaited_once()
             self.assertEqual([], ports.worker.events)
 

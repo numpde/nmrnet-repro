@@ -35,6 +35,7 @@ from nmrnet_provider.prepared_input import (
 from nmrnet_provider.upload_archive import inspect_upload, select_member
 from nmrnet_provider.xyz import prepare_xyz
 from provider_core.chat_errors import ChatFailed
+from provider_core.analysis import AnalysisFailure
 from provider_core.interpreter import InterpretationFailed, ModelReportedInterpretationProblem
 from provider_core.uploads import VerifiedUpload
 from provider_core.validation.upstream.nmr.v1.upload_response import UploadMember, UploadSet
@@ -268,7 +269,7 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn(b"PRIVATE REPORT", outcome.result.content)
             self.assertTrue(all(endpoint.retirement_confirmed for endpoint in endpoints))
 
-    async def test_model_report_followed_by_unavailable_endpoint_keeps_operational_failure(self):
+    async def test_model_report_followed_by_unavailable_endpoint_retains_original_failures(self) -> None:
         ports = SessionPorts()
 
         async def first_reply(_headers, _raw):
@@ -289,12 +290,25 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
 
             self.addAsyncCleanup(session.retire)
 
-            with self.assertRaises(InterpretationFailed) as caught:
-                await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+            outcome = await session.prepare(
+                ports.acknowledged,
+                ports.instructions,
+                report_condition=unexpected_condition
+            )
 
-            failure = caught.exception
+            self.assertIsInstance(outcome, AnalysisFailure)
+            self.assertEqual("interpretation_failed", outcome.code.value)
+            failure = chooser._conversation.last_failure
 
-            self.assertIs(failure, chooser._conversation.last_failure)
+            self.assertIsInstance(failure, InterpretationFailed)
+            self.assertIn("InterpretationFailed", render(outcome.error))
+
+            self.assertEqual(
+                json.loads(owner.interpreter_diagnostics.content),
+                json.loads(outcome.evidence.content)["interpreter_diagnostics"],
+            )
+
+            self.assertNotIn("PRIVATE REPORT", outcome.message)
             handoff = next(error for (visit, error) in failure.failures if visit == 1)
 
             self.assertIs(type(handoff), ModelReportedInterpretationProblem)
