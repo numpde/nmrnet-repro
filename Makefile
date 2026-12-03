@@ -440,7 +440,7 @@ provider/prepare:
 up down config status logs:
 	@source make/bootstrap/acquisition/tools/operator.sh "$$(pwd -P)"; \
 	deployment=$$(choose DEPLOYMENT '$(notdir $(patsubst %/,%,$(wildcard deployments/*/)))'); \
-	select_docker; python3 -B make/runtime.py "$@" --host "$$docker_host" --deployment "$$deployment"
+	select_docker; python3 -B -m make.runtime "$@" --host "$$docker_host" --deployment "$$deployment"
 
 build:
 	@source make/bootstrap/acquisition/tools/operator.sh "$$(pwd -P)"; \
