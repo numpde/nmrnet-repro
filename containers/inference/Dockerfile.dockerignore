@@ -8,6 +8,7 @@
 !make/bootstrap/
 !make/bootstrap/acquisition/
 !make/bootstrap/acquisition/type_requirements.py
+!make/bootstrap/acquisition/acquisition_tool/__init__.py
 !make/bootstrap/acquisition/acquisition_tool/
 !make/bootstrap/acquisition/acquisition_tool/installer/
 !make/bootstrap/acquisition/acquisition_tool/installer/requirements/

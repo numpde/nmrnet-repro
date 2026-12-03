@@ -3,6 +3,7 @@ artifacts/nmrnet-source.sha256
 containers/inference/Dockerfile
 containers/inference/Dockerfile.dockerignore
 host/git_stream_sources.py
+make/bootstrap/acquisition/acquisition_tool/__init__.py
 make/bootstrap/acquisition/acquisition_tool/installer/requirements/installer-release.json
 make/bootstrap/acquisition/acquisition_tool/installer/tools/adapters/__init__.py
 make/bootstrap/acquisition/acquisition_tool/installer/tools/adapters/pip_install.py

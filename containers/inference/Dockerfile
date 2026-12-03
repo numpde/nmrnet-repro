@@ -13,13 +13,13 @@ ENV NMRNET_IN_CONTAINER=1 \
     MKL_NUM_THREADS=2
 
 WORKDIR /opt/build
-COPY make/bootstrap/acquisition/type_requirements.py /opt/installer-build/type_requirements.py
-COPY make/bootstrap/acquisition/acquisition_tool/installer/tools/ /opt/installer-build/tools/
+COPY make/bootstrap/acquisition/type_requirements.py ./type_requirements.py
+COPY make/bootstrap/acquisition/acquisition_tool/__init__.py ./acquisition_tool/__init__.py
+COPY make/bootstrap/acquisition/acquisition_tool/installer/tools/ ./acquisition_tool/installer/tools/
 COPY make/bootstrap/acquisition/acquisition_tool/installer/requirements/installer-release.json /opt/provider-tools/installer/release.json
 COPY make/bootstrap/acquisition/acquisition_tool/installer/wheels/ /opt/provider-tools/installer/wheels/
-RUN cd /opt/installer-build \
-    && NMR_PROVIDER_TOOLS_IN_CONTAINER=1 python3 -B -m tools.installer --record /opt/provider-tools/installer/release.json --pool /opt/provider-tools/installer/wheels \
-    && rm -rf /opt/installer-build
+RUN NMR_PROVIDER_TOOLS_IN_CONTAINER=1 python3 -B -m acquisition_tool.installer.tools.installer \
+    --record /opt/provider-tools/installer/release.json --pool /opt/provider-tools/installer/wheels
 COPY tools/container_guard.py tools/artifacts.py tools/wheelhouse.py tools/build_unicore.py ./tools/
 COPY requirements/inference.lock requirements/unicore-source.json /opt/inference/
 RUN --mount=type=bind,from=science_inputs,source=/wheels,target=/wheelhouse \
