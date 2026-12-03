@@ -159,7 +159,7 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         self.acknowledged = acknowledge_start(self.pending, admission())
         self.instructions = verify_job_input(response(RAW), feed=facts(RAW))
 
-    def make_session(self, preparation=None, *, reporting=None):
+    def make_session(self, preparation=None, *, reporting=None, diagnostic_secrets=()):
         if preparation is None:
             preparation = CoordinateJsonPreparation()
 
@@ -171,6 +171,7 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
             selected_artifacts=self.worker.artifacts,
             new_input_preparation=self.new_input_preparation,
             reporting=reporting,
+            diagnostic_secrets=diagnostic_secrets,
         )
 
     async def test_session_reuses_started_prediction_without_loading_heads_during_preparation(self):
@@ -259,12 +260,19 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([], self.worker.events)
 
     async def test_retirement_during_input_preparation_prevents_scientific_dispatch(self):
-        await self.assert_late_input_blocked(rejected=False)
+        await self.assert_late_input_blocked(rejection=None)
 
     async def test_input_rejection_after_retirement_cannot_become_a_job_outcome(self):
-        await self.assert_late_input_blocked(rejected=True)
+        await self.assert_late_input_blocked(
+            rejection=InputRejected("Cannot read selected record: its atom count is missing.")
+        )
 
-    async def assert_late_input_blocked(self, *, rejected):
+    async def test_interpreter_refusal_after_retirement_cannot_become_a_job_outcome(self):
+        for rejection in (InterpretationInputRejected("PRIVATE CONTEXT LIMIT"), InterpretationFailed((), ())):
+            with self.subTest(rejection=type(rejection).__name__):
+                await self.assert_late_input_blocked(rejection=rejection)
+
+    async def assert_late_input_blocked(self, *, rejection):
         (entered, release) = (asyncio.Event(), asyncio.Event())
 
         async def prepare(_instructions, *, require_execution):
@@ -272,8 +280,8 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
             entered.set()
             await release.wait()
 
-            if rejected:
-                raise InputRejected("Cannot read selected record: its atom count is missing.")
+            if rejection is not None:
+                raise rejection
 
             return PreparedJobInput((prepare_json(RAW),), "xyz")
 
@@ -636,15 +644,38 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(failures=failures):
                 failure = InterpretationFailed(failures, corrections)
                 preparation = AsyncMock()
-                diagnostics = b'{"private": "PRIVATE EVIDENCE"}'
+
+                diagnostics = InterpreterEvidence(
+                    b'{"private": "PRIVATE EVIDENCE"}',
+                    (DiagnosticSnapshot.from_message("Interpreter correction retained."),),
+                )
+
                 preparation.interpreter_diagnostics = diagnostics
                 preparation.prepare.side_effect = failure
-                session = self.make_session(preparation)
 
-                with self.assertRaises(InterpretationFailed) as caught:
-                    await session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
+                reporting = ReportingSettings.from_config(
+                    {"logging": {"level": "WARNING"}, "diagnostics": {"job": ["public"]}}
+                )
 
-                self.assertIs(caught.exception, failure)
+                session = self.make_session(preparation, reporting=reporting)
+
+                outcome = await session.prepare(
+                    self.acknowledged,
+                    self.instructions,
+                    report_condition=unexpected_condition
+                )
+
+                self.assertIsInstance(outcome, AnalysisFailure)
+                self.assertEqual("interpretation_failed", outcome.code.value)
+                self.assertIs(outcome.reporting, reporting)
+
+                self.assertEqual(
+                    json.loads(diagnostics.content),
+                    json.loads(outcome.evidence.content)["interpreter_diagnostics"]
+                )
+
+                self.assertIn("InterpretationFailed", render(outcome.error))
+                self.assertNotIn("PRIVATE MOLECULE", outcome.message)
                 self.assertIs(failure.failures, failures)
                 self.assertIs(failure.correction_failures, corrections)
                 self.assertIs(handoff.__cause__, report)
@@ -660,13 +691,111 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
                 preparation.retire.assert_awaited_once_with()
                 self.assertFalse(self.host.confirmed)
 
+    async def test_plain_interpreter_input_refusal_is_terminal_before_prediction(self):
+        failure = InterpretationInputRejected("PRIVATE CONTEXT LIMIT")
+        preparation = AsyncMock()
+        history = InterpreterEvidence(b'{"event":"input_refused"}', ())
+        preparation.interpreter_diagnostics = history
+        preparation.prepare.side_effect = failure
+
+        reporting = ReportingSettings.from_config(
+            {
+                "logging": {"level": "WARNING"},
+                "diagnostics": {"job": ["public", "input"]},
+            }
+        )
+
+        session = self.make_session(preparation, reporting=reporting)
+        outcome = await session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
+
+        self.assertIsInstance(outcome, AnalysisFailure)
+        self.assertEqual("interpretation_failed", outcome.code.value)
+        self.assertIs(outcome.reporting, reporting)
+        self.assertEqual(json.loads(history.content), json.loads(outcome.evidence.content)["interpreter_diagnostics"])
+        self.assertNotIn("PRIVATE CONTEXT LIMIT", outcome.message)
+        bound = AttemptDiagnostic(self.acknowledged, outcome.error, reporting=reporting)
+
+        self.assertNotIn("PRIVATE CONTEXT LIMIT", bound.job_text(self.acknowledged, outcome_summary=outcome.message))
+        self.assertNotIn("PRIVATE CONTEXT LIMIT", json.dumps(bound.job_diagnostic(self.acknowledged)))
+        self.assertIn("InterpretationInputRejected", render(outcome.error))
+        self.assertEqual([], self.worker.events)
+
+        with self.assertRaises(ValueError):
+            await session.execute(object(), report_condition=unexpected_condition)
+
+        with self.assertRaises(ValueError):
+            await session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
+
+        await session.retire()
+        preparation.retire.assert_awaited_once_with()
+        self.assertFalse(self.host.confirmed)
+        self.allocate_prediction.assert_awaited_once_with()
+
+    async def test_cancelled_or_grouped_interpreter_failure_stays_operational(self):
+        failures = (
+            asyncio.CancelledError(),
+            ExceptionGroup(
+                "Independent preparation failures",
+                [
+                    InterpretationFailed((), ()),
+                    RuntimeError("PRIVATE OPERATIONAL FAILURE"),
+                ],
+            ),
+        )
+
+        for failure in failures:
+            with self.subTest(failure=type(failure).__name__):
+                preparation = AsyncMock()
+                history = InterpreterEvidence(b'{"event":"interrupted"}', ())
+                preparation.interpreter_diagnostics = history
+                preparation.prepare.side_effect = failure
+                session = self.make_session(preparation)
+
+                with self.assertRaises(type(failure)) as caught:
+                    await session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
+
+                self.assertIs(caught.exception, failure)
+                self.assertIs(preparation.interpreter_diagnostics, history)
+                self.assertEqual([], self.worker.events)
+                await session.retire()
+                preparation.retire.assert_awaited_once_with()
+                self.assertFalse(self.host.confirmed)
+
+        self.allocate_prediction.assert_awaited_once_with()
+
+    async def test_interpreter_refusal_evidence_failure_preserves_original_observations(self):
+        diagnostic = DiagnosticSnapshot.from_message("Retained interpreter failure.")
+
+        for content in (b'{', json.dumps({"private": "x" * MAX_EVIDENCE_BYTES}).encode()):
+            with self.subTest(content_bytes=len(content)):
+                failure = InterpretationFailed((), ())
+                history = InterpreterEvidence(content, (diagnostic,))
+                preparation = AsyncMock()
+                preparation.interpreter_diagnostics = history
+                preparation.prepare.side_effect = failure
+                session = self.make_session(preparation)
+
+                with self.assertRaises(PreparationEvidenceFailed) as caught:
+                    await session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
+
+                self.assertIs(caught.exception.preparation_failure, failure)
+                self.assertEqual(caught.exception.interpreter_diagnostics, history.diagnostics)
+                self.assertIsNotNone(caught.exception.__cause__)
+                self.assertIs(preparation.interpreter_diagnostics, history)
+
+                if content != b'{':
+                    self.assertEqual(json.loads(content), caught.exception.document["interpreter_diagnostics"])
+
+                self.assertEqual([], self.worker.events)
+                await session.retire()
+                preparation.retire.assert_awaited_once_with()
+
     async def test_operational_input_failures_propagate_original_objects_and_cause(self):
         cause = TimeoutError("PRIVATE SOURCE FAILURE")
         inspection = InspectionUnavailable()
         inspection.__cause__ = cause
 
         failures = (
-            InterpretationInputRejected("PRIVATE CONTEXT LIMIT"),
             inspection,
             InputWorkerCallLimit(maximum_calls=2, calls_started=2),
             InputSelectionTimeLimit(5, cause=cause),
@@ -699,9 +828,9 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(self.host.confirmed)
 
         self.assertIs(inspection.__cause__, cause)
-        self.assertIs(failures[3].cause, cause)
-        self.assertEqual((2, 2), (failures[2].maximum_calls, failures[2].calls_started))
-        self.assertEqual(5, failures[3].seconds)
+        self.assertIs(failures[2].cause, cause)
+        self.assertEqual((2, 2), (failures[1].maximum_calls, failures[1].calls_started))
+        self.assertEqual(5, failures[2].seconds)
 
     async def test_oversized_reader_diagnostic_is_kept_whole_when_evidence_admission_fails(self):
         rejection = InputRejected("Cannot read selected record: missing atoms.", diagnostic="private" * 40000)

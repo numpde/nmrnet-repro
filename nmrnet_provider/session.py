@@ -38,6 +38,7 @@ from provider_core.contribution_errors import ErrorCode
 from provider_core.execution import ExecutionStopped
 from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.diagnostics import operator_redactor
+from provider_core.interpreter import InterpretationFailed, InterpretationInputRejected
 from provider_core.validation.upstream.nmr.v1.job_input import VerifiedJobInput
 
 
@@ -93,6 +94,7 @@ class _Phase(Enum):
 
 class FailureCode(ErrorCode):
     INVALID_INPUT = auto()
+    INTERPRETATION_FAILED = auto()
     RESULT_SIZE_LIMIT = auto()
 
 
@@ -260,6 +262,8 @@ class NMRNetSession:
         # silent-defaults: allow-exception-outcome -- Route invalid user input through _failed_preparation; evidence failures still propagate.
         except InputRejected as cause:
             return self._failed_preparation(cause, instructions)
+        except (InterpretationFailed, InterpretationInputRejected) as cause:
+            return self._failed_preparation(cause, instructions)
 
         if self._phase is not _Phase.PREPARING:
             raise ValueError("Input preparation finished after retirement began; scientific dispatch is blocked.")
@@ -342,6 +346,13 @@ class NMRNetSession:
             if isinstance(cause, ResultCapacityExceeded):
                 code = FailureCode.RESULT_SIZE_LIMIT
                 message = "The requested result may exceed the publication size limit. Prediction did not run; reduce the requested input or output detail."
+            elif isinstance(cause, (InterpretationFailed, InterpretationInputRejected)):
+                code = FailureCode.INTERPRETATION_FAILED
+
+                message = (
+                    "NMRNet could not establish executable molecular input through interpretation. "
+                    "Prediction did not run. This does not establish that the scientific input is invalid."
+                )
             else:
                 code = FailureCode.INVALID_INPUT
 
@@ -364,17 +375,23 @@ class NMRNetSession:
                 interpreter_diagnostics=() if interpreter_evidence is None else interpreter_evidence.diagnostics,
             ) from evidence_failure
 
-        input_reason = Sensitive(str(cause), Sensitivity.INPUT)
         source_fingerprint = Sensitive(instructions.identity.input_fingerprint, Sensitivity.INPUT)
 
-        native_diagnostic = Sensitive(
-            Sensitive(cause.diagnostic if isinstance(cause, InputRejected) else None, Sensitivity.INPUT),
-            Sensitivity.EXTERNAL,
-        )
+        if isinstance(cause, (InterpretationFailed, InterpretationInputRejected)):
+            failure = DiagnosticError(
+                t"Input interpretation did not establish executable molecular input; {source_fingerprint=}"
+            )
+        else:
+            input_reason = Sensitive(str(cause), Sensitivity.INPUT)
 
-        failure = DiagnosticError(
-            t"Input preparation failed: {input_reason=}; {source_fingerprint=}; {native_diagnostic=}"
-        )
+            native_diagnostic = Sensitive(
+                Sensitive(cause.diagnostic if isinstance(cause, InputRejected) else None, Sensitivity.INPUT),
+                Sensitivity.EXTERNAL,
+            )
+
+            failure = DiagnosticError(
+                t"Input preparation failed: {input_reason=}; {source_fingerprint=}; {native_diagnostic=}"
+            )
 
         failure.__cause__ = cause
 
