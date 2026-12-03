@@ -19,6 +19,7 @@ from provider_core.result_verbosity import ResultVerbosity
 # NMRNet owns this default presentation precision for omitted output settings.
 # repo-check: allow-module-constant
 DEFAULT_SHIFT_SIGNIFICANT_DIGITS = 4
+
 # repo-check: allow-module-constant
 (MIN_SHIFT_SIGNIFICANT_DIGITS, MAX_SHIFT_SIGNIFICANT_DIGITS) = (1, 10)
 
@@ -51,7 +52,7 @@ class OutputSettings:
         settings = {**defaults, **settings_json}
 
         if unknown := settings.keys() - defaults.keys():
-            log.warning("Ignoring unknown output settings: %s", unknown)
+            log.warning("Ignoring unknown output settings.")
 
             for name in unknown:
                 del settings[name]
