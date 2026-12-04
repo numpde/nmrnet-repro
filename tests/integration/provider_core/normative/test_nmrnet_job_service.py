@@ -26,6 +26,7 @@ from tests.integration.nmrnet.prediction_process_worker import open_fixture_pred
 from tests.integration.nmrnet.session_ports import CoordinateJsonPreparation
 
 from nmrnet_provider.session import NMRNetSession
+from nmrnet_provider.input_preparation import PreparationRetirementFailed
 from nmrnet_provider.interpreter import InterpreterEvidence
 from nmrnet_provider.process import hello_retry_policy
 from provider_core.api import ProviderAPI
@@ -159,6 +160,12 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_declared_interpreter_refusal_keeps_model_for_the_following_job(self):
         await self.run_two_jobs(first_refusal=InterpretationInputRejected("PRIVATE_REFUSAL_CREDENTIAL"))
+
+    async def test_known_refusal_after_failed_cleanup_is_durable_before_the_following_job(self) -> None:
+        await self.run_two_jobs(first_refusal=PreparationRetirementFailed(
+            (("interpreter_retirement", OSError("Unconfirmed input cleanup")),),
+            operation_failure=InterpretationInputRejected("PRIVATE_REFUSAL_CREDENTIAL"),
+        ))
 
     async def run_two_jobs(self, *, first_refusal):
         with tempfile.TemporaryDirectory() as temporary:

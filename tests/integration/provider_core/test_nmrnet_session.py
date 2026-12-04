@@ -28,7 +28,7 @@ from tests.integration.nmrnet.retirement_ports import retire_worker_channel
 from tests.integration.nmrnet.session_ports import CoordinateJsonPreparation, RecordingPredictionCall
 
 from nmrnet_provider.input_geometry import InputRejected, prepare_json
-from nmrnet_provider.input_preparation import InputSelectionTimeLimit, InputWorkerCallLimit
+from nmrnet_provider.input_preparation import InputSelectionTimeLimit, InputWorkerCallLimit, PreparationRetirementFailed
 
 from nmrnet_provider.interpreter import (
     InterpreterEvidence,
@@ -731,6 +731,36 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.host.confirmed)
         self.allocate_prediction.assert_awaited_once_with()
 
+    async def test_known_input_refusal_survives_failed_cleanup_and_same_owner_retirement_retry(self) -> None:
+        for refusal, code in (
+            (InputRejected("No usable geometry was selected."), "invalid_input"),
+            (InterpretationInputRejected("The input exceeds the interpreter budget."), "interpretation_failed"),
+            (InterpretationFailed((), ()), "interpretation_failed"),
+        ):
+            with self.subTest(refusal=type(refusal).__name__):
+                cleanup = OSError("Input cleanup is not yet confirmed")
+                preparation = AsyncMock()
+                preparation.interpreter_diagnostics = InterpreterEvidence(b'{"event":"input_refused"}', ())
+                preparation.prepare.side_effect = PreparationRetirementFailed(
+                    (("interpreter_retirement", cleanup),), operation_failure=refusal,
+                )
+                preparation.retire.side_effect = [cleanup, None]
+                session = self.make_session(preparation)
+                outcome = await session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
+
+                self.assertIsInstance(outcome, AnalysisFailure)
+                self.assertEqual(code, outcome.code.value)
+                self.assertIn(type(refusal).__name__, render(outcome.error))
+                self.assertEqual([], self.worker.events)
+
+                with self.assertRaises(SessionRetirementFailed) as caught:
+                    await session.retire()
+
+                self.assertEqual((("input_retirement", cleanup),), caught.exception.failures)
+                await session.retire()
+                self.assertEqual(2, preparation.retire.await_count)
+                preparation.prepare.assert_awaited_once()
+
     async def test_cancelled_or_grouped_interpreter_failure_stays_operational(self):
         failures = (
             asyncio.CancelledError(),
@@ -740,6 +770,18 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
                     InterpretationFailed((), ()),
                     RuntimeError("PRIVATE OPERATIONAL FAILURE"),
                 ],
+            ),
+            *(
+                PreparationRetirementFailed(
+                    (("input_retirement", OSError("Unconfirmed cleanup")),), operation_failure=operation_failure,
+                )
+                for operation_failure in (
+                    None,
+                    asyncio.CancelledError(),
+                    InputWorkerCallLimit(maximum_calls=1, calls_started=1),
+                    RuntimeError("Unclassified operation failure"),
+                    ExceptionGroup("Independent failures", [InterpretationFailed((), ()), RuntimeError("Unknown effect")]),
+                )
             ),
         )
 

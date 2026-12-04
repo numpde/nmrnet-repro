@@ -22,6 +22,7 @@ from nmr_diagnostics import DiagnosticError, Sensitive, Sensitivity, snapshot
 
 from nmrnet_inference.prediction_contribution import PredictionBatch
 from nmrnet_provider.input_geometry import InputRejected
+from nmrnet_provider.input_preparation import PreparationRetirementFailed
 from nmrnet_provider.interpreter import InterpreterEvidence
 from nmrnet_provider.prepared_input import GeneratedJobInput, PreparedJobInput
 from nmrnet_provider.result import ResultCapacityExceeded, ResultPlan
@@ -236,7 +237,9 @@ class NMRNetSession:
         self._diagnostic_secrets = diagnostic_secrets
         self._redact = operator_redactor(secrets=diagnostic_secrets)
 
-    async def prepare(self, acknowledged, instructions, *, report_condition):
+    async def prepare(self, acknowledged, instructions, *, report_condition) -> PreparedAnalysis | AnalysisFailure:
+        """Select known input outcomes while the SDK retains their cleanup owner."""
+
         if self._phase is not _Phase.NEW:
             raise ValueError("Scientific session already accepted preparation or retirement; create a new session.")
 
@@ -264,6 +267,13 @@ class NMRNetSession:
             return self._failed_preparation(cause, instructions)
         except (InterpretationFailed, InterpretationInputRejected) as cause:
             return self._failed_preparation(cause, instructions)
+        except PreparationRetirementFailed as failure:
+            # This owner records the operation and cleanup failures separately.
+            # Classify only its known refusal; Session.retire retries its resources.
+            if isinstance(failure.operation_failure, (InputRejected, InterpretationFailed, InterpretationInputRejected)):
+                return self._failed_preparation(failure.operation_failure, instructions)
+
+            raise
 
         if self._phase is not _Phase.PREPARING:
             raise ValueError("Input preparation finished after retirement began; scientific dispatch is blocked.")
