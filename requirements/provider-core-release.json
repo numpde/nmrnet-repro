@@ -7,7 +7,7 @@
   "acquisition_source_files": {
     "acquisition-manifest.json": {
       "mode": 420,
-      "sha256": "af69b42a587bd16957c3652481164d6a87969a798e3b59f9a6ebd971999b5c9b",
+      "sha256": "902478f02f6c4d8858732be006a998a5420c7b3a16b3d4cfea96fc084d05368f",
       "size": 23876
     },
     "acquisition_tool/__init__.py": {
@@ -722,13 +722,13 @@
     }
   },
   "files": {
-    "acquisition-owner-0.15.1.tar.gz": "d4f683568c228ca734e60a2f7b65dd8b71b707159ecc63e1a140f19b1f8a993d",
-    "provider_core-0.15.1-install.lock": "cd2ab3c3fba4212ed5825048b0757aa950ea9a012855cd36fa59cf11c736a860",
-    "provider_core-0.15.1-native-install.lock": "c112e84781fce2baa74b909845752a8ebc1ab18bb431f51003da52186b71dc33",
-    "provider_core-0.15.1-py3-none-any.whl": "f0a61147ab22e9760eb52f30e4742446ba89f74f972c03fd9db584ad3accad70",
-    "provider_core-0.15.1-py3-none-any.whl.metadata": "3f8ab75360544dc757f689c63999626fca63d889036f87f0133fdc795e002a67",
-    "provider_core-0.15.1-simple.html": "e5253492b75591c56c755a7e7cbbaf1abc88b1e10212b047952d7c4ba01263b6",
-    "provider_core-0.15.1.tar.gz": "7ee11b29dcdce3cd1b84aae2f3dbbaf2968c6a3ed3e2515bb433556c5e390899"
+    "acquisition-owner-0.15.3.tar.gz": "1af57575b294af1618a2bacd8bfc48295ff1d25126040ada8244eb148be5dc14",
+    "provider_core-0.15.3-install.lock": "d80695eafcf6f9aab4c1a433f693e807dc23063226dc91206fcdf4c683c2b7cf",
+    "provider_core-0.15.3-native-install.lock": "b290c3347908e1aaa2dc262f1a89a254d734ce6173b39d929cf7c6f3bff55dfe",
+    "provider_core-0.15.3-py3-none-any.whl": "eebd5f876065468abb7a795be152ff2c918beeac88466182fae4136fa3564002",
+    "provider_core-0.15.3-py3-none-any.whl.metadata": "1ced22df81be607718f479915866b028243ced50a3f8c2fc49acc028f398c3c0",
+    "provider_core-0.15.3-simple.html": "c25b37abe12faef0a3221725b30a980273418214515b946eaf35e2ca1ee3754b",
+    "provider_core-0.15.3.tar.gz": "b6802d8f4799a5a94dc8b61887b8c274341c7817ffb1021a15a9c8949083bcea"
   },
   "source_files": {
     "MANIFEST.in": {
@@ -743,7 +743,7 @@
     },
     "pyproject.toml": {
       "mode": 420,
-      "sha256": "3ad5b5c4be96044feb3e32557c4233347c74e3fe9a5955a07e1d0417f817a551",
+      "sha256": "d240ba7eff1147945148ff59c41dfab6dc3fa2df3925cf4ba8338184e4e5539a",
       "size": 938
     },
     "src/provider_core/__init__.py": {
@@ -878,8 +878,8 @@
     },
     "src/provider_core/analysis.py": {
       "mode": 420,
-      "sha256": "3bf021812ce50dc38070779bbeaf1a56fcbaf5a290b9a385c313857850240154",
-      "size": 11231
+      "sha256": "d97be7f5f38b93fb3be5134435b81c39aa19dc01cb5c02506e8ab7b14f2f94f8",
+      "size": 12221
     },
     "src/provider_core/analysis_calls.py": {
       "mode": 420,
@@ -1068,8 +1068,8 @@
     },
     "src/provider_core/diagnostic_reporting.py": {
       "mode": 420,
-      "sha256": "7804e1ae96d53051b2cbe135a185ae0ec2862595ccb8a1395b89b47825c7073b",
-      "size": 23309
+      "sha256": "55f8b75312e6de60276f633f5b80627f02699410a76b2c044a7a71acecfba808",
+      "size": 29096
     },
     "src/provider_core/diagnostic_text.py": {
       "mode": 420,
@@ -1088,8 +1088,8 @@
     },
     "src/provider_core/execution.py": {
       "mode": 420,
-      "sha256": "751a019cb0580afebde008fc8dd0c91f7abac535564b8fc1df54906e25251f9e",
-      "size": 71764
+      "sha256": "21f7a521a6bfad4b794cd8c3f4e55436e8c2bb53c2bb5ea302255732bece69a6",
+      "size": 71856
     },
     "src/provider_core/execution_setup.py": {
       "mode": 420,
@@ -1453,8 +1453,8 @@
     },
     "src/provider_core/validation/upstream/nmr/v1/failure_diagnostic.py": {
       "mode": 420,
-      "sha256": "f18dcc75af9fec1b889193622599159fca8c7b3f05cebbe9e811ccd9fc84155b",
-      "size": 4180
+      "sha256": "bc5e3a560a750555645d4751292933fce70914c8fab4578378c6089b24909ee6",
+      "size": 4305
     },
     "src/provider_core/validation/upstream/nmr/v1/hello.py": {
       "mode": 420,
@@ -2223,8 +2223,8 @@
     },
     "tests/integration/test_terminal_diagnostic_delivery.py": {
       "mode": 420,
-      "sha256": "378bf905bf4a73490a5a73f0c656c734b5939b09a1d44aa32466bbacd289c1c8",
-      "size": 12181
+      "sha256": "1ce3d248e84eabb8b88d05c5980fc68268b5157586db241f915255977a5cedea",
+      "size": 13804
     },
     "tests/integration/test_terminal_store.py": {
       "mode": 420,
@@ -2513,8 +2513,8 @@
     },
     "tests/run_suite.py": {
       "mode": 420,
-      "sha256": "e7505032c5d6f14af048fca3a517d3c12e80c9713d42de5a98f0f61038b10b71",
-      "size": 14316
+      "sha256": "f1eddc3e03f810e077265f75bd6741d07d0422cda55a30bfc6617a698e9d81e0",
+      "size": 14747
     },
     "tests/unit/__init__.py": {
       "mode": 420,
@@ -2728,8 +2728,8 @@
     },
     "tests/unit/adversarial/test_failure_diagnostic.py": {
       "mode": 420,
-      "sha256": "04aafea3f8d61177d21cbd7a758910e2960c8ada11c5c776d82cc068f22ef988",
-      "size": 3182
+      "sha256": "baaec381e1002d6442d8ae813be033154c39e8cf0df860238dbeb5625582cba8",
+      "size": 5882
     },
     "tests/unit/adversarial/test_failure_projection.py": {
       "mode": 420,
@@ -3068,8 +3068,8 @@
     },
     "tests/unit/normative/test_diagnostic_reporting.py": {
       "mode": 420,
-      "sha256": "bb01d6b8324a73f1ebdde89db1797a118709c8889395dcced271c1c1d22c58ca",
-      "size": 31367
+      "sha256": "907b9490a62ff6a87858e2c15b4c7d9d4952b4b42827305eb65004186a94cfb6",
+      "size": 44160
     },
     "tests/unit/normative/test_eager_initialization.py": {
       "mode": 420,
@@ -3552,5 +3552,5 @@
       "size": 1445
     }
   },
-  "source_revision": "4766e12b47a127b00533484c82b07267a06804f4"
+  "source_revision": "3ea8de28d571b7baf3b3750cc9a1fb3e086a8687"
 }
