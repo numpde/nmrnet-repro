@@ -209,6 +209,60 @@ class InterpreterPreparationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((len(unavailable.requests), len(waiting.requests)), (2, 1))
             self.assertEqual([], ports.worker.events)
 
+    async def test_selection_deadline_precedes_the_stalled_fallback_exchange(self) -> None:
+        """The selection owner stops fallback before either model timer can expire."""
+        session_ports = SessionPorts()
+
+        async with (
+            TlsPeer("success", response_status=503, response_body=b"PRIVATE_MODEL_BODY") as unavailable,
+            TlsPeer("body-stall", response_headers=((b"x-request-id", b"request:owned-fallback"),)) as stalled,
+        ):
+            model_endpoints = (
+                chat_endpoint(unavailable, identifier="first"),
+                chat_endpoint(stalled, identifier="second", exchange_seconds=30),
+            )
+
+            input_interpreter = fixture_interpreter(model_endpoints, timeout_seconds=60)
+            input_preparation = session_ports.owner(input_interpreter.run, chooser=input_interpreter, seconds=2.5)
+
+            input_selection = asyncio.create_task(
+                input_preparation.prepare(session_ports.instructions, require_execution=lambda: None)
+            )
+
+            try:
+                await asyncio.wait_for(stalled.received.wait(), 4)
+
+                with self.assertRaises(InputSelectionTimeLimit) as selection_limit:
+                    await input_selection
+
+                self.assertEqual(2.5, selection_limit.exception.seconds)
+                self.assertIsInstance(selection_limit.exception.cause, TimeoutError)
+                self.assertTrue(input_interpreter.retirement_confirmed)
+                self.assertTrue(input_preparation._chooser_task.done())
+                self.assertTrue(input_preparation._chooser_retirement_task.done())
+                self.assertIsNone(input_preparation.last_retirement_failure)
+                private_interpreter_evidence = json.dumps(json.loads(input_preparation.interpreter_diagnostics.content))
+
+                self.assertIn("503", private_interpreter_evidence)
+                self.assertIn("request:owned-fallback", private_interpreter_evidence)
+                self.assertIn("CancelledError", private_interpreter_evidence)
+                self.assertNotIn("PRIVATE_MODEL_KEY", private_interpreter_evidence)
+                self.assertNotIn("PRIVATE_MODEL_BODY", private_interpreter_evidence)
+                self.assertEqual((2, 1), (len(unavailable.requests), len(stalled.requests)))
+                self.assertEqual([], session_ports.worker.events)
+                session_ports.allocate_reader.assert_not_called()
+                session_ports.allocate_generator.assert_not_called()
+
+                await input_preparation.retire()
+
+                self.assertEqual((2, 1), (len(unavailable.requests), len(stalled.requests)))
+            finally:
+                if not input_selection.done():
+                    input_selection.cancel()
+                    await asyncio.gather(input_selection, return_exceptions=True)
+
+                await input_preparation.retire()
+
     async def test_each_prepare_capability_freezes_the_shared_output_fragment(self):
         for route in ("pasted", "smiles", "upload"):
             with self.subTest(route=route):
