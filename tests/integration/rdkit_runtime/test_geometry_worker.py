@@ -19,9 +19,13 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from source_runner import native_call
 
 from nmrnet_provider.geometry_client import GeometryClient
-from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.source_call import NativePolicy
+from provider_core.attempt_record import RecoveryScope, StartPending, acknowledge_start
+from provider_core.conversation_errors import ToolRejected
+from provider_core.diagnostic_reporting import AttemptDiagnostic, ReportingSettings
 from provider_core.process_wire import decoded_error_evidence
+from provider_core.validation.upstream.nmr.v1.attempt_response import read_start
+from provider_core.validation.upstream.nmr.v1.job_input import FeedInputFacts
 
 
 class NativeGeometryWorkerTests(unittest.IsolatedAsyncioTestCase):
@@ -52,6 +56,69 @@ class NativeGeometryWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(tuple(range(1, len(expected["atoms"]) + 1)), geometry.source_positions)
         self.assertEqual("atom_id", geometry.source_position_kind)
         self.assertEqual(hashlib.sha256(source).hexdigest(), geometry.source_sha256)
+
+    async def assert_input_rejection(self, read_request, private_source):
+        with self.assertRaises(ToolRejected) as failure:
+            await read_request
+
+        diagnostic = failure.exception.retained_diagnostic()
+        self.assertEqual("DiagnosticError", diagnostic.error_type)
+        self.assertIsNotNone(diagnostic.cause)
+        self.assertEqual("InputRejected", diagnostic.cause.error_type)
+        self.assertNotIn(private_source.decode("utf-8"), str(failure.exception))
+
+        job_ref = "job:geometry"
+        acknowledged = acknowledge_start(
+            StartPending(
+                RecoveryScope("https://api.example", "provider:example", "geometry-worker", "test"),
+                "nmr_predict",
+                FeedInputFacts(
+                    job_ref,
+                    "nmr.job.specification.text.v1",
+                    "sha256:" + hashlib.sha256(private_source).hexdigest(),
+                    len(private_source),
+                ),
+                json.dumps(
+                    {
+                        "schema_id": "nmr.provider.execution_attempt_start_request.v1",
+                        "provider_attempt_key": "geometry:test",
+                        "job_ref": job_ref,
+                    }
+                ).encode(),
+            ),
+            read_start(
+                json.dumps(
+                    {
+                        "schema_id": "nmr.provider.execution_attempt_start_response.v1",
+                        "execution_attempt_ref": "execution_attempt:sha256:" + "a" * 64,
+                        "job_ref": job_ref,
+                        "analysis_kind_ref": "nmr_predict",
+                        "provider_ref": "provider:example",
+                        "state": "in_progress",
+                        "started_at": "2026-12-04T00:00:00Z",
+                        "replayed": False,
+                    }
+                ).encode(),
+                job_ref=job_ref,
+                analysis_kind_ref="nmr_predict",
+                provider_ref="provider:example",
+            ),
+        )
+        reporting = ReportingSettings.from_config(
+            {
+                "logging": {"level": "WARNING"},
+                "diagnostics": {
+                    "operator": ["public", "input", "operator"],
+                    "job": ["public", "input"],
+                },
+            }
+        )
+        job_text = AttemptDiagnostic(acknowledged, diagnostic, reporting=reporting).job_text(
+            acknowledged,
+            outcome_summary="InputRejected",
+        )
+        self.assertNotIn(private_source.decode("utf-8"), job_text)
+        return job_text
 
     async def test_mol_keeps_supplied_atom_order_and_coordinates(self):
         source = (self.fixtures / "normative/atom_order_v2000.mol").read_bytes()
@@ -105,8 +172,8 @@ class NativeGeometryWorkerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_failed_selected_sdf_suffix_rejects_without_returning_a_prefix(self):
         source = (self.fixtures / "adversarial/invalid_last.sdf").read_bytes()
-        with self.assertRaisesRegex(InputRejected, "SDF record 4"):
-            await self.read(source, source_format="sdf", selection="all")
+        job_text = await self.assert_input_rejection(self.read(source, source_format="sdf", selection="all"), source)
+        self.assertIn("SDF record 4", job_text)
 
     async def test_unselected_invalid_sdf_record_does_not_block_selected_records(self):
         source = (self.fixtures / "adversarial/invalid_last.sdf").read_bytes()
@@ -117,8 +184,8 @@ class NativeGeometryWorkerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_v3000_remains_a_source_rejection_through_the_wire(self):
         source = (self.fixtures / "normative/atom_order_v3000.mol").read_bytes()
-        with self.assertRaisesRegex(InputRejected, "V3000"):
-            await self.read(source, source_format="mol")
+        job_text = await self.assert_input_rejection(self.read(source, source_format="mol"), source)
+        self.assertIn("V3000", job_text)
 
     async def test_real_native_parse_failure_reaches_the_protected_receiver(self):
         mol = (self.fixtures / "normative/atom_order_v2000.mol").read_bytes()
