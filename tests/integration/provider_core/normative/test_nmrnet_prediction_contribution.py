@@ -27,8 +27,9 @@ from nmrnet_inference.prediction_contribution import PredictionBatch, Prediction
 from nmrnet_provider.input_geometry import prepare_json
 from nmrnet_provider.prepared_input import PreparedJobInput
 from nmrnet_provider.process_reports import failure_evidence
-from nmrnet_provider.session import NMRNetSession, SessionRetirementFailed
+from nmrnet_provider.session import NMRNetSession
 from provider_core.attempt_record import acknowledge_start
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.execution import ExecutionStopped
 from provider_core.execution_setup import ExecutionSettings
 from provider_core.hosting import CleanupObservation, Failure
@@ -37,9 +38,13 @@ from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 
 
 class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
-    def setUp(self):
+    def setUp(self) -> None:
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (self.root / "events.jsonl").touch()
+        self.operator_reporting = ReportingSettings.from_config({
+            "logging": {"level": "INFO"},
+            "diagnostics": {"operator": ["public", "input", "operator", "external"]},
+        })
 
     def events(self, event):
         return [
@@ -138,7 +143,7 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
                 try:
                     await call.close()
                 except ExceptionGroup as failure:
-                    self.assertIn("Fixture independent cleanup failed", json.dumps(failure_evidence(failure, secrets=())))
+                    self.assertIn("Fixture independent cleanup failed", json.dumps(failure_evidence(failure, secrets=(), reporting=self.operator_reporting)))
                 self.assertTrue(call.host.retired)
 
             self.addAsyncCleanup(observe_failed_cleanup)
@@ -369,11 +374,18 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, evidence["completed_geometries"])
         self.assertEqual([hashlib.sha256(batch.requests[0]).hexdigest()], json.loads(remote.notes[1])["completed_request_sha256"])
         self.assertEqual(selected_artifacts(), evidence["artifacts"])
-        report = json.dumps(failure_evidence(caught.exception, secrets=()))
+        report = json.dumps(failure_evidence(caught.exception, secrets=(), reporting=self.operator_reporting))
         self.assertIn(remote.notes[0], json.loads(report)["notes"])
         self.assertIn("ModelCallFailedAfterPartialWork", report)
         self.assertIn("Fixture later head failed", report)
         self.assertNotIn("coordinates", report)
+        excluded = failure_evidence(caught.exception, secrets=(), reporting=ReportingSettings())
+
+        self.assertNotIn('"notes":', json.dumps(excluded))
+        self.assertNotIn("Fixture later head failed", json.dumps(excluded))
+        self.assertEqual("nmrnet_inference.model.ModelCallFailedAfterPartialWork", excluded["remote_type"])
+        self.assertTrue(excluded["remote_frames"])
+        self.assertTrue(excluded["relationships"])
         self.assertEqual(1, len(self.events("start")))
 
     async def test_exhausted_first_head_retry_retains_failure_classification_and_evidence(self):
@@ -384,7 +396,7 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
         remote = decoded_error_evidence(caught.exception)
         self.assertEqual("nmrnet_inference.model.ModelCallFailed", remote.original_type)
         self.assertEqual(0, json.loads(remote.notes[0])["completed_geometries"])
-        report = json.dumps(failure_evidence(caught.exception, secrets=("PRIVATE_FAILURE_NOTE_KEY",)))
+        report = json.dumps(failure_evidence(caught.exception, secrets=("PRIVATE_FAILURE_NOTE_KEY",), reporting=self.operator_reporting))
         self.assertIn("Fixture first head failed", report)
         self.assertNotIn("PRIVATE_FAILURE_NOTE_KEY", report)
         self.assertIn("[redacted]", report)
@@ -420,7 +432,7 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(selected_artifacts(), summary["artifacts"])
                 retained = [digest for note in remote.notes[1:] for digest in json.loads(note)["completed_request_sha256"]]
                 self.assertEqual([hashlib.sha256(raw).hexdigest() for raw in batch.requests[:127]], retained)
-                report = failure_evidence(caught.exception, secrets=())
+                report = failure_evidence(caught.exception, secrets=(), reporting=self.operator_reporting)
                 self.assertEqual(list(remote.notes), report["notes"])
                 rendered = json.dumps(report)
                 self.assertEqual(scenario == "late-batch-extra-notes", '"notes_omitted": true' in rendered)
@@ -443,6 +455,7 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
         report = failure_evidence(
             ExceptionGroup("Prediction and independent retirement failed", [science.exception, cleanup.exception]),
             secrets=(),
+            reporting=self.operator_reporting,
         )
         rendered = json.dumps(report)
         self.assertIn("Fixture later head failed", rendered)
@@ -464,7 +477,7 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
         await prediction.start()
         with self.assertRaises(Exception) as caught:
             await prediction(scientific_input=self.batch())
-        report = json.dumps(failure_evidence(caught.exception, secrets=()))
+        report = json.dumps(failure_evidence(caught.exception, secrets=(), reporting=self.operator_reporting))
         self.assertIn("Fixture first head failed", report)
         self.assertIn("Fixture independent cleanup failed", report)
         self.assertEqual(1, len(self.events("start")))
