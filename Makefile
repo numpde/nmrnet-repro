@@ -347,7 +347,6 @@ help:
 		'make test/unit/packages/images        Test image retirement ownership and preservation offline.' \
 		'make test/unit/provider/image          Check offline image commands, committed source capture and wheel refusals.' \
 		'make test/integration/provider-runtime Check the installed controller image, locked dependencies and isolated imports.' \
-		'make test/unit/provider/api-stage      Check private interpreter staging and configuration admission offline.' \
 		'make test/unit/provider/api-client API_CLIENT_IMAGE=sha256:...  Check qualification comparison against the oracle offline.' \
 		'make test/integration/rdkit-worker      Check the recorded RDKit image: exact installed lock, isolation and native extension origins.' \
 		'make test/integration/mol-reader        Check supplied V2000 MOL coordinates and pre-native rejections in the recorded RDKit image.' \
@@ -484,8 +483,8 @@ test/unit/provider/host:
 test/unit/provider/result:
 	bash tools/container.sh $@
 
-.PHONY: test/unit/provider/api-stage test/unit/provider/api-client
-test/unit/provider/api-stage test/unit/provider/api-client:
+.PHONY: test/unit/provider/api-client
+test/unit/provider/api-client:
 	bash tools/container.sh $@
 
 test: test/unit test/repository test/integration/provider-core

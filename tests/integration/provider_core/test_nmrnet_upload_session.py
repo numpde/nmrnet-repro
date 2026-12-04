@@ -15,10 +15,11 @@ from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import AsyncMock, Mock, patch
 from urllib.parse import urlsplit
 
-from tests.fakes.acquisition import store_headers
+from tests.fakes.acquisition import API, Store, sources as upload_sources, store_headers
 from tests.fakes.api import api
 from tests.fakes.api_tls import api_tls_peer
 from tests.fakes.attempt_store import record, scope
@@ -29,7 +30,9 @@ from tests.fakes.tls_peer import TlsPeer
 from tests.fakes.uploads import UPLOAD_REF, encoded, grant, member, membership
 from tests.integration.nmrnet.retirement_ports import retire_worker_channel
 from tests.integration.nmrnet.session_ports import RecordingPredictionCall
+from tests.integration.nmrnet.config_ports import ConfigFiles
 
+from nmrnet_provider.config import load_provider_config
 from nmrnet_provider.input_preparation import InputPreparation
 from nmrnet_provider.session import NMRNetSession
 from nmrnet_provider.smiles import GenerationSettings
@@ -38,9 +41,70 @@ from provider_core.controller import AttemptController, LiveStartPolicy
 from provider_core.ownership import AttemptClaims
 from provider_core.producer_checkpoint import DeliveryAcceptedCheckpoint
 from provider_core.transport import HttpTransport
-from provider_core.uploads import JobUploads, UploadLimits
+from provider_core.uploads import JobUploads, UploadFailed, UploadLimits
 
 INSTRUCTIONS = f"Predict XYZ Upload {UPLOAD_REF}, records 2 then 1, in angstroms.".encode()
+
+
+class ConfiguredUploadDeadlineTests(unittest.IsolatedAsyncioTestCase):
+    def configured_sources(self, configuration_directory: Path) -> tuple[JobUploads, API, Store]:
+        configuration_files = ConfigFiles(configuration_directory)
+
+        configuration_files.write(configuration_files.raw.replace(b"\n"
+            b"seconds = 10\n",
+            b"\n"
+            b"seconds = 300\n"))
+
+        source_limits = load_provider_config(configuration_files.path).uploads.limits
+
+        self.assertEqual(300, source_limits.seconds)
+
+        (uploads, source_api, source_store) = upload_sources(
+            source_bytes=source_limits.per_source_bytes,
+            total_bytes=source_limits.total_bytes,
+            requests=source_limits.requests,
+            seconds=source_limits.seconds,
+        )
+
+        source_store.headers = store_headers(source_store.body)
+
+        return (uploads, source_api, source_store)
+
+    async def test_configured_deadline_allows_delayed_inspection_and_acquisition(self) -> None:
+        with TemporaryDirectory() as configuration_directory, patch("provider_core.uploads.time") as upload_clock:
+            upload_clock.monotonic.return_value = 100
+            (uploads, source_api, source_store) = self.configured_sources(Path(configuration_directory))
+            upload_clock.monotonic.return_value = 111
+
+            await uploads.inspect()
+            upload_clock.monotonic.return_value = 340
+            verified_upload = await uploads.acquire(UPLOAD_REF)
+
+        self.assertEqual(source_store.body, verified_upload.data)
+        self.assertEqual(4, uploads.requests_started)
+        self.assertEqual(["membership", "membership", "grant"], source_api.calls)
+        self.assertEqual(1, len(source_store.calls))
+
+    async def test_original_deadline_expiry_cannot_issue_another_grant_or_transfer(self) -> None:
+        with TemporaryDirectory() as configuration_directory, patch("provider_core.uploads.time") as upload_clock:
+            upload_clock.monotonic.return_value = 100
+            (uploads, source_api, source_store) = self.configured_sources(Path(configuration_directory))
+            upload_clock.monotonic.return_value = 111
+
+            await uploads.inspect()
+            upload_clock.monotonic.return_value = 340
+
+            await uploads.acquire(UPLOAD_REF)
+            upload_clock.monotonic.return_value = 400
+
+            with self.assertRaises(UploadFailed) as expired_acquisition:
+                await uploads.acquire(UPLOAD_REF)
+
+        self.assertIs(expired_acquisition.exception, uploads.last_failure)
+        self.assertFalse(expired_acquisition.exception.grant_issued)
+        self.assertEqual(4, uploads.requests_started)
+        self.assertEqual(["membership", "membership", "grant"], source_api.calls)
+        self.assertEqual(1, len(source_store.calls))
 
 
 class Reader:
