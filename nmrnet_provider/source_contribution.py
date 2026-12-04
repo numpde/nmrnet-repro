@@ -17,13 +17,15 @@ require_container()
 import base64
 from dataclasses import asdict, dataclass
 
+from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitive, Sensitivity, snapshot
+from nmr_input.errors import InputReadError
+
 from provider_core.payload import JsonDataclassCodec
 from provider_core.scientific import Contribution, operation
 
 from nmrnet_provider.geometry_protocol import (
     read_records,
     decode_source_bytes,
-    diagnostic_text,
     require_read_options,
 )
 from nmrnet_provider.input_geometry import InputRejected
@@ -58,12 +60,6 @@ class SmilesInput:
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class SourceRejected:
-    message: str
-    diagnostic: str | None
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
 class GeometryRecords:
     records: list[dict[str, object]]
 
@@ -85,22 +81,22 @@ class ConformerCollection:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class GeometryResult:
-    outcome: GeometryRecords | SourceRejected
+    outcome: GeometryRecords | DiagnosticSnapshot
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class MemberResult:
-    outcome: MemberRecords | SourceRejected
+    outcome: MemberRecords | DiagnosticSnapshot
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class InventoryResult:
-    outcome: UploadInventory | SourceRejected
+    outcome: UploadInventory | DiagnosticSnapshot
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ConformerResult:
-    outcome: ConformerCollection | SourceRejected
+    outcome: ConformerCollection | DiagnosticSnapshot
 
 
 def _encoded_result(value):
@@ -112,8 +108,18 @@ def _encoded_result(value):
     ).encode(value)
 
 
-def _rejection(cause):
-    return SourceRejected(message=str(cause), diagnostic=diagnostic_text(cause.diagnostic))
+def _rejection(cause: InputRejected | InputReadError) -> DiagnosticSnapshot:
+    """Keep reader-owned classifications; label only this adapter's reviewed reason."""
+
+    if isinstance(cause, InputReadError):
+        return snapshot(cause)
+
+    reason = Sensitive(str(cause), Sensitivity.INPUT)
+    native_diagnostic = Sensitive(Sensitive(cause.diagnostic, Sensitivity.INPUT), Sensitivity.EXTERNAL)
+    refusal = DiagnosticError(t"Cannot prepare molecular input: {reason=}; {native_diagnostic=}")
+    refusal.__cause__ = cause
+
+    return snapshot(refusal)
 
 
 def _records(source, options):
@@ -140,7 +146,7 @@ class GeometryContribution(Contribution):
     def inspect_upload(self, *, scientific_input: SourceBytes) -> InventoryResult:
         try:
             inventory = inspect_upload(decode_source_bytes(scientific_input.source_base64))
-        except InputRejected as cause:
+        except (InputRejected, InputReadError) as cause:
             return InventoryResult(outcome=_rejection(cause))
         return InventoryResult(outcome=UploadInventory(inventory=inventory))
 
@@ -149,7 +155,7 @@ class GeometryContribution(Contribution):
         try:
             records = _records(decode_source_bytes(scientific_input.source_base64), scientific_input)
             return _bounded_geometry(GeometryResult(outcome=GeometryRecords(records=records)))
-        except InputRejected as cause:
+        except (InputRejected, InputReadError) as cause:
             return GeometryResult(outcome=_rejection(cause))
 
     @operation()
@@ -160,7 +166,7 @@ class GeometryContribution(Contribution):
             return _bounded_geometry(MemberResult(outcome=MemberRecords(
                 records=records, source_base64=base64.b64encode(source).decode("ascii"),
             )))
-        except InputRejected as cause:
+        except (InputRejected, InputReadError) as cause:
             return MemberResult(outcome=_rejection(cause))
 
 

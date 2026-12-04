@@ -3,8 +3,11 @@
 import asyncio
 import tempfile
 import unittest
+from dataclasses import replace
 from unittest.mock import patch, sentinel
 
+from tests.fakes.attempt_store import record
+from tests.fakes.attempts import retained_start, start_response
 from tests.integration.nmrnet.config_ports import ConfigFiles
 
 from nmrnet_inference.prediction_contribution import PredictionContribution, construct_prediction
@@ -15,7 +18,20 @@ from nmrnet_provider.runtime import capture_interpreter_settings, new_input_prep
 from nmrnet_provider.runtime_logging import reporting_settings
 from nmrnet_provider.smiles_client import SmilesClient
 from provider_core.execution_setup import ExecutionSettings
+from provider_core.attempt_record import AcknowledgedAttempt, acknowledge_start
 from provider_core.uploads import JobUploads
+from provider_core.validation.upstream.nmr.v1.attempt_response import read_start
+
+
+def acknowledged_job(job_ref: str) -> AcknowledgedAttempt:
+    pending = record()
+    start = replace(pending, input=replace(pending.input, job_ref=job_ref), body=retained_start(job_ref=job_ref))
+    admitted = read_start(
+        start_response(job_ref=job_ref), job_ref=job_ref,
+        analysis_kind_ref=start.analysis_kind_ref, provider_ref=start.scope.provider_ref,
+    )
+
+    return acknowledge_start(start, admitted)
 
 
 class ConfiguredRuntimeTests(unittest.IsolatedAsyncioTestCase):
@@ -25,6 +41,8 @@ class ConfiguredRuntimeTests(unittest.IsolatedAsyncioTestCase):
             settings = capture_interpreter_settings(config)
             reporting = reporting_settings("DEBUG")
             stopping = asyncio.Event()
+            first_attempt = acknowledged_job("job:first")
+            second_attempt = acknowledged_job("job:second")
 
             with (
                 patch("nmrnet_provider.runtime.InputInterpreter", wraps=InputInterpreter) as interpreters,
@@ -32,7 +50,7 @@ class ConfiguredRuntimeTests(unittest.IsolatedAsyncioTestCase):
             ):
                 first = new_input_preparation(
                     config,
-                    "job:first",
+                    first_attempt,
                     stopping=stopping,
                     interpreter_settings=settings,
                     on_notice=lambda *_: None,
@@ -41,7 +59,7 @@ class ConfiguredRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
                 second = new_input_preparation(
                     config,
-                    "job:second",
+                    second_attempt,
                     stopping=stopping,
                     interpreter_settings=settings,
                     on_notice=lambda *_: None,

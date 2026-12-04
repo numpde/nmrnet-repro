@@ -82,6 +82,7 @@ class InputPorts:
 
     def owner(self, script, **changes):
         configuration = {
+            "acknowledged": acknowledge_start(replace(record(), input=self.instructions.identity), admission()),
             "uploads": self.uploads,
             "on_source_observation": Mock(),
             "source_api_transport": self.transports[0],
@@ -121,12 +122,13 @@ class SessionPorts(InputPorts):
         self.acknowledged = acknowledge_start(self.pending, admission())
         self.session = self.make_session(self.preparation)
 
-    def make_session(self, preparation):
+    def make_session(self, preparation, *, reporting=None):
         return NMRNetSession(
             prediction=self.prediction,
             execution_identity={"image_id": "fixture"},
             selected_artifacts=self.worker.artifacts,
             new_input_preparation=Mock(return_value=preparation),
+            reporting=reporting,
         )
 
     async def allocate_prediction(self):

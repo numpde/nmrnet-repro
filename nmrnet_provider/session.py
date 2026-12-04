@@ -35,6 +35,7 @@ from provider_core.analysis import (
 )
 
 from provider_core.attempt_record import AcknowledgedAttempt, LocalExecutionPhase, ProtectedEvidence
+from provider_core.conversation_errors import ToolRejected
 from provider_core.contribution_errors import ErrorCode
 from provider_core.execution import ExecutionStopped
 from provider_core.diagnostic_reporting import ReportingSettings
@@ -255,12 +256,12 @@ class NMRNetSession:
             raise ValueError("Scientific preparation requires the active unexecuted Attempt and its exact verified input.")
 
         self._acknowledged = acknowledged
-        self._input_preparation = self._new_input_preparation(instructions.job_ref)
+        self._input_preparation = self._new_input_preparation(acknowledged)
 
         try:
             prepared = await self._input_preparation.prepare(
                 instructions,
-                require_execution=report_condition.require_execution
+                require_execution=report_condition.require_execution,
             )
         # silent-defaults: allow-exception-outcome -- Route invalid user input through _failed_preparation; evidence failures still propagate.
         except InputRejected as cause:
@@ -270,8 +271,21 @@ class NMRNetSession:
         except PreparationRetirementFailed as failure:
             # This owner records the operation and cleanup failures separately.
             # Classify only its known refusal; Session.retire retries its resources.
-            if isinstance(failure.operation_failure, (InputRejected, InterpretationFailed, InterpretationInputRejected)):
-                return self._failed_preparation(failure.operation_failure, instructions)
+            operation_failure = failure.operation_failure
+
+            # Reader and chooser cleanup can wrap the same known outcome. Only
+            # these concrete owned records are traversed; groups stay unresolved.
+            while type(operation_failure) is PreparationRetirementFailed:
+                operation_failure = operation_failure.operation_failure
+
+            if isinstance(operation_failure, (InputRejected, InterpretationFailed, InterpretationInputRejected)):
+                return self._failed_preparation(operation_failure, instructions, retirement_failure=failure)
+
+            if (
+                (type(operation_failure) is ToolRejected) and
+                (operation_failure is self._input_preparation.last_source_rejection)
+            ):
+                return self._failed_preparation(operation_failure, instructions, retirement_failure=failure)
 
             raise
 
@@ -335,7 +349,7 @@ class NMRNetSession:
 
         return handle
 
-    def _failed_preparation(self, cause, instructions):
+    def _failed_preparation(self, cause, instructions, *, retirement_failure=None):
         if self._phase is not _Phase.PREPARING:
             raise ValueError(
                 "Preparation failure arrived after retirement began; it cannot become a Job outcome."
@@ -356,7 +370,7 @@ class NMRNetSession:
             if isinstance(cause, ResultCapacityExceeded):
                 code = FailureCode.RESULT_SIZE_LIMIT
                 message = "The requested result may exceed the publication size limit. Prediction did not run; reduce the requested input or output detail."
-            elif isinstance(cause, (InterpretationFailed, InterpretationInputRejected)):
+            elif isinstance(cause, (InterpretationFailed, InterpretationInputRejected, ToolRejected)):
                 code = FailureCode.INTERPRETATION_FAILED
 
                 message = (
@@ -387,7 +401,7 @@ class NMRNetSession:
 
         source_fingerprint = Sensitive(instructions.identity.input_fingerprint, Sensitivity.INPUT)
 
-        if isinstance(cause, (InterpretationFailed, InterpretationInputRejected)):
+        if isinstance(cause, (InterpretationFailed, InterpretationInputRejected, ToolRejected)):
             failure = DiagnosticError(
                 t"Input interpretation did not establish executable molecular input; {source_fingerprint=}"
             )
@@ -403,14 +417,20 @@ class NMRNetSession:
                 t"Input preparation failed: {input_reason=}; {source_fingerprint=}; {native_diagnostic=}"
             )
 
-        failure.__cause__ = cause
+        failure.__cause__ = cause if retirement_failure is None else retirement_failure
 
-        diagnostic = snapshot(
-            failure,
-            related=lambda current: (
-                interpreter_evidence.diagnostics if (current is failure) and (interpreter_evidence is not None) else ()
-            ),
-        )
+        def related(current):
+            if (current is failure) and (interpreter_evidence is not None):
+                return interpreter_evidence.diagnostics
+
+            if type(current) is PreparationRetirementFailed:
+                operation = () if current.operation_failure is None else (current.operation_failure,)
+
+                return (*operation, *(error for (_, error) in current.failures))
+
+            return ()
+
+        diagnostic = snapshot(failure, related=related)
 
         return AnalysisFailure(
             code=code,
@@ -419,6 +439,7 @@ class NMRNetSession:
             evidence=evidence,
             reporting=self._reporting,
             diagnostic_secrets=self._diagnostic_secrets,
+            input_diagnostics=self._input_preparation.input_diagnostics,
         )
 
     async def execute(self, handle, *, report_condition):

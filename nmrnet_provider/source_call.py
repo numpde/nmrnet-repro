@@ -6,10 +6,11 @@ require_container()
 
 from dataclasses import dataclass
 
+from nmr_diagnostics import DiagnosticSnapshot
+
+from provider_core.conversation_errors import ToolRejected
 from provider_core.execution_setup import ExecutionSettings
 
-from nmrnet_provider.source_contribution import SourceRejected
-from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.worker_protocol import MAX_PAYLOAD_BYTES, require_seconds
 
 
@@ -110,8 +111,9 @@ class SourceCall:
         await self.call.start()
         result = await self.call(scientific_input=scientific_input, require_execution=self.require_execution)
 
-        if isinstance(result.outcome, SourceRejected):
-            raise InputRejected(result.outcome.message, diagnostic=result.outcome.diagnostic)
+        if isinstance(result.outcome, DiagnosticSnapshot):
+            # Only the preparation owner can bind these bytes to the current Job.
+            raise ToolRejected(result.outcome)
 
         return result.outcome
 

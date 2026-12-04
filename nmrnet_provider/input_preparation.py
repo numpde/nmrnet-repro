@@ -34,6 +34,9 @@ from nmrnet_provider.smiles_protocol import require_generation_deadline
 from nmrnet_provider.submission import select_job_pasted, select_job_smiles
 from nmrnet_provider.worker_protocol import require_seconds
 from provider_core.conversation import independent_interruption_failure
+from provider_core.conversation_errors import ToolRejected
+from provider_core.attempt_record import AcknowledgedAttempt
+from provider_core.diagnostic_reporting import AttemptDiagnostic, ReportingSettings
 from provider_core.task_boundary import contain_task_exit
 from provider_core.validation.upstream.nmr.v1.job_input import VerifiedJobInput
 
@@ -124,6 +127,7 @@ class InputPreparation:
     def __init__(
         self,
         *,
+        acknowledged: AcknowledgedAttempt,
         uploads,
         on_source_observation,
         source_api_transport,
@@ -135,7 +139,9 @@ class InputPreparation:
         chooser,
         max_worker_calls,
         seconds,
-    ):
+        reporting: ReportingSettings | None = None,
+        diagnostic_secrets: tuple[str, ...] = (),
+    ) -> None:
         require_preparation_settings(
             generation_settings=generation_settings,
             generation_seconds=generation_seconds,
@@ -176,6 +182,21 @@ class InputPreparation:
         self.chooser_failure = None
         self._interpreter_diagnostics = None
 
+        if not ((type(acknowledged) is AcknowledgedAttempt) and (acknowledged.start.input.job_ref == uploads.job_ref)):
+            raise ValueError("Input preparation requires the acknowledged Attempt for this Job's Uploads.")
+
+        self._acknowledged = acknowledged
+        self._reporting = ReportingSettings.load() if reporting is None else reporting
+        self._diagnostic_secrets = tuple(diagnostic_secrets)
+        self._input_diagnostics: tuple[AttemptDiagnostic, ...] = ()
+        self.last_source_rejection = None
+
+    @property
+    def input_diagnostics(self) -> tuple[AttemptDiagnostic, ...]:
+        """Source views retained by the same owner that admitted their consumed bytes."""
+
+        return self._input_diagnostics
+
     @property
     def interpreter_diagnostics(self):
         """Private interpreter observations, separate from public interpretation."""
@@ -205,6 +226,9 @@ class InputPreparation:
 
         if (type(instructions) is not VerifiedJobInput) or (instructions.job_ref != self._uploads.job_ref):
             raise ValueError("Input preparation requires the verified instructions for its Job's Uploads.")
+
+        if not (self._acknowledged.start.input == instructions.identity):
+            raise ValueError("Input preparation requires the acknowledged Attempt for these exact verified instructions.")
 
         self._phase = _Phase.CHOOSING
         self._instructions = instructions
@@ -654,6 +678,22 @@ class InputPreparation:
         try:
             yield self._input_worker
         except BaseException as operation_failure:
+            rejection = None
+
+            if type(operation_failure) is ToolRejected:
+                # Every caller acquired this Job's Upload or selected exact text
+                # from its verified instructions before opening this worker.
+                source_diagnostic = AttemptDiagnostic(
+                    self._acknowledged,
+                    operation_failure.retained_diagnostic(),
+                    reporting=self._reporting,
+                    diagnostic_secrets=self._diagnostic_secrets,
+                )
+                self._input_diagnostics += (source_diagnostic,)
+                rejection = source_diagnostic.tool_rejection(self._acknowledged)
+                self.last_source_rejection = rejection
+                operation_failure = rejection
+
             try:
                 await self._retire_worker()
             except (Exception, asyncio.CancelledError, BaseExceptionGroup) as cleanup_failure:
@@ -661,6 +701,9 @@ class InputPreparation:
                     (("input_worker_retirement", cleanup_failure),),
                     operation_failure=operation_failure
                 )
+
+            if rejection is not None:
+                raise rejection from None
 
             raise
         else:

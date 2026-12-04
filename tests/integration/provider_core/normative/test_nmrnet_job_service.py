@@ -244,13 +244,16 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                 sessions = []
                 refused_preparations = []
 
-                def new_preparation(job_ref):
+                def new_preparation(acknowledged):
+                    job_ref = acknowledged.start.input.job_ref
+
                     self.assertIn(job_ref, wire.started)
                     wire.events.append(("prepare", job_ref))
                     preparations.append(job_ref)
 
                     if (first_refusal is not None) and (job_ref == "job:first"):
                         refused = AsyncMock(spec=CoordinateJsonPreparation)
+                        refused.input_diagnostics = ()
 
                         refused.interpreter_diagnostics = InterpreterEvidence(
                             b'{"event":"interpreter_input_refused"}',

@@ -11,7 +11,9 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from tests.fakes.uploads import UPLOAD_REF
 from tests.integration.nmrnet.interpreter_ports import UploadPorts
 
-from nmrnet_provider.input_geometry import InputRejected, PreparedUploadMember
+from nmr_input.errors import InputReadError
+
+from nmrnet_provider.input_geometry import PreparedUploadMember
 from nmrnet_provider.input_preparation import _Phase
 from nmrnet_provider.upload_archive import inspect_upload, select_member
 from nmrnet_provider.xyz import prepare_xyz
@@ -105,7 +107,7 @@ class UploadPreparationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(inventory["content_hash"], "sha256:" + hashlib.sha256(zipped).hexdigest())
             self.assertEqual(inventory["members"], [{"name": "structures/two.xyz", "byte_length": len(member_bytes)}])
             readers[0].retire.assert_awaited_once()
-            with self.assertRaisesRegex(InputRejected, "missing"):
+            with self.assertRaisesRegex(InputReadError, "missing"):
                 await capability.prepare_upload(
                     UPLOAD_REF, member="missing.xyz", source_format="xyz", source_unit="angstrom", selection=(2, 1)
                 )

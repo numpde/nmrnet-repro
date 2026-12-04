@@ -13,6 +13,8 @@ from nmrnet_provider.interpreter import InputInterpreter
 from nmrnet_provider.smiles_client import SmilesClient
 from nmrnet_provider.source_call import execution_settings
 from provider_core.api import ProviderAPI
+from provider_core.attempt_record import AcknowledgedAttempt
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.interpreter_settings import InterpreterSettings
 from provider_core.uploads import JobUploads, UploadRecovery
 
@@ -83,8 +85,12 @@ def open_prediction(config, *, declaration_sha256, reporting=None):
     )
 
 
-def new_input_preparation(config, job_ref, *, stopping, interpreter_settings, on_notice, reporting=None):
+def new_input_preparation(
+    config, acknowledged: AcknowledgedAttempt, *, stopping, interpreter_settings, on_notice,
+    reporting: ReportingSettings | None = None,
+) -> InputPreparation:
     """Construct one acknowledged Job's source owners without starting I/O."""
+    job_ref = acknowledged.start.input.job_ref
     source_api_transport = config.api.http.new_transport()
     source_store_transport = config.uploads.http.new_transport()
     source_api = ProviderAPI(config.api.identity, source_api_transport, expected_topology=config.api.expected_topology)
@@ -120,7 +126,8 @@ def new_input_preparation(config, job_ref, *, stopping, interpreter_settings, on
 
     settings = config.preparation
 
-    preparation = InputPreparation(
+    return InputPreparation(
+        acknowledged=acknowledged,
         uploads=uploads,
         on_source_observation=lambda failure: on_notice(failure, {"event": "source_observation", "job_ref": job_ref}),
         source_api_transport=source_api_transport,
@@ -132,6 +139,6 @@ def new_input_preparation(config, job_ref, *, stopping, interpreter_settings, on
         chooser=chooser,
         max_worker_calls=settings.max_worker_calls,
         seconds=settings.seconds,
+        reporting=reporting,
+        diagnostic_secrets=interpreter_settings.diagnostic_secrets,
     )
-
-    return preparation

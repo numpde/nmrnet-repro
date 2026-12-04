@@ -163,6 +163,9 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         if preparation is None:
             preparation = CoordinateJsonPreparation()
 
+        if isinstance(preparation, Mock):
+            preparation.input_diagnostics = ()
+
         self.new_input_preparation = Mock(return_value=preparation)
 
         return NMRNetSession(
@@ -183,7 +186,7 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         self.allocate_prediction.assert_awaited_once_with()
         self.new_input_preparation.assert_not_called()
         await self.session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
-        self.new_input_preparation.assert_called_once_with(self.instructions.job_ref)
+        self.new_input_preparation.assert_called_once_with(self.acknowledged)
 
         preparation.prepare.assert_awaited_once_with(
             self.instructions,

@@ -9,6 +9,9 @@ import warnings
 from unittest.mock import MagicMock, patch
 from zipfile import ZIP_STORED, ZipExtFile, ZipFile, ZipInfo
 
+from nmr_diagnostics import Sensitivity, render, snapshot
+from nmr_input.errors import InputReadError
+
 from nmrnet_inference.predict import MAX_INPUT_BYTES
 from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.upload_archive import inspect_upload, select_member
@@ -27,59 +30,59 @@ def archive(entries):
 class UploadArchiveRefusalTests(unittest.TestCase):
     def test_missing_or_duplicate_member_never_selects_a_different_file(self):
         for entries, name in (((("a", b"x"), ("b", b"y")), "missing"), ((("a", b"x"), ("a", b"y")), "a")):
-            with self.subTest(entries=entries), self.assertRaisesRegex(InputRejected, "missing|repeated"):
+            with self.subTest(entries=entries), self.assertRaisesRegex(InputReadError, "missing|repeated"):
                 select_member(archive(entries), name)
 
     def test_archive_and_member_selection_are_explicit(self):
         for source, member in ((archive((("a", b"x"),)), None), (b"not a ZIP", "a")):
-            with self.subTest(member=member), self.assertRaises(InputRejected):
+            with self.subTest(member=member), self.assertRaises((InputRejected, InputReadError)):
                 select_member(source, member)
 
     def test_inspection_never_offers_a_nul_truncated_member_name(self):
         source = archive((("aXb", b"x"),)).replace(b"aXb", b"a\0b")
-        with self.assertRaisesRegex(InputRejected, "NUL"):
+        with self.assertRaisesRegex(InputReadError, "NUL"):
             inspect_upload(source)
-        with self.assertRaisesRegex(InputRejected, "NUL"):
+        with self.assertRaisesRegex(InputReadError, "NUL"):
             select_member(source, "a")
 
     def test_symlink_and_directory_are_not_regular_molecular_files(self):
         symlink = ZipInfo("link")
         symlink.external_attr = (stat.S_IFLNK | 0o777) << 16
         for name in (symlink, "directory/"):
-            with self.subTest(name=name), self.assertRaisesRegex(InputRejected, "regular file"):
+            with self.subTest(name=name), self.assertRaisesRegex(InputReadError, "regular file"):
                 select_member(archive(((name, b"x"),)), name.filename if isinstance(name, ZipInfo) else name)
 
     def test_declared_member_limit_is_checked_before_decoder_open(self):
         source = archive((("a", b"x" * (MAX_INPUT_BYTES + 1)),))
         with (
             patch.object(ZipFile, "open", side_effect=AssertionError("Oversize decoder was opened.")),
-            self.assertRaisesRegex(InputRejected, "member limit"),
+            self.assertRaisesRegex(InputReadError, "member limit"),
         ):
             select_member(source, "a")
 
     def test_crc_failure_does_not_return_a_partial_member(self):
         source = bytearray(archive((("a", b"XYZ_PAYLOAD"),)))
         source[source.index(b"XYZ_PAYLOAD")] ^= 1
-        with self.assertRaisesRegex(InputRejected, "integrity"):
+        with self.assertRaisesRegex(InputReadError, "integrity"):
             select_member(bytes(source), "a")
 
     def test_truncated_zip_does_not_fall_back_to_plain_text(self):
-        with self.assertRaisesRegex(InputRejected, "readable ZIP"):
+        with self.assertRaisesRegex(InputReadError, "readable ZIP"):
             inspect_upload(b"PK\x03\x04truncated")
 
     def test_unsupported_extraction_version_is_correctable_and_keeps_private_reason(self):
         source = bytearray(archive((("a", b"x"),)))
         struct.pack_into("<H", source, source.index(b"PK\x01\x02") + 6, 1000)
-        with self.assertRaisesRegex(InputRejected, "unsupported ZIP version") as caught:
+        with self.assertRaisesRegex(InputReadError, "unsupported ZIP version") as caught:
             inspect_upload(bytes(source))
-        self.assertIn("NotImplementedError", caught.exception.diagnostic)
+        self.assertIn("NotImplementedError", render(snapshot(caught.exception), allowed=frozenset(Sensitivity)))
 
     def test_entry_count_is_refused_before_central_directory_loading(self):
         source = bytearray(archive(()))
         struct.pack_into("<HH", source, 8, 4097, 4097)
         with (
             patch("nmr_input.access.ZipFile", side_effect=AssertionError("Index was allocated.")),
-            self.assertRaisesRegex(InputRejected, "4096"),
+            self.assertRaisesRegex(InputReadError, "4096"),
         ):
             inspect_upload(bytes(source))
 
@@ -94,7 +97,7 @@ class UploadArchiveRefusalTests(unittest.TestCase):
         struct.pack_into("<H", source, source.index(b"PK\x01\x02") + 8, 1)
         with (
             patch.object(ZipFile, "open", side_effect=AssertionError("Encrypted decoder was opened.")),
-            self.assertRaisesRegex(InputRejected, "encrypted"),
+            self.assertRaisesRegex(InputReadError, "encrypted"),
         ):
             select_member(bytes(source), "a")
 
@@ -104,7 +107,7 @@ class UploadArchiveRefusalTests(unittest.TestCase):
             with (
                 self.subTest(size=len(payload)),
                 patch.object(ZipFile, "open", return_value=io.BytesIO(payload)),
-                self.assertRaisesRegex(InputRejected, reason),
+                self.assertRaisesRegex(InputReadError, reason),
             ):
                 select_member(source, "a")
 
@@ -114,11 +117,11 @@ class UploadArchiveRefusalTests(unittest.TestCase):
             with self.subTest(errno=error.errno), patch.object(ZipFile, "open") as opener:
                 opener.return_value = MagicMock(spec=ZipExtFile)
                 opener.return_value.read.side_effect = error
-                expected = OSError if error.errno is not None else InputRejected
+                expected = OSError if error.errno is not None else InputReadError
                 with self.assertRaises(expected) as caught:
                     select_member(source, "a")
-                if expected is InputRejected:
-                    self.assertIs(caught.exception.__cause__.__cause__, error)
+                if expected is InputReadError:
+                    self.assertIs(caught.exception.__cause__, error)
                     self.assertNotIn("PRIVATE_DECODER_CAUSE", str(caught.exception))
                 else:
                     self.assertIs(caught.exception, error)
@@ -132,6 +135,6 @@ class UploadArchiveRefusalTests(unittest.TestCase):
         struct.pack_into("<HH", eocd, 8, 65535, 65535)
         with (
             patch("nmr_input.access.ZipFile", side_effect=AssertionError("Index was allocated.")),
-            self.assertRaisesRegex(InputRejected, "4096"),
+            self.assertRaisesRegex(InputReadError, "4096"),
         ):
             inspect_upload(bytes(record) + locator + bytes(eocd))

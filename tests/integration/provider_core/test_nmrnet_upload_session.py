@@ -247,26 +247,28 @@ class UploadSessionTests(unittest.IsolatedAsyncioTestCase):
                 store_origin=self.store_peer.origin,
                 limits=UploadLimits(len(self.source), len(self.source), 4, 10),
             )
-            preparation = InputPreparation(
-                uploads=uploads,
-                on_source_observation=Mock(),
-                source_api_transport=source_api,
-                source_store_transport=source_store,
-                allocate_reader=self.allocate_reader,
-                chooser=self.chooser,
-                max_worker_calls=2,
-                allocate_generator=AsyncMock(side_effect=AssertionError("Upload fixture unexpectedly allocated a generator.")),
-                generation_settings=GenerationSettings(17, 200, 1),
-                generation_seconds=2,
-                seconds=10,
-            )
+            def new_preparation(acknowledged):
+                return InputPreparation(
+                    acknowledged=acknowledged,
+                    uploads=uploads,
+                    on_source_observation=Mock(),
+                    source_api_transport=source_api,
+                    source_store_transport=source_store,
+                    allocate_reader=self.allocate_reader,
+                    chooser=self.chooser,
+                    max_worker_calls=2,
+                    allocate_generator=AsyncMock(side_effect=AssertionError("Upload fixture unexpectedly allocated a generator.")),
+                    generation_settings=GenerationSettings(17, 200, 1),
+                    generation_seconds=2,
+                    seconds=10,
+                )
             prediction = RecordingPredictionCall(AsyncMock(return_value=(self.worker, self.host, self.runtime)))
             await prediction.start()
             session = NMRNetSession(
                 prediction=prediction,
                 execution_identity={"image_id": "fixture"},
                 selected_artifacts=self.artifacts,
-                new_input_preparation=Mock(return_value=preparation),
+                new_input_preparation=new_preparation,
             )
             recovery_scope = replace(scope(), api_origin=peer.origin)
             self.claims = AttemptClaims.live()

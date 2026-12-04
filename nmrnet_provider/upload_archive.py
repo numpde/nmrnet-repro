@@ -13,8 +13,6 @@ import json
 from io import BytesIO
 from zipfile import is_zipfile
 
-from nmr_diagnostics import Sensitivity, render
-
 from nmrnet_inference.predict import MAX_INPUT_BYTES
 from nmrnet_provider.input_geometry import InputRejected
 
@@ -27,7 +25,7 @@ MAX_MEMBERS = 4096
 MAX_LISTING_BYTES = 16384
 
 
-def is_archive(source):
+def is_archive(source: bytes) -> bool:
     """Recognize truncated ordinary ZIP headers too, without format fallback."""
 
     return (
@@ -38,7 +36,7 @@ def is_archive(source):
     )
 
 
-def inspect_upload(source):
+def inspect_upload(source: bytes) -> dict[str, object]:
     """List declared sizes without decoding members or spending a read budget."""
 
     if not is_archive(source):
@@ -46,12 +44,8 @@ def inspect_upload(source):
 
     # Protocol schemas are also imported by the API; only the reader decodes archives.
     from nmr_input.access import SnapshotAccess
-    from nmr_input.errors import InputReadError
 
-    try:
-        entries = SnapshotAccess({"input": source}, max_member_bytes=MAX_INPUT_BYTES).members("input")
-    except InputReadError as error:
-        raise _input_rejection(error) from error
+    entries = SnapshotAccess({"input": source}, max_member_bytes=MAX_INPUT_BYTES).members("input")
 
     inventory = {
         "container": "zip",
@@ -70,32 +64,17 @@ def inspect_upload(source):
     return inventory
 
 
-def select_member(source, member):
+def select_member(source: bytes, member: str) -> bytes:
     """Return one exact member; shared admission owns integrity and read limits."""
 
     if (type(member) is not str) or (not member):
         raise InputRejected("Cannot select ZIP content: inspect_upload first, then supply an exact nonempty member name.")
 
     from nmr_input.access import SnapshotAccess
-    from nmr_input.errors import InputReadError
     from nmr_input.refs import SourceRef
 
-    try:
-        return (
-            SnapshotAccess({"input": source}, max_member_bytes=MAX_INPUT_BYTES)
-            .read(SourceRef("input", member))
-            .contents
-        )
-    except InputReadError as error:
-        raise _input_rejection(error) from error
-
-
-def _input_rejection(error):
-    """Keep shared reader evidence private across the existing worker protocol."""
-    diagnostic = render(error, allowed=frozenset({Sensitivity.INPUT}))
-
-    if len(diagnostic) > 8192:
-        diagnostic = diagnostic[:8192] + ("\n"
-            "[ZIP decoder diagnostic truncated]")
-
-    return InputRejected(str(error), diagnostic=diagnostic)
+    return (
+        SnapshotAccess({"input": source}, max_member_bytes=MAX_INPUT_BYTES)
+        .read(SourceRef("input", member))
+        .contents
+    )

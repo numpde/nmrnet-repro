@@ -16,12 +16,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from nmr_diagnostics import DiagnosticCodec, DiagnosticSnapshot, Sensitive, Sensitivity, render
+from nmr_input.errors import InputReadError
 from provider_core.payload import JsonDataclassCodec
 
 from nmrnet_provider.geometry_protocol import encode_source_bytes, prepared_reply
 from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.source_contribution import (
-    GeometryContribution, GeometryInput, MemberInput, SourceBytes, SourceRejected,
+    GeometryContribution, GeometryInput, MemberInput, SourceBytes,
     SmilesContribution, SmilesInput, _encoded_result,
 )
 from nmrnet_provider.worker_protocol import MAX_PAYLOAD_BYTES, WorkerProtocolError
@@ -81,16 +83,48 @@ class GeometryContributionTests(unittest.TestCase):
         cause = InputRejected("Choose a valid source member.", diagnostic="PRIVATE_READER_DIAGNOSTIC")
         with patch("nmrnet_provider.source_contribution._records", side_effect=cause):
             result = decoded(self.reader.read_geometry(scientific_input=self.input()))
-        self.assertIsInstance(result.outcome, SourceRejected)
-        self.assertEqual("Choose a valid source member.", result.outcome.message)
-        self.assertEqual("PRIVATE_READER_DIAGNOSTIC", result.outcome.diagnostic)
-        self.assertNotIn("PRIVATE_READER_DIAGNOSTIC", result.outcome.message)
+        self.assertIsInstance(result.outcome, DiagnosticSnapshot)
+        source_view = render(result.outcome, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}),
+                             origins=frozenset({result.outcome.origin}))
+        self.assertIn("Choose a valid source member.", source_view)
+        self.assertNotIn("PRIVATE_READER_DIAGNOSTIC", source_view)
+        self.assertIn("PRIVATE_READER_DIAGNOSTIC", render(
+            result.outcome, allowed=frozenset(Sensitivity), origins=frozenset({result.outcome.origin}),
+        ))
 
     def test_operational_reader_failure_is_not_correctable_input(self):
         cause = RuntimeError("Original native failure")
         with patch("nmrnet_provider.source_contribution._records", side_effect=cause), self.assertRaises(RuntimeError) as caught:
             self.reader.read_geometry(scientific_input=self.input())
         self.assertIs(cause, caught.exception)
+
+    def test_typed_reader_facts_occurrence_cause_and_locations_survive_result_codec(self) -> None:
+        """Transport retains classifications; each projection chooses what it can show."""
+
+        selected_member = Sensitive("SOURCE_FACT_CURRENT_JOB", Sensitivity.INPUT)
+
+        try:
+            raise InputReadError(t"Cannot read the selected member: {selected_member=}") from ValueError("EXTERNAL_NATIVE_REASON")
+        except InputReadError as cause:
+            with patch("nmrnet_provider.source_contribution._records", side_effect=cause):
+                produced = self.reader.read_geometry(scientific_input=self.input())
+
+        restored = decoded(produced).outcome
+        codec = DiagnosticCodec()
+
+        self.assertEqual(codec.encode(produced.outcome), codec.encode(restored))
+        self.assertEqual("InputReadError", restored.error_type)
+        self.assertEqual("ValueError", restored.cause.error_type)
+
+        permitted = render(restored, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}),
+                           origins=frozenset({restored.origin}))
+
+        self.assertIn("SOURCE_FACT_CURRENT_JOB", permitted)
+        self.assertNotIn("EXTERNAL_NATIVE_REASON", permitted)
+        self.assertNotIn("SOURCE_FACT_CURRENT_JOB", render(restored))
+        self.assertIn("test_provider_geometry_worker.py", render(
+            restored, allowed=frozenset(Sensitivity), origins=frozenset({restored.origin}),
+        ))
 
     def test_complete_typed_output_limit_returns_no_partial_records(self):
         for diagnostic in (None, "PRIVATE_READER_DIAGNOSTIC"):
@@ -102,10 +136,12 @@ class GeometryContributionTests(unittest.TestCase):
                                    "request_base64": encode_source_bytes(request)} for index in range(1, 129)]
             with patch("nmrnet_provider.source_contribution._records", return_value=records):
                 result = decoded(self.reader.read_geometry(scientific_input=self.input()))
-            self.assertIsInstance(result.outcome, SourceRejected)
-            self.assertIn("complete output exceeds", result.outcome.message)
-            expected = None if diagnostic is None else "\n".join(f"Record {index}:\n{diagnostic}" for index in range(1, 129))
-            self.assertEqual(expected, result.outcome.diagnostic)
+            self.assertIsInstance(result.outcome, DiagnosticSnapshot)
+            projection = render(result.outcome, allowed=frozenset(Sensitivity),
+                                origins=frozenset({result.outcome.origin}))
+            self.assertIn("complete output exceeds", projection)
+            if diagnostic is not None:
+                self.assertIn("capture bound", projection)
             self.assertLess(len(_encoded_result(result)), MAX_PAYLOAD_BYTES)
 
     def input(self):
@@ -130,9 +166,11 @@ class SmilesContributionTests(unittest.TestCase):
         cause = InputRejected("Correct the SMILES.", diagnostic="PRIVATE_GENERATION_DIAGNOSTIC")
         with patch("nmrnet_provider.source_contribution.generate_conformers", side_effect=cause):
             result = decoded(generator.generate(scientific_input=value))
-        self.assertIsInstance(result.outcome, SourceRejected)
-        self.assertEqual(cause.diagnostic, result.outcome.diagnostic)
-        self.assertNotIn(cause.diagnostic, result.outcome.message)
+        self.assertIsInstance(result.outcome, DiagnosticSnapshot)
+        self.assertNotIn(cause.diagnostic, render(result.outcome))
+        self.assertIn(cause.diagnostic, render(
+            result.outcome, allowed=frozenset(Sensitivity), origins=frozenset({result.outcome.origin}),
+        ))
         cause = RuntimeError("Original RDKit failure")
         with patch("nmrnet_provider.source_contribution.generate_conformers", side_effect=cause), self.assertRaises(RuntimeError) as caught:
             generator.generate(scientific_input=value)

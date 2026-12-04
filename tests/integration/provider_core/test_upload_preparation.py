@@ -7,11 +7,13 @@ Upload session fixture covers actual TLS acquisition and durable publication.
 import asyncio
 import hashlib
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 from tests.fakes.job_input import facts, response
+from tests.fakes.attempt_store import admission, record
 from tests.fakes.uploads import UPLOAD_REF
 
 from nmrnet_provider.input_geometry import InputRejected
@@ -24,6 +26,7 @@ from nmrnet_provider.input_preparation import (
 from nmrnet_provider.smiles import GenerationSettings
 from nmrnet_provider.xyz import prepare_xyz
 from provider_core.uploads import VerifiedUpload
+from provider_core.attempt_record import acknowledge_start
 from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
 
 
@@ -68,6 +71,7 @@ class PreparationTests(unittest.IsolatedAsyncioTestCase):
     # silent-defaults: allow-contract -- Ordinary preparation allows two reader calls and one second; budget and deadline cases supply different limits.
     def owner(self, script, *, reads=2, seconds=1, allocator=None):
         return InputPreparation(
+            acknowledged=acknowledge_start(replace(record(), input=self.instructions.identity), admission()),
             uploads=self.uploads,
             on_source_observation=Mock(),
             source_api_transport=self.transports[0],
@@ -80,6 +84,29 @@ class PreparationTests(unittest.IsolatedAsyncioTestCase):
             max_worker_calls=reads,
             seconds=seconds,
         )
+
+    async def test_changed_instruction_identity_is_refused_before_source_or_worker_work(self) -> None:
+        owner = self.owner(AsyncMock())
+        self.addAsyncCleanup(owner.retire)
+        changed = verify_job_input(response(b"A different input revision"), feed=facts(b"A different input revision"))
+
+        with self.assertRaisesRegex(ValueError, "exact verified instructions"):
+            await owner.prepare(changed, require_execution=lambda: None)
+
+        self.uploads.inspect.assert_not_awaited()
+        self.uploads.acquire.assert_not_awaited()
+        self.assertEqual([], self.readers)
+        self.assertEqual((), owner.input_diagnostics)
+
+    def test_another_jobs_upload_workspace_is_refused_before_use(self) -> None:
+        self.uploads.job_ref = "job:other"
+
+        with self.assertRaisesRegex(ValueError, "this Job's Uploads"):
+            self.owner(AsyncMock())
+
+        self.uploads.inspect.assert_not_awaited()
+        self.uploads.acquire.assert_not_awaited()
+        self.assertEqual([], self.readers)
 
     async def test_selection_correction_reuses_exact_verified_bytes_and_retires_before_replacement(self):
         async def choose(_instructions, capability):
