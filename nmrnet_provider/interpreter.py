@@ -260,7 +260,7 @@ _TOOLS = (
             _tool(
                 "report_interpretation_problem",
                 "Report unverified interpretation difficulty and end this model visit. The issue category determines safe guidance; "
-                "message is a private explanation. Report an input obstacle, not a service or tool malfunction.",
+                "later models can request message through the interpretation history tool. Report an input obstacle, not a service or tool malfunction.",
                 {"issue": {"type": "string", "enum": list(_PROBLEM_GUIDANCE)}, "message": _TEXT},
             ),
         ],
@@ -602,7 +602,8 @@ class InputInterpreter:
         """Run one tool; successful preparation or a problem report ends selection.
 
         Inspection returns file metadata so the model can choose a preparation
-        call. Problem reports retain only a bounded, credential-redacted explanation.
+        call. Problem explanations stay bounded and credential-redacted in
+        protected diagnostics and on-demand interpretation history.
         """
 
         if name == "inspect_uploads":
@@ -641,7 +642,12 @@ class InputInterpreter:
             report = _InputProblemReport(arguments["issue"], message)
             cause = ModelReportedInputProblem(report)
 
-            raise ModelReportedInterpretationProblem(model_summary=_PROBLEM_GUIDANCE[report.issue]) from cause
+            # This text is history-tool content; the default prompt gets its catalogue only.
+            raise ModelReportedInterpretationProblem(
+                model_summary=f"{_PROBLEM_GUIDANCE[report.issue]}\n"
+                    f"\n"
+                    f"{message}"
+            ) from cause
 
         if name == "prepare_smiles":
             await capability.prepare_smiles(**arguments)

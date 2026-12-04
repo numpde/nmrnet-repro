@@ -226,7 +226,7 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
             ports.generator.generate.assert_awaited_once_with(b"CCl", 2)
             self.assertEqual(1, len(peer.request_bodies))
 
-    async def test_model_report_falls_back_to_successful_preparation(self):
+    async def test_model_report_is_read_on_demand_before_successful_preparation(self) -> None:
         ports = SessionPorts()
 
         async def first_reply(_headers, _raw):
@@ -236,7 +236,36 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
                 {"issue": "source_unit_unclear", "message": "PRIVATE REPORT"}
             )
 
-        async def second_reply(_headers, _raw):
+        async def second_reply(_headers, raw_request):
+            request_messages = json.loads(raw_request)["messages"]
+            history_replies = [message for message in request_messages if message.get("role") == "tool"]
+
+            if not history_replies:
+                catalogue = json.loads(request_messages[-1]["content"].split(": ", 1)[1])["history"]
+
+                self.assertEqual("unverified_interpretation_problem", catalogue["records"][0]["kind"])
+                self.assertNotIn("PRIVATE REPORT", json.dumps(request_messages))
+
+                return tool_reply(
+                    "history",
+                    "read_interpretation_records",
+                    {"records": [{"ref": catalogue["records"][0]["ref"]}]},
+                )
+
+            history_page = json.loads(history_replies[-1]["content"])["value"]["records"][0]
+
+            self.assertEqual(
+                {
+                    "claim": (
+                        "The language model could not determine the coordinate unit. "
+                        "Specify angstrom, nm or bohr in the request instructions.\n"
+                        "\n"
+                        "PRIVATE REPORT"
+                    )
+                },
+                json.loads(history_page["json_text"]),
+            )
+
             return tool_reply(
                 "prepare",
                 "prepare_smiles",
@@ -261,8 +290,10 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
 
             ports.generator.generate.assert_awaited_once_with(b"CCl", 2)
             self.assertEqual(1, len(first_peer.request_bodies))
-            self.assertEqual(1, len(second_peer.request_bodies))
+            self.assertEqual(2, len(second_peer.request_bodies))
             self.assertNotIn("PRIVATE REPORT", second_peer.request_bodies[0].decode())
+            self.assertIn("PRIVATE REPORT", second_peer.request_bodies[1].decode())
+            self.assertTrue(all((b"PRIVATE_MODEL_KEY" not in body) for body in second_peer.request_bodies))
             outcome = await session.execute(handle, report_condition=unexpected_condition)
 
             self.assertEqual(["prepare", "execute"], ports.worker.events)
