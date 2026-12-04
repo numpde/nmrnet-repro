@@ -9,11 +9,13 @@ import json
 import tempfile
 import unittest
 from base64 import b64decode
+from contextlib import AsyncExitStack
 from dataclasses import asdict, replace
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -22,21 +24,25 @@ from tests.fakes.attempts import complete_response, fail_response, observation, 
 from tests.fakes.credential import document, encoded
 from tests.fakes.hello import receipt
 from tests.fakes.job_input import facts, response
+from tests.fakes.tls_peer import TlsPeer
+from tests.integration.nmrnet.interpreter_ports import chat_endpoint, fixture_interpreter, tool_reply
 from tests.integration.nmrnet.prediction_process_worker import open_fixture_prediction, selected_artifacts
 from tests.integration.nmrnet.session_ports import CoordinateJsonPreparation
 
-from nmrnet_provider.session import NMRNetSession
-from nmrnet_provider.input_preparation import PreparationRetirementFailed
+from nmrnet_provider.input_preparation import InputPreparation, PreparationRetirementFailed
 from nmrnet_provider.interpreter import InterpreterEvidence
 from nmrnet_provider.process import hello_retry_policy
+from nmrnet_provider.session import NMRNetSession
+from nmrnet_provider.smiles import GenerationSettings
 from provider_core.api import ProviderAPI
 from provider_core.api_config import api_settings_with_material
 from provider_core.delivery_client import DeliveryEndpoint
 from provider_core.delivery_store import DeliveryQueue, QueueLimits
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.execution import ConditionRecovery, ObservationRecovery
+from provider_core.interpreter import InterpretationInputRejected
 from provider_core.job_service import HostFailurePolicy, JobOffering, JobService, JobServicePolicy
 from provider_core.ownership import LiveAttemptLimits
-from provider_core.interpreter import InterpretationInputRejected
 from provider_core.shared_delivery_client import SharedDeliveryClient
 from provider_core.shared_delivery_ipc import SharedDeliveryInbox, SharedDeliverySocket
 from provider_core.transport import HttpTransport
@@ -159,7 +165,10 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
         await self.run_two_jobs(first_refusal=None)
 
     async def test_declared_interpreter_refusal_keeps_model_for_the_following_job(self):
-        await self.run_two_jobs(first_refusal=InterpretationInputRejected("PRIVATE_REFUSAL_CREDENTIAL"))
+        await self.run_two_jobs(first_refusal=None, actual_refusal=True)
+
+    async def test_model_cannot_report_a_configured_credential(self):
+        await self.run_two_jobs(first_refusal=None, actual_refusal=True, credential_echo=True)
 
     async def test_known_refusal_after_failed_cleanup_is_durable_before_the_following_job(self) -> None:
         await self.run_two_jobs(
@@ -169,7 +178,7 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
             )
         )
 
-    async def run_two_jobs(self, *, first_refusal):
+    async def run_two_jobs(self, *, first_refusal, actual_refusal=False, credential_echo=False):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             events = root / "events.jsonl"
@@ -182,7 +191,54 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
             await prediction.start()
             wire = JobWire()
 
-            async with api_tls_peer("success", response_factory=wire.reply) as peer:
+            model_requests = []
+
+            async def report_input_refusal(_headers, raw):
+                request = json.loads(raw)
+                model_requests.append(request)
+
+                if len(model_requests) == 1:
+                    return tool_reply(
+                        "invalid-input",
+                        "prepare_pasted",
+                        {"source_text": "C1=CC=CC=C1", "source_format": "mol", "source_unit": "angstrom"},
+                    )
+
+                correction = next(
+                    message["content"]
+                    for message in request["messages"]
+                    if message.get("role") == "tool"
+                )
+
+                self.assertIn("Cannot read pasted coordinates: choose table or xyz", correction)
+                self.assertNotIn("PRIVATE_MODEL_KEY", correction)
+
+                return tool_reply(
+                    "reported-problem",
+                    "report_interpretation_problem",
+                    {
+                        "issue": "source_unit_unclear",
+                        "message": (
+                            "The selected coordinates need a declared unit; PRIVATE_MODEL_KEY was echoed."
+                            if credential_echo
+                            else "The selected coordinates need a declared unit."
+                        ),
+                    },
+                )
+
+            async with AsyncExitStack() as peers:
+                peer = await peers.enter_async_context(api_tls_peer("success", response_factory=wire.reply))
+                report_peer = unavailable_peer = None
+
+                if actual_refusal:
+                    report_peer = await peers.enter_async_context(
+                        TlsPeer("success", response_factory=report_input_refusal)
+                    )
+
+                    unavailable_peer = await peers.enter_async_context(
+                        TlsPeer("success", response_status=503, response_body=b"PRIVATE_MODEL_KEY endpoint unavailable")
+                    )
+
                 wire.origin = peer.origin
                 credential = encoded(document(key=wire.key))
                 ca = (Path(peer.scratch.name) / "cert.pem").read_bytes()
@@ -216,11 +272,15 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                 endpoint = DeliveryEndpoint(peer.origin, "provider:example", root / "delivery.sock")
                 accepted = []
 
+                def accept_locally(outcome):
+                    accepted.append(outcome)
+                    wire.events.append(("local_accept", outcome.job_ref))
+
                 inbox = SharedDeliveryInbox(
                     queue,
                     SharedDeliverySocket(endpoint.socket_path, None),
                     request_seconds=2,
-                    on_accepted=accepted.append,
+                    on_accepted=accept_locally,
                     on_failure=lambda failure, _facts: self.fail(str(type(failure))),
                 )
 
@@ -245,6 +305,19 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                 preparations = []
                 sessions = []
                 refused_preparations = []
+                actual_preparations = []
+                actual_choosers = []
+
+                reporting = ReportingSettings.from_config(
+                    {
+                        "logging": {"level": "WARNING"},
+                        "diagnostics": {
+                            "operator": ["public", "input", "operator"],
+                            "job": ["public", "input"],
+                            "model": ["public", "input"],
+                        },
+                    }
+                )
 
                 def new_preparation(acknowledged):
                     job_ref = acknowledged.start.input.job_ref
@@ -268,6 +341,43 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
 
                         return refused
 
+                    if actual_refusal and (job_ref == "job:first"):
+                        chooser = fixture_interpreter(
+                            (
+                                chat_endpoint(report_peer, identifier="report"),
+                                chat_endpoint(unavailable_peer, identifier="unavailable"),
+                            ),
+                            timeout_seconds=4,
+                        )
+
+                        unused_transport = SimpleNamespace(retire=AsyncMock())
+
+                        preparation = InputPreparation(
+                            acknowledged=acknowledged,
+                            uploads=SimpleNamespace(job_ref=job_ref),
+                            on_source_observation=Mock(),
+                            source_api_transport=unused_transport,
+                            source_store_transport=SimpleNamespace(retire=AsyncMock()),
+                            allocate_reader=Mock(
+                                side_effect=AssertionError("The declared refusal must not allocate a reader.")
+                            ),
+                            allocate_generator=Mock(
+                                side_effect=AssertionError("The declared refusal must not allocate a generator.")
+                            ),
+                            generation_settings=GenerationSettings(17, 200, 1),
+                            generation_seconds=5,
+                            chooser=chooser,
+                            max_worker_calls=2,
+                            seconds=10,
+                            reporting=reporting,
+                            diagnostic_secrets=("PRIVATE_MODEL_KEY",),
+                        )
+
+                        actual_preparations.append(preparation)
+                        actual_choosers.append(chooser)
+
+                        return preparation
+
                     return CoordinateJsonPreparation()
 
                 def new_session():
@@ -276,7 +386,8 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                         execution_identity={"image_id": "fixture"},
                         selected_artifacts=selected_artifacts(),
                         new_input_preparation=new_preparation,
-                        diagnostic_secrets=("PRIVATE_REFUSAL_CREDENTIAL",),
+                        reporting=reporting,
+                        diagnostic_secrets=("PRIVATE_REFUSAL_CREDENTIAL", "PRIVATE_MODEL_KEY"),
                     )
 
                     sessions.append(session)
@@ -331,8 +442,14 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
 
                     self.assertTrue(service.shutdown_ready)
                     self.assertFalse(service.claims.live_owners())
+
                     self.assertEqual(["job:first", "job:second"], wire.started)
                     self.assertEqual(preparations, wire.started)
+
+                    self.assertLess(
+                        wire.events.index(("local_accept", "job:first")),
+                        wire.events.index(("start", "job:second"))
+                    )
 
                     for job in wire.jobs:
                         self.assertLess(wire.events.index(("start", job)), wire.events.index(("input", job)))
@@ -347,11 +464,35 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(accepted[0].body_sha256, acknowledgements[1]["body_sha256"])
 
                     for outcome in (accepted[0], accepted[2]):
-                        if (first_refusal is not None) and (outcome.job_ref == "job:first"):
+                        if ((first_refusal is not None) or actual_refusal) and (outcome.job_ref == "job:first"):
                             failure = json.loads(outcome.body)
 
                             self.assertEqual("interpretation_failed", failure["failure_code"])
                             self.assertNotIn("PRIVATE_REFUSAL_CREDENTIAL", outcome.body.decode())
+                            self.assertNotIn("PRIVATE_MODEL_KEY", outcome.body.decode())
+
+                            if actual_refusal:
+                                diagnostic_text = json.dumps(failure["failure_diagnostic"])
+                                self.assertNotIn("Structured diagnostic projection unavailable", diagnostic_text)
+                                self.assertIn("InterpretationFailed", diagnostic_text)
+
+                                if credential_echo:
+                                    self.assertIn("ConversationFailed", diagnostic_text)
+
+                                retained = json.loads(actual_preparations[0].interpreter_diagnostics.content)
+                                retained_text = json.dumps(retained)
+
+                                self.assertIn("Cannot read pasted coordinates: choose table or xyz", retained_text)
+                                self.assertNotIn("PRIVATE_MODEL_KEY", json.dumps(retained))
+
+                                if credential_echo:
+                                    self.assertNotIn("The selected coordinates need a declared unit", retained_text)
+                                    self.assertIn("ConversationFailed", retained_text)
+                                else:
+                                    self.assertIn("The selected coordinates need a declared unit", retained_text)
+
+                                self.assertTrue(actual_choosers[0].retirement_confirmed)
+
                             continue
 
                         report = json.loads(b64decode(json.loads(outcome.body)["canonical_result_base64"]))
@@ -379,7 +520,7 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                 finally:
                     reopened.close()
 
-                if first_refusal is not None:
+                if (first_refusal is not None) or actual_refusal:
                     client = new_api()
 
                     try:
@@ -400,8 +541,9 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                     finally:
                         await client.retire()
 
-                    self.assertEqual(1, len(refused_preparations))
-                    refused_preparations[0].retire.assert_awaited_once_with()
+                    if first_refusal is not None:
+                        self.assertEqual(1, len(refused_preparations))
+                        refused_preparations[0].retire.assert_awaited_once_with()
 
             recorded = [json.loads(line) for line in events.read_text().splitlines()]
             starts = [item for item in recorded if item["event"] == "start"]
@@ -409,7 +551,7 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(1, len(starts))
             self.assertEqual({item["pid"] for item in recorded}, {starts[0]["pid"]})
 
-            expected_jobs = list(wire.jobs) if first_refusal is None else ["job:second"]
+            expected_jobs = list(wire.jobs) if ((first_refusal is None) and (not actual_refusal)) else ["job:second"]
 
             self.assertEqual(
                 [
