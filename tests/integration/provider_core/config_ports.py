@@ -27,14 +27,18 @@ class ConfigFiles:
         socket_group_id=None,
     ):
         self.root = Path(root)
+
         if socket_group_id is None:
             socket_group_id = os.getegid()
+
         self.credential = self.root / "signing.private.json"
         self.endpoint_directory = self.root / "interpreter.d"
+
         self.endpoint_directory.mkdir(mode=0o700, exist_ok=True)
         self.key = self.endpoint_directory / "interpreter.key"
         self.path = self.root / "provider.toml"
         self.state = self.root / "state"
+
         self.credential.write_bytes(encoded(document()))
         self.credential.chmod(0o600)
         self.key.write_bytes(b"PRIVATE_MODEL_KEY\n")
@@ -42,19 +46,36 @@ class ConfigFiles:
         ca = ca_line(ca_file)
         selected_model_ca = ca_file if model_ca_file is None else model_ca_file
         model_ca = ""
+
         if selected_model_ca is not None:
             sibling = self.endpoint_directory / "model-ca.pem"
+
             if Path(selected_model_ca).exists():
                 sibling.write_bytes(Path(selected_model_ca).read_bytes())
+
             model_ca = ca_line(sibling.name)
+
         store_ca = ca if store_ca_file is None else ca_line(store_ca_file)
         self.endpoint = self.endpoint_directory / "00-primary.toml"
+
         self.endpoint.write_text(f"""url = {json.dumps(model_origin + "/chat")}
 model = "fixture-model"
 key_file = {json.dumps(self.key.name)}
 {model_ca}""")
+
         self.endpoint.chmod(0o600)
-        self.raw = f"""[api]
+
+        self.raw = f"""[logging]
+level = "WARNING"
+[logging.namespaces]
+nmrnet_provider = "INFO"
+nmrnet_inference = "INFO"
+"provider_core.runner" = "INFO"
+[diagnostics]
+operator = ["public", "input", "operator"]
+job = ["public", "input"]
+model = ["public", "input"]
+[api]
 origin = {json.dumps(api_origin)}
 profile = "dev-local"
 topology = "dev-local"
@@ -109,6 +130,7 @@ recovery_seconds = 30
 retry_max_seconds = 30
 settle_seconds = 5
 """.encode()
+
         self.write(self.raw)
 
     def write(self, raw):

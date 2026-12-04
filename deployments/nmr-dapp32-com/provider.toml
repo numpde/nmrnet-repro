@@ -1,6 +1,19 @@
 # Copy to deployments/<name>/provider.toml. Credentials remain in the common
 # host directory and are mounted directly by that deployment's provider.yaml.
 
+[logging]
+level = "WARNING"
+
+[logging.namespaces]
+nmrnet_provider = "INFO"
+nmrnet_inference = "INFO"
+"provider_core.runner" = "INFO"
+
+[diagnostics]
+operator = ["public", "input", "operator"]
+job = ["public", "input"]
+model = ["public", "input"]
+
 [api]
 origin = "https://nmr.dapp32.com"
 profile = "run"

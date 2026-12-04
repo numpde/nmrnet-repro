@@ -6,7 +6,8 @@ existing policy objects as NMRPeak 1697dc84dd1d76ae25b04efc8183fd80614000e5,
 nmrpeak_provider/provider_config.py:91-225 does. Differences are deliberate:
 explicit secret ownership, private path/error evidence, looped descriptor reads,
 retained close failures and CA materialization from the admitted bytes.
-No HTTP, worker or journal is acquired here. Settings take effect after restart.
+No HTTP, worker or journal is acquired here. Service settings take effect after
+restart; each Attempt separately captures reporting from the selected TOML.
 """
 
 from tools.container_guard import require_container
@@ -15,6 +16,7 @@ require_container()
 
 import hashlib
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -34,6 +36,7 @@ from provider_core.api_config import (
 from provider_core.attempt_record import RecoveryScope
 from provider_core.chat import ChatEndpointFactory
 from provider_core.delivery_client import DeliveryEndpoint
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.ownership import LiveAttemptLimits
 from provider_core.interpreter_settings import capture_interpreter_endpoint, read_interpreter_endpoints
 from provider_core.job_service import JobServicePolicy
@@ -128,13 +131,18 @@ class ProviderConfig:
     source_sha256: str
 
 
-def load_provider_config(path):
+def load_provider_config(path: Path) -> ProviderConfig:
     """Read admitted startup files once; never discover credentials or endpoints."""
 
     return _read_provider_config(path, read_startup_file, read_api_file=read_startup_file)
 
 
-def _read_provider_config(path, read_file, *, read_api_file):
+def _read_provider_config(
+    path: Path,
+    read_file: Callable[..., bytes],
+    *,
+    read_api_file: Callable[..., bytes],
+) -> ProviderConfig:
     """Use the same admission path for runtime and exact-byte offline capture."""
     (raw, document) = _configuration_document(path, read_file)
     digest = hashlib.sha256(raw)
@@ -166,7 +174,7 @@ def _read_provider_config(path, read_file, *, read_api_file):
         raise ConfigurationRejected(str(cause), cause=cause) from None
 
 
-def _configuration_document(path, read_file):
+def _configuration_document(path: Path, read_file: Callable[..., bytes]) -> tuple[bytes, dict[str, object]]:
     """Decode the one existing configuration envelope for every explicit purpose."""
     raw = read_file(path, maximum_bytes=65536)
 
@@ -177,9 +185,17 @@ def _configuration_document(path, read_file):
 
     _fields(
         document,
-        {"api", "interpreter", "uploads", "preparation", "lifecycle", "delivery", "service"},
+        {"api", "interpreter", "uploads", "preparation", "lifecycle", "delivery", "service", "logging", "diagnostics"},
         "configuration",
     )
+
+    try:
+        ReportingSettings.from_config(document)
+    except (KeyError, TypeError, ValueError) as cause:
+        raise ConfigurationRejected(
+            "reporting requires valid SDK logging levels and diagnostic category lists.",
+            cause=cause
+        ) from None
 
     return (raw, document)
 
@@ -258,11 +274,13 @@ def _interpreter(table, read_file, digest):
             {"ca_file", "reasoning_effort"},
         )
 
-        endpoints.append(capture_interpreter_endpoint(
-            definition,
-            transport={"request_bytes": 65536, "response_bytes": 262144, "retirement_seconds": 5},
-            read_material=read_file,
-        ))
+        endpoints.append(
+            capture_interpreter_endpoint(
+                definition,
+                transport={"request_bytes": 65536, "response_bytes": 262144, "retirement_seconds": 5},
+                read_material=read_file,
+            )
+        )
 
     return InterpreterConfig(tuple(endpoints), table["timeout_seconds"])
 

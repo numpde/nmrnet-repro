@@ -6,7 +6,9 @@ import hashlib
 import json
 import signal
 import unittest
+from nmr_diagnostics import DiagnosticError, Sensitive, Sensitivity
 from dataclasses import fields, replace
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -16,6 +18,7 @@ from tests.fakes.tls_peer import TlsPeer
 from tests.integration.nmrnet.interpreter_ports import tool_reply
 from tests.integration.nmrnet.prediction_process_worker import open_fixture_prediction
 from tests.integration.nmrnet.process_ports import ProcessPeers
+from tests.integration.nmrnet.normative.test_nmrnet_runtime import acknowledged_job
 
 from nmrnet_provider import process as provider_process
 from nmrnet_provider.input_geometry import InputRejected
@@ -28,6 +31,7 @@ from nmrnet_provider.worker_protocol import WorkerProtocolError
 from provider_core.api import ApiFailure
 from provider_core.attempt_record import acknowledge_start
 from provider_core.controller import ControllerFailed
+from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.conversation import ConversationRetirementFailed
 from provider_core.execution import ExecutionFailed
 from provider_core.interpreter import InterpretationFailed
@@ -35,6 +39,181 @@ from provider_core.transport import HttpResponse
 
 
 class ForegroundProcessTests(unittest.IsolatedAsyncioTestCase):
+    async def test_each_session_captures_selected_policy_for_inputs_and_retry_notices(self) -> None:
+        """Two real session factories reload policy; the service scheduler is controlled."""
+
+        async with ProcessPeers() as fixture:
+            fixture.files.state.mkdir(mode=0o700)
+            (prediction, runner) = open_fixture_prediction(fixture.root)
+            (execution, artifacts) = runtime_facts(fixture.models, fixture.config)
+            constructed = asyncio.get_running_loop().create_future()
+            loaded: list[ReportingSettings] = []
+            preparations = []
+            sessions = []
+
+            def load_reporting() -> ReportingSettings:
+                snapshot = ReportingSettings.load(fixture.files.path)
+
+                loaded.append(snapshot)
+
+                return snapshot
+
+            class ObservedService:
+                retry_notice = provider_process.JobService.retry_notice
+                recovery_notice = provider_process.JobService.recovery_notice
+
+                def __init__(self, **options):
+                    self.options = options
+                    self.shutdown_ready = False
+
+                    constructed.set_result(self)
+
+                async def serve(self) -> None:
+                    await self.options["stopping"].wait()
+                    self.shutdown_ready = True
+
+            with (
+                patch.object(provider_process, "JobService", ObservedService),
+                patch("nmrnet_provider.runtime.InputInterpreter", wraps=InputInterpreter) as interpreters,
+            ):
+                task = asyncio.create_task(
+                    provider_process.run_provider(
+                        fixture.config,
+                        prediction=prediction,
+                        execution_identity=execution,
+                        selected_artifacts=artifacts,
+                        reporting=ReportingSettings.load(fixture.files.path),
+                        load_reporting=load_reporting,
+                    )
+                )
+
+                try:
+                    service = await asyncio.wait_for(asyncio.shield(constructed), 5)
+                    offering = service.options["offerings"][0]
+                    first = offering.new_session()
+
+                    sessions.append(first)
+                    first_preparation = first._new_input_preparation(acknowledged_job("job:reporting-first"))
+
+                    preparations.append(first_preparation)
+                    self.assertIs(first._reporting, loaded[0])
+                    self.assertIs(first._reporting, first_preparation._reporting)
+                    self.assertIs(first._reporting, interpreters.call_args_list[0].args[0].keywords["reporting"])
+
+                    def observation() -> DiagnosticError:
+                        external_observation = Sensitive(
+                            "ATTEMPT_REPORT_CANARY PRIVATE_MODEL_KEY",
+                            Sensitivity.EXTERNAL
+                        )
+
+                        return DiagnosticError(t"Upload observation: {external_observation}")
+
+                    with patch.object(provider_process._LOG, "warning") as warning:
+                        first_preparation._uploads._recovery.on_retry(observation(), 0.25)
+
+                    self.assertNotIn("ATTEMPT_REPORT_CANARY", warning.call_args.args[1])
+                    self.assertNotIn("PRIVATE_MODEL_KEY", warning.call_args.args[1])
+
+                    original = 'operator = ["public", "input", "operator"]'
+
+                    updated = (
+                        fixture.files.path
+                        .read_text()
+                        .replace(
+                            original,
+                            'operator = ["public", "input", "operator", "external"]',
+                            1
+                        )
+                    )
+
+                    self.assertNotEqual(fixture.files.path.read_text(), updated)
+                    fixture.files.write(updated.encode())
+                    second = offering.new_session()
+
+                    sessions.append(second)
+                    second_preparation = second._new_input_preparation(acknowledged_job("job:reporting-second"))
+
+                    preparations.append(second_preparation)
+                    self.assertEqual(2, len(loaded))
+                    self.assertIs(second._reporting, loaded[1])
+                    self.assertIsNot(first._reporting, second._reporting)
+                    self.assertIs(second._reporting, second_preparation._reporting)
+                    self.assertIs(second._reporting, interpreters.call_args_list[1].args[0].keywords["reporting"])
+                    self.assertEqual("job:reporting-first", first_preparation._uploads.job_ref)
+                    self.assertEqual("job:reporting-second", second_preparation._uploads.job_ref)
+
+                    with patch.object(provider_process._LOG, "warning") as warning:
+                        second_preparation._uploads._recovery.on_retry(observation(), 0.25)
+
+                    self.assertIn("ATTEMPT_REPORT_CANARY", warning.call_args.args[1])
+                    self.assertNotIn("PRIVATE_MODEL_KEY", warning.call_args.args[1])
+
+                    with patch.object(provider_process._LOG, "warning") as warning:
+                        first_preparation._uploads._recovery.on_retry(observation(), 0.25)
+
+                    self.assertNotIn("ATTEMPT_REPORT_CANARY", warning.call_args.args[1])
+                    fixture.files.write(updated.replace('"external"', '"secret"').encode())
+
+                    with self.assertRaises(ValueError):
+                        offering.new_session()
+
+                    self.assertEqual(2, len(loaded))
+                finally:
+                    try:
+                        for preparation in reversed(preparations):
+                            await preparation.retire()
+
+                        for session in sessions:
+                            await session.retire()
+                    finally:
+                        if constructed.done() and not constructed.cancelled():
+                            constructed.result().options["stopping"].set()
+                        else:
+                            task.cancel()
+
+                        try:
+                            await asyncio.wait_for(asyncio.shield(task), 10)
+                        finally:
+                            runner.close()
+
+    async def test_invalid_reporting_policy_refuses_before_native_or_api_work(self) -> None:
+        """The failed policy cannot authorize its own error rendering or a default fallback."""
+
+        async with ProcessPeers() as fixture:
+            raw = fixture.files.path.read_bytes()
+
+            for (policy_name, invalid) in (
+                ("logging", raw.replace(b'level = "WARNING"', b'level = "PRIVATE_POLICY_CANARY"')),
+                ("job_categories", raw.replace(b'job = ["public", "input"]', b'job = ["public", "secret"]')),
+            ):
+                with self.subTest(policy=policy_name):
+                    fixture.files.write(invalid)
+
+                    with (
+                        patch.object(provider_process, "ProviderLifetime") as lifetime,
+                        patch.object(provider_process, "open_prediction", autospec=True) as prediction,
+                        patch.object(provider_process._LOG, "error") as error,
+                    ):
+                        status = provider_process.main(
+                            [
+                                "--config",
+                                str(fixture.files.path),
+                                "--models",
+                                str(fixture.models),
+                                "--proxy-socket",
+                                str(fixture.root / "proxy.sock"),
+                                "--check-config",
+                            ]
+                        )
+
+                    self.assertEqual(1, status)
+                    lifetime.assert_not_called()
+                    prediction.assert_not_called()
+                    self.assertEqual([], fixture.events)
+                    error.assert_called_once()
+                    self.assertIn("ValueError", error.call_args.args[1])
+                    self.assertNotIn("PRIVATE_POLICY_CANARY", error.call_args.args[1])
+
     async def test_hello_timeout_recovers_in_same_foreground_process(self):
         async with ProcessPeers() as fixture:
             fixture.files.path.write_text(
@@ -241,6 +420,8 @@ class ForegroundProcessTests(unittest.IsolatedAsyncioTestCase):
                             prediction=prediction,
                             execution_identity=execution,
                             selected_artifacts=artifacts,
+                            reporting=ReportingSettings.load(fixture.files.path),
+                            load_reporting=partial(ReportingSettings.load, fixture.files.path),
                         )
                     )
 

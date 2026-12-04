@@ -7,7 +7,6 @@ from unittest.mock import patch
 from tests.integration.nmrnet.prediction_process_worker import open_fixture_prediction
 
 from nmrnet_provider import process
-from nmrnet_provider.runtime_logging import configure_logging
 
 if __name__ == "__main__":
     root = Path(sys.argv[1])
@@ -24,10 +23,8 @@ if __name__ == "__main__":
         return call
 
     try:
-        reporting = configure_logging(None)
-
         with patch.object(process, "open_prediction", side_effect=fixture_prediction):
-            status = process.main(sys.argv[2:], reporting=reporting)
+            status = process.main(sys.argv[2:])
     finally:
         for runner in runners:
             runner.close()

@@ -6,7 +6,7 @@ require_container()
 
 import argparse
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from functools import partial
 import hashlib
@@ -19,6 +19,7 @@ import signal
 
 from provider_core.failure_collection import FailureCollector
 from provider_core.diagnostic_reporting import ReportingSettings
+from provider_core.diagnostic_text import configure_logging as configure_sdk_logging
 from provider_core.execution import ConditionRecovery, ObservationRecovery
 from provider_core.api_errors import ApiFailure
 from provider_core.job_service import HostFailurePolicy, JobOffering, JobService
@@ -31,7 +32,7 @@ from nmrnet_provider.config import ConfigurationRejected, ProviderConfig, load_p
 from nmrnet_provider.process_reports import failure_evidence
 from nmrnet_provider.runtime import capture_interpreter_settings, new_input_preparation, open_prediction
 from nmrnet_provider.session import NMRNetSession
-from nmrnet_provider.runtime_logging import reporting_settings
+from nmrnet_provider.runtime_logging import configure_logging as configure_routine_logging
 from tools.artifacts import safe_member_name
 
 # This module's logger holds no runtime policy or startup input.
@@ -204,12 +205,17 @@ def runtime_facts(models_path, config):
     )
 
 
-async def run_provider(config, *, prediction, execution_identity, selected_artifacts, reporting=None):
+async def run_provider(
+    config: ProviderConfig,
+    *,
+    prediction,
+    execution_identity,
+    selected_artifacts,
+    reporting: ReportingSettings,
+    load_reporting: Callable[[], ReportingSettings],
+) -> None:
     """Retain the resident model until SDK Attempts and their input scopes settle."""
     stopping = asyncio.Event()
-
-    if reporting is None:
-        reporting = reporting_settings(os.environ.get("NMRNET_LOG_LEVEL"))
 
     clients = ProviderClients(
         config.api,
@@ -222,7 +228,7 @@ async def run_provider(config, *, prediction, execution_identity, selected_artif
     interpreter_settings = capture_interpreter_settings(config)
     secrets = interpreter_settings.diagnostic_secrets
 
-    def notice(failure, facts):
+    def notice(failure, facts, *, reporting: ReportingSettings) -> None:
         _LOG.warning(
             "Input observation: %s",
             json.dumps(
@@ -249,20 +255,22 @@ async def run_provider(config, *, prediction, execution_identity, selected_artif
 
             if not stopping.is_set():
 
-                def new_session():
+                def new_session() -> NMRNetSession:
+                    attempt_reporting = load_reporting()
+
                     return NMRNetSession(
                         prediction=prediction,
                         execution_identity=execution_identity,
                         selected_artifacts=selected_artifacts,
-                        reporting=reporting,
+                        reporting=attempt_reporting,
                         diagnostic_secrets=secrets,
                         new_input_preparation=partial(
                             new_input_preparation,
                             config,
                             stopping=stopping,
                             interpreter_settings=interpreter_settings,
-                            on_notice=notice,
-                            reporting=reporting,
+                            on_notice=partial(notice, reporting=attempt_reporting),
+                            reporting=attempt_reporting,
                         ),
                     )
 
@@ -333,10 +341,7 @@ async def run_provider(config, *, prediction, execution_identity, selected_artif
     failures.raise_if_any()
 
 
-def main(arguments: Sequence[str] | None = None, *, reporting: ReportingSettings | None = None) -> int:
-    if reporting is None:
-        reporting = reporting_settings(os.environ.get("NMRNET_LOG_LEVEL"))
-
+def main(arguments: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
 
     parser.add_argument("--config", type=Path, required=True)
@@ -346,9 +351,19 @@ def main(arguments: Sequence[str] | None = None, *, reporting: ReportingSettings
 
     parser.add_argument("--check-config", action="store_true")
     options = parser.parse_args(arguments)
+    reporting = ReportingSettings.emergency()
+    load_reporting = partial(ReportingSettings.load, options.config)
     secrets = ()
 
     try:
+        reporting = load_reporting()
+        routine_level = os.environ.get("NMRNET_LOG_LEVEL")
+
+        if routine_level is None:
+            configure_sdk_logging(reporting.logging_level_name, namespaces=reporting.logging_namespaces)
+        else:
+            configure_routine_logging(routine_level)
+
         config = route_provider_config(
             load_provider_config(options.config),
             proxy_socket=options.proxy_socket,
@@ -375,6 +390,7 @@ def main(arguments: Sequence[str] | None = None, *, reporting: ReportingSettings
                     execution_identity=execution,
                     selected_artifacts=artifacts,
                     reporting=reporting,
+                    load_reporting=load_reporting,
                 )
             )
     except BaseException as cause:
@@ -389,6 +405,4 @@ def main(arguments: Sequence[str] | None = None, *, reporting: ReportingSettings
 
 
 if __name__ == "__main__":
-    from nmrnet_provider.runtime_logging import configure_logging
-
-    raise SystemExit(main(reporting=configure_logging(os.environ.get("NMRNET_LOG_LEVEL"))))
+    raise SystemExit(main())
