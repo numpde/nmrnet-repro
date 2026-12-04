@@ -409,7 +409,7 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_oversized_report_is_corrected_by_utf8_bytes_before_capture(self) -> None:
         ports = SessionPorts()
-        oversized_explanation = "é" * 1025
+        oversized_explanation = "é" * 1024 + "a"
 
         async def respond(_headers: object, raw: bytes) -> bytes:
             messages = json.loads(raw)["messages"]
@@ -449,6 +449,44 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("ADMITTED_MODEL_REPORT", owner.interpreter_diagnostics.content.decode())
             self.assertNotIn(oversized_explanation, owner.interpreter_diagnostics.content.decode())
             self.assertEqual([], ports.worker.events)
+            ports.allocate_generator.assert_not_called()
+
+    async def test_maximum_utf8_report_is_retained_without_correction(self) -> None:
+        """A full-byte report remains protected evidence without starting science."""
+        ports = SessionPorts()
+        model_explanation = "é" * 1024
+
+        self.assertEqual(2048, len(model_explanation.encode("utf-8")))
+
+        async def respond(_headers: object, _raw: bytes) -> bytes:
+            return tool_reply(
+                "report",
+                "report_interpretation_problem",
+                {"issue": "other_input_problem", "message": model_explanation},
+            )
+
+        async with TlsPeer("success", response_factory=respond) as peer:
+            chooser = fixture_interpreter((chat_endpoint(peer),), timeout_seconds=2)
+            owner = ports.owner(chooser.run, chooser=chooser)
+            session = ports.make_session(owner)
+
+            self.addAsyncCleanup(session.retire)
+
+            outcome = await session.prepare(
+                ports.acknowledged,
+                ports.instructions,
+                report_condition=unexpected_condition,
+            )
+
+            self.assertIsInstance(outcome, AnalysisFailure)
+            self.assertEqual("interpretation_failed", outcome.code.value)
+            self.assertEqual(1, len(peer.request_bodies))
+            retained_diagnostics = json.dumps(json.loads(owner.interpreter_diagnostics.content), ensure_ascii=False)
+
+            self.assertIn(model_explanation, retained_diagnostics)
+            self.assertNotIn("PRIVATE_MODEL_KEY", retained_diagnostics)
+            self.assertEqual([], ports.worker.events)
+            ports.allocate_reader.assert_not_called()
             ports.allocate_generator.assert_not_called()
 
     async def test_real_rejection_is_corrected_in_the_same_conversation_before_one_generation(self):

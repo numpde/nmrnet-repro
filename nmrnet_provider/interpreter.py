@@ -185,6 +185,11 @@ _INTEGER = {"type": "integer"}
 # repo-check: allow-module-constant
 _TEXT = {"type": "string"}
 
+# This fixed tool-protocol byte bound must agree in model guidance and dispatch;
+# it is not a deployment policy. JSON Schema maxLength counts characters, not bytes.
+# repo-check: allow-module-constant
+_MAX_PROBLEM_MESSAGE_BYTES = 2048
+
 # Admitted input-problem codes map to these provider-authored public explanations.
 # repo-check: allow-module-constant
 _PROBLEM_GUIDANCE = {
@@ -261,7 +266,13 @@ _TOOLS = (
                 "report_interpretation_problem",
                 "Report unverified interpretation difficulty and end this model visit. The issue category determines safe guidance; "
                 "later models can request message through the interpretation history tool. Report an input obstacle, not a service or tool malfunction.",
-                {"issue": {"type": "string", "enum": list(_PROBLEM_GUIDANCE)}, "message": _TEXT},
+                {
+                    "issue": {"type": "string", "enum": list(_PROBLEM_GUIDANCE)},
+                    "message": {
+                        "type": "string",
+                        "description": f"Private explanation: use nonblank, single-line printable text of at most {_MAX_PROBLEM_MESSAGE_BYTES} UTF-8 bytes (not characters).",
+                    },
+                },
             ),
         ],
         ensure_ascii=True,
@@ -617,19 +628,23 @@ class InputInterpreter:
             return ToolReply(await capability.inspect_upload(arguments["upload_ref"]))
 
         if name == "report_interpretation_problem":
-            message = self._redact(arguments["message"])
+            explanation = self._redact(arguments["message"])
 
-            if not message.strip() or not message.isprintable() or (len(message.encode("utf-8")) > 2048):
-                raise ToolRejected("Provide a nonblank, single-line printable explanation within 2048 UTF-8 bytes.")
+            if not (
+                explanation.strip() and
+                explanation.isprintable() and
+                (len(explanation.encode("utf-8")) <= _MAX_PROBLEM_MESSAGE_BYTES)
+            ):
+                raise ToolRejected(f"Provide a nonblank, single-line printable explanation within {_MAX_PROBLEM_MESSAGE_BYTES} UTF-8 bytes.")
 
-            report = _InputProblemReport(arguments["issue"], message)
+            report = _InputProblemReport(arguments["issue"], explanation)
             cause = ModelReportedInputProblem(report)
 
             # This text is history-tool content; the default prompt gets its catalogue only.
             raise ModelReportedInterpretationProblem(
                 model_summary=f"{_PROBLEM_GUIDANCE[report.issue]}\n"
                     f"\n"
-                    f"{message}"
+                    f"{explanation}"
             ) from cause
 
         if name == "prepare_smiles":

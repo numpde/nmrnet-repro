@@ -229,7 +229,22 @@ class InterpreterRouteTests(unittest.IsolatedAsyncioTestCase):
     async def test_model_report_is_read_on_demand_before_successful_preparation(self) -> None:
         ports = SessionPorts()
 
-        async def first_reply(_headers, _raw):
+        async def first_reply(_headers: object, raw_request: bytes) -> bytes:
+            advertised_tools = json.loads(raw_request)["tools"]
+
+            report_tool = next(
+                tool["function"]
+                for tool in advertised_tools
+                if tool["function"]["name"] == "report_interpretation_problem"
+            )
+
+            message_schema = report_tool["parameters"]["properties"]["message"]
+
+            self.assertEqual("string", message_schema["type"])
+            self.assertIn("nonblank, single-line printable", message_schema["description"])
+            self.assertIn("2048 UTF-8 bytes", message_schema["description"])
+            self.assertNotIn("maxLength", message_schema)
+
             return tool_reply(
                 "report",
                 "report_interpretation_problem",
