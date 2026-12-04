@@ -73,8 +73,4 @@ def select_member(source: bytes, member: str) -> bytes:
     from nmr_input.access import SnapshotAccess
     from nmr_input.refs import SourceRef
 
-    return (
-        SnapshotAccess({"input": source}, max_member_bytes=MAX_INPUT_BYTES)
-        .read(SourceRef("input", member))
-        .contents
-    )
+    return SnapshotAccess({"input": source}, max_member_bytes=MAX_INPUT_BYTES).read(SourceRef("input", member)).contents

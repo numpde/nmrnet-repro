@@ -86,7 +86,12 @@ def open_prediction(config, *, declaration_sha256, reporting=None):
 
 
 def new_input_preparation(
-    config, acknowledged: AcknowledgedAttempt, *, stopping, interpreter_settings, on_notice,
+    config,
+    acknowledged: AcknowledgedAttempt,
+    *,
+    stopping,
+    interpreter_settings,
+    on_notice,
     reporting: ReportingSettings | None = None,
 ) -> InputPreparation:
     """Construct one acknowledged Job's source owners without starting I/O."""

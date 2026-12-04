@@ -162,10 +162,12 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
         await self.run_two_jobs(first_refusal=InterpretationInputRejected("PRIVATE_REFUSAL_CREDENTIAL"))
 
     async def test_known_refusal_after_failed_cleanup_is_durable_before_the_following_job(self) -> None:
-        await self.run_two_jobs(first_refusal=PreparationRetirementFailed(
-            (("interpreter_retirement", OSError("Unconfirmed input cleanup")),),
-            operation_failure=InterpretationInputRejected("PRIVATE_REFUSAL_CREDENTIAL"),
-        ))
+        await self.run_two_jobs(
+            first_refusal=PreparationRetirementFailed(
+                (("interpreter_retirement", OSError("Unconfirmed input cleanup")),),
+                operation_failure=InterpretationInputRejected("PRIVATE_REFUSAL_CREDENTIAL"),
+            )
+        )
 
     async def run_two_jobs(self, *, first_refusal):
         with tempfile.TemporaryDirectory() as temporary:

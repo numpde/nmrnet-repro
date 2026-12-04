@@ -33,6 +33,7 @@ from provider_core.uploads import VerifiedUpload
 class SourceCallTests(unittest.IsolatedAsyncioTestCase):
     def runner(self, *, fail_read=False):
         bootstrap = "from provider_core.process_worker import main\n"
+
         if fail_read:
             bootstrap += (
                 "from unittest.mock import patch\n"
@@ -41,28 +42,47 @@ class SourceCallTests(unittest.IsolatedAsyncioTestCase):
             )
         else:
             bootstrap += "main()\n"
+
         runner = RunningSupervisor(role="reader", worker_argv=(sys.executable, "-c", bootstrap))
+
         self.addCleanup(runner.close)
+
         return runner
 
     def client(self, runner):
         permission = Mock()
         client = GeometryClient(policy=NativePolicy(5, 5, 5), require_execution=permission)
+
         # These are fixture-owned SDK endpoints, replacing only deployment paths.
         client.runner = {
             **client.runner,
             "socket": str(runner.socket_path),
             "lease_file": str(runner.endpoint / ".owner-session.lock"),
         }
+
         self.addAsyncCleanup(client.retire)
-        return client, permission
+
+        return (client, permission)
 
     async def test_two_one_use_calls_keep_exact_atom_order_and_retire_before_replacement(self):
         runner = self.runner()
-        for source, coordinates in ((b"H 0 0 0\nC 1.09 0 0\n", [1.09, 0, 0]), (b"C 0 0 0\nH 0 1.09 0\n", [0, 1.09, 0])):
-            client, permission = self.client(runner)
+
+        for (source, coordinates) in (
+            (
+            b"H 0 0 0\n"
+            b"C 1.09 0 0\n",
+            [1.09, 0, 0]
+        ),
+            (
+                b"C 0 0 0\n"
+            b"H 0 1.09 0\n",
+                [0, 1.09, 0]
+            )
+        ):
+            (client, permission) = self.client(runner)
             (geometry,) = await client.read(source, source_format="table", source_unit="angstrom", selection=None)
             packet = json.loads(geometry.request_bytes)
+
             self.assertEqual(packet["atoms"], [row.split()[0].decode() for row in source.splitlines()])
             self.assertEqual(packet["coordinates"][1], coordinates)
             self.assertEqual((1, 2), geometry.source_positions)
@@ -70,14 +90,22 @@ class SourceCallTests(unittest.IsolatedAsyncioTestCase):
             await client.retire()
             self.assertTrue(client.call.host.retired)
             self.assertEqual([], list(runner.scratch.iterdir()))
+
         self.assertNotIn("rdkit", sys.modules)
         self.assertNotIn("torch", sys.modules)
 
     async def test_expected_source_rejection_is_correctable_after_sdk_retirement(self):
         runner = self.runner()
-        client, _permission = self.client(runner)
+        (client, _permission) = self.client(runner)
+
         with self.assertRaises(ToolRejected):
-            await client.read(b"invalid private geometry", source_format="table", source_unit="angstrom", selection=None)
+            await client.read(
+                b"invalid private geometry",
+                source_format="table",
+                source_unit="angstrom",
+                selection=None
+            )
+
         await client.retire()
         self.assertTrue(client.call.host.retired)
         self.assertEqual([], list(runner.scratch.iterdir()))
@@ -86,7 +114,7 @@ class SourceCallTests(unittest.IsolatedAsyncioTestCase):
         """A native refusal keeps its type and locations without granting input disclosure."""
 
         runner = self.runner()
-        client, _permission = self.client(runner)
+        (client, _permission) = self.client(runner)
 
         with self.assertRaises(ToolRejected) as caught:
             await client.inspect_upload(b"PK\x03\x04PRIVATE_TRUNCATED_ARCHIVE")
@@ -118,30 +146,46 @@ class SourceCallTests(unittest.IsolatedAsyncioTestCase):
 
     async def selected_upload_failure(self, *, fail_worker_retirement: bool, fail_chooser_retirement: bool) -> None:
         ports = SessionPorts()
-        reporting = ReportingSettings.from_config({
-            "logging": {"level": "WARNING"},
-            "diagnostics": {
-                "operator": ["public", "input", "operator", "external"],
-                "job": ["public", "input"],
-            },
-        })
+
+        reporting = ReportingSettings.from_config(
+            {
+                "logging": {"level": "WARNING"},
+                "diagnostics": {
+                    "operator": ["public", "input", "operator", "external"],
+                    "job": ["public", "input"],
+                },
+            }
+        )
+
         stream = BytesIO()
         member_name = "SOURCE_FACT_CURRENT_JOB-PRIVATE_MODEL_KEY.xyz"
 
         with ZipFile(stream, "w", compression=ZIP_STORED) as writer:
-            writer.writestr("existing.xyz", b"1\nAuthored oxygen\nO 0 0 0\n")
+            writer.writestr("existing.xyz",
+                b"1\n"
+                b"Authored oxygen\n"
+                b"O 0 0 0\n")
 
         source = stream.getvalue()
+
         ports.uploads.acquire.return_value = VerifiedUpload(
-            ports.instructions.job_ref, UPLOAD_REF, len(source), "sha256:" + hashlib.sha256(source).hexdigest(), source,
+            ports.instructions.job_ref,
+            UPLOAD_REF,
+            len(source),
+            "sha256:" + hashlib.sha256(source).hexdigest(),
+            source,
         )
+
         runner = self.runner()
-        client, _permission = self.client(runner)
+        (client, _permission) = self.client(runner)
         corrections = []
         chooser_retire = AsyncMock()
 
         if fail_worker_retirement:
-            client.retire = AsyncMock(wraps=client.retire, side_effect=[RuntimeError("Worker cleanup refused once"), DEFAULT])
+            client.retire = AsyncMock(
+                wraps=client.retire,
+                side_effect=[RuntimeError("Worker cleanup refused once"), DEFAULT]
+            )
 
         if fail_chooser_retirement:
             chooser_retire.side_effect = [RuntimeError("Chooser cleanup refused once"), None]
@@ -149,20 +193,32 @@ class SourceCallTests(unittest.IsolatedAsyncioTestCase):
         async def choose(_instructions, capability):
             try:
                 await capability.prepare_upload(
-                    UPLOAD_REF, member=member_name, source_format="xyz", source_unit="angstrom", selection=(1,),
+                    UPLOAD_REF,
+                    member=member_name,
+                    source_format="xyz",
+                    source_unit="angstrom",
+                    selection=(1,),
                 )
             except ToolRejected as refusal:
                 corrections.append(refusal)
                 raise InterpretationInputRejected("The fixture exhausted its interpretation choices.") from refusal
 
         owner = ports.owner(
-            choose, allocate_reader=Mock(return_value=client), diagnostic_secrets=("PRIVATE_MODEL_KEY",),
-            chooser=SimpleNamespace(run=choose, retire=chooser_retire), reporting=reporting,
+            choose,
+            allocate_reader=Mock(return_value=client),
+            diagnostic_secrets=("PRIVATE_MODEL_KEY",),
+            chooser=SimpleNamespace(run=choose, retire=chooser_retire),
+            reporting=reporting,
         )
+
         session = ports.make_session(owner, reporting=reporting)
+
         self.addAsyncCleanup(session.retire)
+
         outcome = await session.prepare(
-            ports.acknowledged, ports.instructions, report_condition=SimpleNamespace(require_execution=lambda: None),
+            ports.acknowledged,
+            ports.instructions,
+            report_condition=SimpleNamespace(require_execution=lambda: None),
         )
 
         self.assertIsInstance(outcome, AnalysisFailure)
@@ -170,8 +226,12 @@ class SourceCallTests(unittest.IsolatedAsyncioTestCase):
 
         if corrections:
             correction = corrections[0]
-            feedback = render(correction.retained_diagnostic(), allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}),
-                              origins=correction.input_origins)
+
+            feedback = render(
+                correction.retained_diagnostic(),
+                allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}),
+                origins=correction.input_origins,
+            )
 
             self.assertIn("SOURCE_FACT_CURRENT_JOB", feedback)
             self.assertNotIn("PRIVATE_MODEL_KEY", feedback)
@@ -179,7 +239,10 @@ class SourceCallTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, len(outcome.input_diagnostics))
 
         terminal = AttemptDiagnostic(
-            ports.acknowledged, outcome.error, reporting=outcome.reporting, input_diagnostics=outcome.input_diagnostics,
+            ports.acknowledged,
+            outcome.error,
+            reporting=outcome.reporting,
+            input_diagnostics=outcome.input_diagnostics,
         ).job_text(ports.acknowledged, outcome_summary=outcome.message)
 
         self.assertIn("SOURCE_FACT_CURRENT_JOB", terminal)
@@ -200,17 +263,21 @@ class SourceCallTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_native_operational_failure_is_not_model_feedback_or_scientific_submission(self):
         runner = self.runner(fail_read=True)
-        client, _permission = self.client(runner)
+        (client, _permission) = self.client(runner)
         ports = InputPorts()
 
         async def choose(_instructions, capability):
             await capability.prepare_upload(UPLOAD_REF, source_format="xyz", source_unit="angstrom", selection=(1,))
 
         owner = ports.owner(choose, allocate_reader=Mock(return_value=client))
+
         self.addAsyncCleanup(owner.retire)
+
         with self.assertRaises(OSError) as caught:
             await owner.prepare(ports.instructions, require_execution=lambda: None)
+
         remote = decoded_error_evidence(caught.exception)
+
         self.assertEqual("builtins.OSError", remote.original_type)
         self.assertEqual("[Errno 5] private native read failure", remote.message)
         self.assertIsNone(owner._candidate)

@@ -27,6 +27,7 @@ from nmrnet_provider.geometry_protocol import (
     decode_source_bytes,
     require_read_options,
 )
+
 from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.smiles import ConformerShortfall, GenerationSettings, generate_conformers
 from nmrnet_provider.smiles_protocol import conformer_reply
@@ -101,6 +102,7 @@ class ConformerResult:
 def _encoded_result(value):
     """Use the SDK's actual encoder, including the typed outcome envelope."""
     value_type = type(value)
+
     return JsonDataclassCodec(
         format=f"python-json.v1:{value_type.__module__}.{value_type.__qualname__}",
         value_type=value_type,
@@ -123,20 +125,38 @@ def _rejection(cause: InputRejected | DiagnosticError) -> DiagnosticSnapshot:
 
 def _records(source, options):
     require_read_options(options.source_format, options.source_unit, options.selection, options.alternate_location)
-    return read_records(source, options.source_format, options.source_unit, options.selection, options.alternate_location)
+
+    return read_records(
+        source,
+        options.source_format,
+        options.source_unit,
+        options.selection,
+        options.alternate_location
+    )
 
 
 def _bounded_geometry(result):
     if len(_encoded_result(result)) > MAX_PAYLOAD_BYTES:
         records = result.outcome.records
-        sections = [f"Record {record['source_record_number']}:\n{record['diagnostic']}" for record in records if record["diagnostic"]]
+
+        sections = [
+            f"Record {record['source_record_number']}:\n"
+            f"{record['diagnostic']}"
+            for record in records
+            if record["diagnostic"]
+        ]
+
         diagnostic = "\n".join(sections)
+
         if len(diagnostic) > 8192:
-            diagnostic = diagnostic[:8192] + "\n[Batch reader diagnostics truncated]"
+            diagnostic = diagnostic[:8192] + ("\n"
+                "[Batch reader diagnostics truncated]")
+
         raise InputRejected(
             "Cannot return selected structures: their complete output exceeds 2 MiB; select fewer records or a smaller member.",
             diagnostic=diagnostic or None,
         )
+
     return result
 
 
@@ -149,6 +169,7 @@ class GeometryContribution(Contribution):
             inventory = inspect_upload(decode_source_bytes(scientific_input.source_base64))
         except (InputRejected, InputReadError) as cause:
             return InventoryResult(outcome=_rejection(cause))
+
         return InventoryResult(outcome=UploadInventory(inventory=inventory))
 
     @operation()
@@ -157,6 +178,7 @@ class GeometryContribution(Contribution):
 
         try:
             records = _records(decode_source_bytes(scientific_input.source_base64), scientific_input)
+
             return _bounded_geometry(GeometryResult(outcome=GeometryRecords(records=records)))
         except (InputRejected, InputReadError) as cause:
             return GeometryResult(outcome=_rejection(cause))
@@ -168,9 +190,15 @@ class GeometryContribution(Contribution):
         try:
             source = select_member(decode_source_bytes(scientific_input.source_base64), scientific_input.member)
             records = _records(source, scientific_input)
-            return _bounded_geometry(MemberResult(outcome=MemberRecords(
-                records=records, source_base64=base64.b64encode(source).decode("ascii"),
-            )))
+
+            return _bounded_geometry(
+                MemberResult(
+                    outcome=MemberRecords(
+                        records=records,
+                        source_base64=base64.b64encode(source).decode("ascii"),
+                    )
+                )
+            )
         except (InputRejected, InputReadError) as cause:
             return MemberResult(outcome=_rejection(cause))
 
@@ -185,16 +213,22 @@ class SmilesContribution(Contribution):
         try:
             try:
                 batch = generate_conformers(
-                    scientific_input.smiles_utf8.encode("utf-8"), scientific_input.requested_count,
+                    scientific_input.smiles_utf8.encode("utf-8"),
+                    scientific_input.requested_count,
                     **asdict(self.settings),
                 )
             except ConformerShortfall as shortfall:
                 batch = shortfall.partial
+
             document = conformer_reply(
-                batch, encoded_size=lambda reply: len(_encoded_result(
-                    ConformerResult(outcome=ConformerCollection(document=reply)),
-                )),
+                batch,
+                encoded_size=lambda reply: len(
+                    _encoded_result(
+                        ConformerResult(outcome=ConformerCollection(document=reply)),
+                    )
+                ),
             )
+
             return ConformerResult(outcome=ConformerCollection(document=document))
         except InputRejected as cause:
             return ConformerResult(outcome=_rejection(cause))

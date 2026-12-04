@@ -30,18 +30,35 @@ class InputPorts:
         raw = b"SMILES CCl; generate 2 conformers."
         self.instructions = verify_job_input(response(raw), feed=facts(raw))
         self.settings = GenerationSettings(17, 200, 1)
-        self.source = b"1\nAuthored oxygen, angstrom\nO 0 0 0\n"
+
+        self.source = (
+            b"1\n"
+            b"Authored oxygen, angstrom\n"
+            b"O 0 0 0\n"
+        )
+
         upload = VerifiedUpload(
-            "job:example", UPLOAD_REF, len(self.source), "sha256:" + hashlib.sha256(self.source).hexdigest(), self.source
+            "job:example",
+            UPLOAD_REF,
+            len(self.source),
+            "sha256:" + hashlib.sha256(self.source).hexdigest(),
+            self.source,
         )
+
         self.uploads = SimpleNamespace(
-            job_ref="job:example", inspect=AsyncMock(), acquire=AsyncMock(return_value=upload), recovery_failure=None
+            job_ref="job:example",
+            inspect=AsyncMock(),
+            acquire=AsyncMock(return_value=upload),
+            recovery_failure=None
         )
+
         self.transports = (SimpleNamespace(retire=AsyncMock()), SimpleNamespace(retire=AsyncMock()))
+
         self.reader = SimpleNamespace(
             read=AsyncMock(return_value=prepare_xyz(self.source, source_unit="angstrom", selection=(1,))),
             retire=AsyncMock(),
         )
+
         # Synthetic CCl coordinates exercise the session/planner handoff. They
         # are authored data, not evidence of native generation or bond accuracy.
         metadata = {
@@ -60,22 +77,38 @@ class InputPorts:
             "hydrogen_expansion": {"explicitOnly": False, "addCoords": False},
             "embedding": {"preset": "ETKDGv3", "failure_counts": [0] * 15},
         }
-        stereo = json.dumps({"origin": "generated_coordinates", "method": "authored fixture", "atoms": [], "bonds": []}).encode()
+
+        stereo = (
+            json
+            .dumps(
+                {"origin": "generated_coordinates", "method": "authored fixture", "atoms": [], "bonds": []}
+            )
+            .encode()
+        )
+
         conformers = []
+
         for identifier in (2, 0):
-            request = json.dumps(
-                {
-                    "atoms": ["C", "Cl", "H", "H", "H"],
-                    "coordinates": [[identifier, 0, 0], [1.78, 0, 0], [-1, 1, 0], [-1, -1, 0], [-1, 0, 1]],
-                    "coordinate_unit": "angstrom",
-                }
-            ).encode()
+            request = (
+                json
+                .dumps(
+                    {
+                        "atoms": ["C", "Cl", "H", "H", "H"],
+                        "coordinates": [[identifier, 0, 0], [1.78, 0, 0], [-1, 1, 0], [-1, -1, 0], [-1, 0, 1]],
+                        "coordinate_unit": "angstrom",
+                    }
+                )
+                .encode()
+            )
+
             conformers.append(GeneratedConformer(identifier, request, stereo))
+
         self.batch = GeneratedConformers(
             tuple(conformers),
             json.dumps(metadata).encode(),
             "PRIVATE_GENERATOR_DIAGNOSTIC",
         )
+
         self.generator = SimpleNamespace(generate=AsyncMock(return_value=self.batch), retire=AsyncMock())
         self.allocate_reader = Mock(return_value=self.reader)
         self.allocate_generator = Mock(return_value=self.generator)
@@ -95,7 +128,9 @@ class InputPorts:
             "max_worker_calls": 2,
             "seconds": 5,
         }
+
         configuration.update(changes)
+
         return InputPreparation(**configuration)
 
 
@@ -109,10 +144,15 @@ class SessionPorts(InputPorts):
             await capability.prepare_smiles(smiles="CCl", requested_count=2)
 
         member = {"archive_sha256": "a" * 64, "member": "fixture", "size": 1, "sha256": "b" * 64}
+
         artifacts = {
             "dictionary": member,
-            "elements": {head: {"checkpoint": member, "scaler": member} for head in ("H", "C")},
+            "elements": {
+                head: {"checkpoint": member, "scaler": member}
+                for head in ("H", "C")
+            },
         }
+
         runtime = {"python": "3.12.12", "installed_distributions": {"scikit-learn": "1.8.0"}}
         self.worker = ScientificWorker(artifacts, runtime)
         self.host = HostOwner()
@@ -132,4 +172,4 @@ class SessionPorts(InputPorts):
         )
 
     async def allocate_prediction(self):
-        return self.worker, self.host, self.worker.runtime
+        return (self.worker, self.host, self.worker.runtime)

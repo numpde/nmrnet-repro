@@ -26,9 +26,12 @@ from provider_core.validation.upstream.nmr.v1.attempt_response import read_start
 def acknowledged_job(job_ref: str) -> AcknowledgedAttempt:
     pending = record()
     start = replace(pending, input=replace(pending.input, job_ref=job_ref), body=retained_start(job_ref=job_ref))
+
     admitted = read_start(
-        start_response(job_ref=job_ref), job_ref=job_ref,
-        analysis_kind_ref=start.analysis_kind_ref, provider_ref=start.scope.provider_ref,
+        start_response(job_ref=job_ref),
+        job_ref=job_ref,
+        analysis_kind_ref=start.analysis_kind_ref,
+        provider_ref=start.scope.provider_ref,
     )
 
     return acknowledge_start(start, admitted)

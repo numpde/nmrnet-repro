@@ -283,7 +283,9 @@ class NMRNetSession:
 
             if (
                 (type(operation_failure) is ToolRejected) and
-                (operation_failure is self._input_preparation.last_source_rejection)
+                (
+                    operation_failure is self._input_preparation.last_source_rejection
+                )
             ):
                 return self._failed_preparation(operation_failure, instructions, retirement_failure=failure)
 

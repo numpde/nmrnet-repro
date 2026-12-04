@@ -21,7 +21,12 @@ class CoordinateJsonPreparation:
 
     async def prepare(self, instructions, *, require_execution):
         require_execution()
-        return PreparedJobInput((prepare_json(instructions.specification_bytes),), "direct_coordinate_json", output=self.output)
+
+        return PreparedJobInput(
+            (prepare_json(instructions.specification_bytes),),
+            "direct_coordinate_json",
+            output=self.output
+        )
 
     async def retire(self):
         pass
@@ -39,28 +44,36 @@ class RecordingPredictionCall:
     def from_started(cls, worker, retirement):
         """Lend an already-started recording model to Job-only session tests."""
         call = cls(None)
-        call.worker, call.retirement = worker, retirement
+        (call.worker, call.retirement) = (worker, retirement)
         call.runtime_identity = SimpleNamespace(**worker.runtime)
+
         return call
 
     async def start(self):
-        self.worker, self.retirement, runtime = await self.acquire()
+        (self.worker, self.retirement, runtime) = await self.acquire()
         self.runtime_identity = SimpleNamespace(**runtime)
+
         if self.closed:
             raise RuntimeError("Scientific retirement started before startup completed")
+
         return self
 
     async def __call__(self, *, scientific_input, require_execution):
         require_execution()
         handle = await self.worker.prepare(scientific_input.requests)
+
         if self.closed:
             raise ValueError("Scientific retirement prevents model execution")
+
         require_execution()
+
         return PredictionOutcomes(outcomes=await self.worker.execute(handle))
 
     async def close(self):
         self.closed = True
+
         if self.retirement is not None:
             failures = await self.retirement.retire_channel(self.worker)
+
             if failures:
-                raise BaseExceptionGroup("Recording prediction retirement failed", [cause for _, cause in failures])
+                raise BaseExceptionGroup("Recording prediction retirement failed", [cause for (_, cause) in failures])

@@ -689,9 +689,11 @@ class InputPreparation:
                     reporting=self._reporting,
                     diagnostic_secrets=self._diagnostic_secrets,
                 )
+
                 self._input_diagnostics += (source_diagnostic,)
                 rejection = source_diagnostic.tool_rejection(self._acknowledged)
                 self.last_source_rejection = rejection
+
                 operation_failure = rejection
 
             try:

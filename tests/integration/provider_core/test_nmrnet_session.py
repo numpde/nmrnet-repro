@@ -735,7 +735,7 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         self.allocate_prediction.assert_awaited_once_with()
 
     async def test_known_input_refusal_survives_failed_cleanup_and_same_owner_retirement_retry(self) -> None:
-        for refusal, code in (
+        for (refusal, code) in (
             (InputRejected("No usable geometry was selected."), "invalid_input"),
             (InterpretationInputRejected("The input exceeds the interpreter budget."), "interpretation_failed"),
             (InterpretationFailed((), ()), "interpretation_failed"),
@@ -744,12 +744,20 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
                 cleanup = OSError("Input cleanup is not yet confirmed")
                 preparation = AsyncMock()
                 preparation.interpreter_diagnostics = InterpreterEvidence(b'{"event":"input_refused"}', ())
+
                 preparation.prepare.side_effect = PreparationRetirementFailed(
-                    (("interpreter_retirement", cleanup),), operation_failure=refusal,
+                    (("interpreter_retirement", cleanup),),
+                    operation_failure=refusal,
                 )
+
                 preparation.retire.side_effect = [cleanup, None]
                 session = self.make_session(preparation)
-                outcome = await session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
+
+                outcome = await session.prepare(
+                    self.acknowledged,
+                    self.instructions,
+                    report_condition=unexpected_condition
+                )
 
                 self.assertIsInstance(outcome, AnalysisFailure)
                 self.assertEqual(code, outcome.code.value)
@@ -776,14 +784,18 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
             ),
             *(
                 PreparationRetirementFailed(
-                    (("input_retirement", OSError("Unconfirmed cleanup")),), operation_failure=operation_failure,
+                    (("input_retirement", OSError("Unconfirmed cleanup")),),
+                    operation_failure=operation_failure,
                 )
                 for operation_failure in (
                     None,
                     asyncio.CancelledError(),
                     InputWorkerCallLimit(maximum_calls=1, calls_started=1),
                     RuntimeError("Unclassified operation failure"),
-                    ExceptionGroup("Independent failures", [InterpretationFailed((), ()), RuntimeError("Unknown effect")]),
+                    ExceptionGroup(
+                        "Independent failures",
+                        [InterpretationFailed((), ()), RuntimeError("Unknown effect")]
+                    ),
                 )
             ),
         )
