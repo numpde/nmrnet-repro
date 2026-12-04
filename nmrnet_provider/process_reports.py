@@ -21,7 +21,6 @@ from nmrnet_inference.predict import MAX_ATOMS, MAX_GEOMETRIES
 from nmrnet_provider.config import ConfigurationRejected
 from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.input_preparation import InputSelectionTimeLimit, InputWorkerCallLimit, PreparationRetirementFailed
-from nmrnet_provider.interpreter import ModelReportedInputProblem
 from nmrnet_provider.result import ResultRejected
 
 from nmrnet_provider.session import (
@@ -89,7 +88,6 @@ def _safe_owner_details(error):
         ResultRejected,
         ConformerShortfall,
         ConformerOutputLimit,
-        ModelReportedInputProblem,
         WorkerResultRejected,
         WorkerProtocolError,
         InputRejected,
@@ -105,9 +103,6 @@ def _safe_owner_details(error):
 
     if type(error) is InputSelectionTimeLimit:
         details["seconds"] = error.seconds
-
-    if type(error) is ModelReportedInputProblem:
-        details.update(issue=error.issue, independently_verified=False)
 
     if type(error) is ConformerOutputLimit:
         details.update(requested_count=error.requested_count, actual_count=error.actual_count)
@@ -200,15 +195,11 @@ def _preparation_summary(document, text, diagnostic_window):
     for (field, container, key) in (
         ("diagnostic", document, "diagnostic"),
         ("generation_diagnostic", document.get("generation_failure"), "diagnostic"),
-        ("model_report_explanation", document.get("model_report"), "explanation"),
     ):
         if (type(container) is dict) and (type(container.get(key)) is str):
             diagnostic = _source_diagnostic(diagnostic_window(container[key]))
             summary[field] = {"diagnostic_ref": diagnostic.occurrence}
             source_diagnostics[field] = diagnostic
-
-            if field == "model_report_explanation":
-                summary["independently_verified"] = False
 
     for field in ("preparation_diagnostics", "interpreter_diagnostics"):
         entries = source.get(field)
@@ -275,9 +266,6 @@ def _describe_scientific_owner(current, text, diagnostic_window):
         evidence["conformer_generation_diagnostic"] = _source_diagnostic(
             diagnostic_window(json.loads(current.diagnostic)["diagnostic"])
         )
-
-    if type(current) is ModelReportedInputProblem:
-        evidence["model_reported_explanation"] = _source_diagnostic(diagnostic_window(current.explanation))
 
     if type(current) is ResultAssemblyFailed:
         evidence["received_scientific_evidence"] = _received_result_summary(current, text)

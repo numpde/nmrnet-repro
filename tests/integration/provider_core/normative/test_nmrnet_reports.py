@@ -137,15 +137,19 @@ class _SwallowingSession(_ReportingSession):
 
 
 class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
-    def test_scientific_fallback_text_requires_input_and_external_permissions(self):
+    def test_scientific_fallback_text_requires_input_and_external_permissions(self) -> None:
         native = "NATIVE_WINDOW_START" + "x" * 9000 + "NATIVE_WINDOW_END"
+
+        # Model reports are admitted at 2048 UTF-8 bytes; scientific diagnostics can be larger.
+        model_explanation = "NATIVE_WINDOW_START" + "x" * 1500 + "NATIVE_WINDOW_END"
+
         partial = GeneratedConformers((), b'{"requested_count":1}', native)
 
         failures = (
             InputRejected("Cannot read selected source.", diagnostic=native),
             ConformerShortfall(partial),
             ConformerOutputLimit({"conformers": [], "provenance_utf8": "PRIVATE_SOURCE", "diagnostic": native}, 1),
-            ModelReportedInputProblem(_InputProblemReport("source_unit_unclear", native)),
+            ModelReportedInputProblem(_InputProblemReport("source_unit_unclear", model_explanation)),
             PreparationEvidenceFailed(
                 {
                     "diagnostic": native,
@@ -530,7 +534,6 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         rendered = json.dumps(received)
 
         self.assertIn("model could not identify the source unit", rendered)
-        self.assertIn('"independently_verified": false', rendered)
         self.assertIn('"errno": 5', rendered)
         self.assertNotIn("PRIVATE", rendered)
         self.assertEqual([], ports.worker.events)
@@ -967,12 +970,10 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
                 for fact in (
                     "preparation detail",
                     "generation detail",
-                    "model explanation",
                     "reader detail",
                     "parser detail",
                     "correct the source records",
                     '"turn_index": 3',
-                    '"independently_verified": false',
                 ):
                     self.assertIn(fact, rendered)
 
@@ -1069,9 +1070,6 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
             if type(failure) is ConformerShortfall:
                 self.assertIn("final embedding detail", rendered)
                 self.assertIn("omitted_characters", rendered)
-
-            if type(failure) is ModelReportedInputProblem:
-                self.assertIn('"independently_verified": false', rendered)
 
     def test_credential_parser_cause_is_traversed_without_rendering_its_private_text(self):
         failure = CredentialRejected("use the original API-issued document", cause=ValueError("PRIVATE_KEY_PARSER"))

@@ -20,6 +20,7 @@ from nmrnet_provider.process_reports import failure_evidence
 from nmrnet_provider.session import PreparationEvidenceFailed
 from provider_core.analysis import AnalysisFailure
 from provider_core.conversation import ConversationFailed
+from provider_core.diagnostic_reporting import AttemptDiagnostic, ReportingSettings
 from provider_core.interpreter import InterpretationFailed, ModelReportedInterpretationProblem
 
 
@@ -406,6 +407,50 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
             ports.allocate_generator.assert_not_called()
             self.assertEqual([], ports.worker.events)
 
+    async def test_oversized_report_is_corrected_by_utf8_bytes_before_capture(self) -> None:
+        ports = SessionPorts()
+        oversized_explanation = "é" * 1025
+
+        async def respond(_headers: object, raw: bytes) -> bytes:
+            messages = json.loads(raw)["messages"]
+
+            if messages[-2]["role"] == "tool":
+                self.assertIn("2048 UTF-8 bytes", messages[-2]["content"])
+                self.assertNotIn(oversized_explanation, messages[-2]["content"])
+
+                return tool_reply(
+                    "corrected",
+                    "report_interpretation_problem",
+                    {"issue": "other_input_problem", "message": "ADMITTED_MODEL_REPORT"},
+                )
+
+            return tool_reply(
+                "oversized",
+                "report_interpretation_problem",
+                {"issue": "other_input_problem", "message": oversized_explanation},
+            )
+
+        async with TlsPeer("success", response_factory=respond) as peer:
+            chooser = fixture_interpreter((chat_endpoint(peer),), timeout_seconds=2)
+            owner = ports.owner(chooser.run, chooser=chooser)
+            session = ports.make_session(owner)
+
+            self.addAsyncCleanup(session.retire)
+
+            outcome = await session.prepare(
+                ports.acknowledged,
+                ports.instructions,
+                report_condition=unexpected_condition,
+            )
+
+            self.assertIsInstance(outcome, AnalysisFailure)
+            self.assertEqual("interpretation_failed", outcome.code.value)
+            self.assertEqual(2, len(peer.request_bodies))
+            self.assertIn("ADMITTED_MODEL_REPORT", owner.interpreter_diagnostics.content.decode())
+            self.assertNotIn(oversized_explanation, owner.interpreter_diagnostics.content.decode())
+            self.assertEqual([], ports.worker.events)
+            ports.allocate_generator.assert_not_called()
+
     async def test_real_rejection_is_corrected_in_the_same_conversation_before_one_generation(self):
         ports = SessionPorts()
 
@@ -444,9 +489,14 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
         self,
     ) -> None:
         ports = SessionPorts()
+
+        reporting = ReportingSettings.from_config(
+            {"logging": {"level": "INFO"}, "diagnostics": {"job": ["public", "input"]}}
+        )
+
         report = "PRIVATE_SOURCE_EXCERPT " + "x" * 1500
 
-        async def respond(_headers, _raw):
+        async def respond(_headers: object, _raw: bytes) -> bytes:
             return tool_reply(
                 "report",
                 "report_interpretation_problem",
@@ -458,7 +508,7 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
             unused = chat_endpoint(peer, identifier="unused")
             chooser = fixture_interpreter((first, unused), timeout_seconds=4)
             owner = ports.owner(chooser.run, chooser=chooser)
-            session = ports.make_session(owner)
+            session = ports.make_session(owner, reporting=reporting)
 
             self.addAsyncCleanup(session.retire)
 
@@ -473,22 +523,37 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
             interpretation_failure = chooser._conversation.last_failure
 
             self.assertIsInstance(interpretation_failure, InterpretationFailed)
-            self.assertIn("InterpretationFailed", render(outcome.error))
-            self.assertNotIn("PRIVATE_SOURCE_EXCERPT", outcome.message)
-            self.assertNotIn("PRIVATE_SOURCE_EXCERPT", str(interpretation_failure))
-            self.assertIn("PRIVATE_SOURCE_EXCERPT", owner.interpreter_diagnostics.content.decode())
             self.assertEqual(2, len(interpretation_failure.failures))
-
-            self.assertEqual(
-                json.loads(owner.interpreter_diagnostics.content),
-                json.loads(outcome.evidence.content)["interpreter_diagnostics"],
-            )
 
             self.assertTrue(
                 all(
                     isinstance(error, ModelReportedInterpretationProblem)
                     for (_, error) in interpretation_failure.failures
                 )
+            )
+
+            diagnostic = AttemptDiagnostic(ports.acknowledged, outcome.error, reporting=reporting)
+
+            for job_projection in (
+                diagnostic.job_text(ports.acknowledged, outcome_summary=outcome.message),
+                json.dumps(diagnostic.job_diagnostic(ports.acknowledged)),
+            ):
+                self.assertIn("could not select molecular input", job_projection)
+                self.assertIn("SMILES with an explicit conformer count", job_projection)
+                self.assertNotIn("PRIVATE_SOURCE_EXCERPT", job_projection)
+                self.assertNotIn("PRIVATE_MODEL_KEY", job_projection)
+                self.assertNotIn("fixture reasoning", job_projection)
+                self.assertNotIn("independently verified", job_projection)
+
+            self.assertIn("InterpretationFailed", render(outcome.error))
+            self.assertNotIn("PRIVATE_SOURCE_EXCERPT", outcome.message)
+            self.assertNotIn("PRIVATE_SOURCE_EXCERPT", str(interpretation_failure))
+            self.assertIn("PRIVATE_SOURCE_EXCERPT", owner.interpreter_diagnostics.content.decode())
+            self.assertNotIn("PRIVATE_MODEL_KEY", owner.interpreter_diagnostics.content.decode())
+
+            self.assertEqual(
+                json.loads(owner.interpreter_diagnostics.content),
+                json.loads(outcome.evidence.content)["interpreter_diagnostics"],
             )
 
             self.assertEqual(2, len(peer.request_bodies))

@@ -43,7 +43,7 @@ import hashlib
 import json
 from dataclasses import dataclass, field, replace
 
-from nmr_diagnostics import DiagnosticCodec, DiagnosticSnapshot, Sensitive, Sensitivity
+from nmr_diagnostics import DiagnosticCodec, DiagnosticError, DiagnosticSnapshot, Sensitive, Sensitivity
 
 from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.prepared_input import DEFAULT_OUTPUT, MAX_SHIFT_SIGNIFICANT_DIGITS, MIN_SHIFT_SIGNIFICANT_DIGITS
@@ -280,18 +280,20 @@ class _InputProblemReport:
     explanation: str = field(repr=False)
 
 
-class ModelReportedInputProblem(RuntimeError):
+class ModelReportedInputProblem(DiagnosticError):
     """End selection with an unverified model report and retain its private evidence."""
 
-    def __init__(self, report):
+    def __init__(self, report: _InputProblemReport) -> None:
         """Expose provider-written guidance and keep the model explanation private."""
 
         # Even after credential redaction, the admitted explanation may contain
         # private molecular data. Public guidance comes only from the issue category.
-        super().__init__(
-            _PROBLEM_GUIDANCE[report.issue]
-            + " This report was not independently verified. The provider retains the model's explanation as private evidence."
-        )
+        guidance = Sensitive(_PROBLEM_GUIDANCE[report.issue], Sensitivity.PUBLIC)
+
+        issue = Sensitive(report.issue, Sensitivity.OPERATOR)
+        explanation = Sensitive(Sensitive(report.explanation, Sensitivity.INPUT), Sensitivity.EXTERNAL)
+
+        super().__init__(t"{guidance=}; {issue=}; {explanation=}")
 
         self.issue = report.issue
         self.explanation = report.explanation
@@ -431,27 +433,8 @@ class InputInterpreter:
     def retirement_confirmed(self):
         return self._conversation.retirement_confirmed
 
-    def _capture_failure(self, failure):
-        diagnostic = capture_diagnostic(failure, diagnostic_secrets=self._secrets)
-
-        if (
-            (type(failure) is ModelReportedInterpretationProblem) and
-            (
-                type(failure.__cause__) is ModelReportedInputProblem
-            )
-        ):
-            report = failure.__cause__
-            issue = Sensitive(report.issue, Sensitivity.OPERATOR)
-
-            explanation = Sensitive(
-                Sensitive(self._redact(report.explanation), Sensitivity.INPUT),
-                Sensitivity.EXTERNAL
-            )
-
-            model_report = DiagnosticSnapshot.from_message(t"Unverified model input report: {issue=}; {explanation=}")
-            diagnostic = replace(diagnostic, children=(*diagnostic.children, model_report))
-
-        return diagnostic
+    def _capture_failure(self, failure: BaseException) -> DiagnosticSnapshot:
+        return capture_diagnostic(failure, diagnostic_secrets=self._secrets)
 
     def _retain_diagnostics(self):
         if self._diagnostic_recipient is None:
