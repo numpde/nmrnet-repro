@@ -1,4 +1,4 @@
 # Published SDK and diagnostics artifacts, verified by their declared hashes.
-https://github.com/numpde/nmr-provider-tools/releases/download/v0.15.4/provider_core-0.15.4-py3-none-any.whl#sha256=0a5bdfeeee71a0bf777e7eee7e0fa057ee31e46a8f98d32b06e3977aaa38422e
-https://github.com/numpde/nmr-provider-tools/releases/download/v0.15.4/provider_core-0.15.4.tar.gz#sha256=0f342f4c0204ed9b32cc3a21a72c2db82df9623c1c0fb66139a7f70930ccdcae
+https://github.com/numpde/nmr-provider-tools/releases/download/v0.15.6/provider_core-0.15.6-py3-none-any.whl#sha256=e4b99e8c1a855c11b602741e8582cca19a4543afbd6f05ffeaacff3bf704c9df
+https://github.com/numpde/nmr-provider-tools/releases/download/v0.15.6/provider_core-0.15.6.tar.gz#sha256=c743a4222718acedb54965267a6d0958ade5825a9efdde5e573084fe8dd2da12
 https://github.com/numpde/nmr-provider-tools/releases/download/nmr-diagnostics-v0.1.1/nmr_diagnostics-0.1.1-py3-none-any.whl#sha256=ed3bb50ee332efb54a0feb9ef139f9351ffe51ddaf774fe1261f852f9c7d8d68
