@@ -18,7 +18,6 @@ import base64
 from dataclasses import asdict, dataclass
 
 from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitive, Sensitivity, snapshot
-from nmr_input.errors import InputReadError
 
 from provider_core.payload import JsonDataclassCodec
 from provider_core.scientific import Contribution, operation
@@ -108,10 +107,10 @@ def _encoded_result(value):
     ).encode(value)
 
 
-def _rejection(cause: InputRejected | InputReadError) -> DiagnosticSnapshot:
+def _rejection(cause: InputRejected | DiagnosticError) -> DiagnosticSnapshot:
     """Keep reader-owned classifications; label only this adapter's reviewed reason."""
 
-    if isinstance(cause, InputReadError):
+    if isinstance(cause, DiagnosticError):
         return snapshot(cause)
 
     reason = Sensitive(str(cause), Sensitivity.INPUT)
@@ -144,6 +143,8 @@ def _bounded_geometry(result):
 class GeometryContribution(Contribution):
     @operation()
     def inspect_upload(self, *, scientific_input: SourceBytes) -> InventoryResult:
+        from nmr_input.errors import InputReadError
+
         try:
             inventory = inspect_upload(decode_source_bytes(scientific_input.source_base64))
         except (InputRejected, InputReadError) as cause:
@@ -152,6 +153,8 @@ class GeometryContribution(Contribution):
 
     @operation()
     def read_geometry(self, *, scientific_input: GeometryInput) -> GeometryResult:
+        from nmr_input.errors import InputReadError
+
         try:
             records = _records(decode_source_bytes(scientific_input.source_base64), scientific_input)
             return _bounded_geometry(GeometryResult(outcome=GeometryRecords(records=records)))
@@ -160,6 +163,8 @@ class GeometryContribution(Contribution):
 
     @operation()
     def read_upload_member(self, *, scientific_input: MemberInput) -> MemberResult:
+        from nmr_input.errors import InputReadError
+
         try:
             source = select_member(decode_source_bytes(scientific_input.source_base64), scientific_input.member)
             records = _records(source, scientific_input)
