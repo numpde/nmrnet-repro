@@ -1,396 +1,68 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Reproducing the numerical evidence — NMRNet++</title><meta name="original-source-path" content="docs/reproduction.md"><meta name="original-source-revision" content="0f748fc4a3dfaba11976f0d02803febf9e8a3c2b"><meta name="original-source-sha256" content="7dd36cc8df35973c06d68a2cefee366dfe491e400996a736f9f6234ab6564a7d"><link rel="stylesheet" href="site.css"></head>
-<body><a class="skip" href="#main">Skip to content</a><nav aria-label="Documentation"><a href="index.html">Scientific guide</a> · <a href="provider.html">Run the provider</a> · <a href="reproduction.html" aria-current="page">Reproduce calculations</a> · <a href="reference.html">Technical reference</a> · <a href="notes/index.html">Design records</a></nav><main id="main"><h1 id="reproducing-the-numerical-evidence">Reproducing the numerical evidence</h1>
-<p>Use this reference to acquire the pinned release, reproduce the bounded CPU calculation, inspect diagnostics and run the maintained checks. The <a href="https://numpde.github.io/nmrnet-repro/">scientific guide</a> explains what those comparisons establish; the <a href="provider.html">provider reference</a> covers API operation.</p>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Reproducing the numerical evidence — NMRNet++</title><link rel="stylesheet" href="site.css"></head>
+<body><a class="skip" href="#main">Skip to content</a><nav aria-label="Documentation"><a href="index.html">Scientific guide</a> · <a href="provider.html">Run the provider</a> · <a href="reproduction.html" aria-current="page">Reproduce calculations</a> · <a href="reference.html">Technical reference</a> · <a href="notes/index.html">Design records</a></nav>
+<main id="main"><h1 id="reproducing-the-numerical-evidence">Reproducing the numerical evidence</h1>
+<p>The shared host owner captures inputs, selects immutable images, runs and retires workers, and retains ordinary results under dated <code>tmp/</code> records. Net owns scientific source, model selection, numerical comparisons and their receipts. This source cutover requires ordinary Tool/SDK distribution adoption, complete lock issuance and installed scientific qualification before deployment; it does not establish those execution results.</p>
 <h2 id="prerequisites">Prerequisites</h2>
-<p>Run <code>make help</code> or simply <code>make</code> to list every maintained command. Command
-discovery uses Make and its shell without starting Docker or Python. Commands
-that acquire packages or scientific artifacts list their required <code>NETWORK_INTERFACE</code>.
-The proxy and Debian Python base have separate bootstrap download commands using
-Docker's default routing; the two generic base-image pull names still print guidance.
-<code>ARCHIVE</code> and <code>STAGE</code> also require explicit Make command-line assignments.
-Environment-only selectors are not accepted. Make passes admitted values
-literally; it does not expand selector text as Make functions.</p>
-<p>Use Linux x86-64, Bash, Make, Git, and local Docker with BuildKit named-context
-support. Run as a non-root user able to access the local Docker engine. Python,
-dependency operations, archive processing, tests, and inference run in containers.</p>
-<p>Owned Python workers require <code>NMRNET_IN_CONTAINER=1</code>, supplied explicitly by
-their maintained container launchers. Use the Make targets rather than invoking
-Python directly. The shared <a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/container_guard.py">guard</a> prevents accidental
-host execution; Docker's configured grants enforce isolation. The environment
-marker is not proof that a process is contained.</p>
-<p>Initialize the pinned source:</p>
-<pre><code class="language-sh">git submodule update --init --recursive
+<p>Use Linux x86-64, Bash, Make, Git and local Docker with BuildKit named contexts. Initialize the pinned source with <code>git submodule update --init --recursive</code>. Run <code>make help</code> for current commands. Select <code>DOCKER_CONTEXT</code> on the Make command line, or choose a local Unix-socket context at the terminal. No ambient context, wheel pool or acquisition route selects an operation.</p>
+<p>The source pin in <code>make/bootstrap/release.json</code> authenticates the shared distribution. Acquire it normally through the source updater. Cold OCI acquisition uses the selected WLAN and imports the declared content into the selected Docker store:</p>
+<pre><code>make images/acquire DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+make packages/tool PROFILE=checker WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
 </code></pre>
-<p>Python workers use this pinned Debian base:</p>
-<pre><code>docker.io/library/python:3.14.10-slim-bookworm@sha256:59f6892d5620527923071f2ae8c374f90a9208728b70ff6e72e80d75ae2dc8ff</code></pre>
-<pre><code class="language-sh">make packages/base-images/python/download</code></pre>
-<p>This explicit bootstrap target uses Docker daemon routing; <code>NETWORK_INTERFACE</code>
-does not control daemon pulls. Package and artifact acquisition then uses the
-interface-bound proxy installed in the selected shared runtime image. Build or load
-that image through <a href="https://github.com/numpde/nmr-provider-tools#readme">nmr-provider-tools</a>
-and pass its immutable ID as <code>SHARED_RUNTIME_IMAGE</code> on acquisition commands.
-Ordinary builds use local inputs with networking disabled; they do not pull missing images.</p>
-<p>Repository checks use a separate image containing pinned Git, Make and Ruff.
-Prepare it explicitly after provisioning that base image:</p>
-<pre><code class="language-sh">make checks/dependencies/download WHEELHOUSE=/absolute/cache/root NETWORK_INTERFACE=YOUR_SETUP_INTERFACE SHARED_RUNTIME_IMAGE=sha256:YOUR_SHARED_IMAGE
-make checks/dependencies/check WHEELHOUSE=/absolute/cache/root
-make build PROFILE=checker WHEELHOUSE=/absolute/cache/root
-</code></pre>
-<p>Checker acquisition retains its output under a dated <code>tmp/*_prepare/outputs/dependencies/</code>
-directory. Checks and builds select the latest successful preparation for the
-selected engine and copy its bytes into their own dated run. To retry a retained
-preparation, pass its full directory name as <code>RESUME_STAGE</code> to
-<code>checks/dependencies/download</code>. A retry requires the original SDK owner's
-positive retirement receipt and copies the retained payload into a fresh run;
-an unfinished acquisition is never resumed while its worker may still own it.</p>
-<p>The <a href="https://github.com/numpde/nmrnet-repro/blob/main/requirements/checker-dependencies.json">dependency declaration</a> and
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/requirements/checker-advisories.json">advisory record</a> identify the exact
-tool closure; <a href="requirements/checker.html">preparation notes</a> explain its sources
-and accepted offline scope. Ordinary checks install nothing. They admit the
-recorded immutable image and read only public source, sanitized Git metadata
-and the two local object stores. Original Git configuration and hooks are not
-granted. Test containers use an init process to reap orphaned probe children
-under the existing resource limits.</p>
+<p><code>compose/images.yaml</code> is the single image-target declaration. Each Python installation has one project and one complete <code>*.wheelhouse.lock</code>. Existing issued SDK/input requirements constrain resolution; they are never installed as another graph. BuildKit supplies the checked installed environment to each scientific Dockerfile. Missing inputs fail instead of pulling images, compiling a private lock or installing additional dependencies implicitly.</p>
 <h2 id="acquire-and-prepare">Acquire and prepare</h2>
-<p>Every networked acquisition requires an explicit route. Pass
-<code>NETWORK_INTERFACE=YOUR_INTERFACE</code> or <code>NETWORK_INTERFACE=system</code>
-on the Make command line for automation, or omit it to use the shared operator
-chooser on the controlling terminal. Enter a listed name or its number; there
-is no default. The choices are <code>system</code> and the host's available
-interfaces, including virtual links and loopback. The list does not infer
-connectivity. An environment-only setting does not select the route. Without a
-terminal, an omitted value fails before image checks or network activity.
-For an interface selection, HTTP(S) connections and IPv4 DNS queries use that
-device through the contained proxy. DNS requires a configured non-loopback IPv4
-resolver; no unbound system resolver fallback is used. The explicit
-<code>system</code> selection uses system routing. Offline commands need no route
-setting.</p>
-<p>Archive downloads report the request/resume phase, then percentage and byte
-counts about every five seconds as data arrives, followed by checksum
-verification. Successful download and extraction messages give the host output
-paths.</p>
-<p>For an interactive wheel acquisition, run <code>make packages/wheelhouse</code>.
-It asks first for <code>WHEELHOUSE</code>, then <code>NETWORK_INTERFACE</code>, before
-inspecting images or acquiring files. The selected interface is passed through
-the preflight and execution owners, so they do not ask again. The released SDK operator owns the same chooser used by the sibling providers.
-The explicit Python-base bootstrap uses Docker daemon routing, as described above.</p>
-<p>Use the checked-in dependency lock:</p>
-<pre><code class="language-sh">make packages/wheelhouse WHEELHOUSE=/absolute/cache/root NETWORK_INTERFACE=YOUR_SETUP_INTERFACE SHARED_RUNTIME_IMAGE=sha256:YOUR_SHARED_IMAGE
-make build PROFILE=worker-cpu WHEELHOUSE=/absolute/cache/root
-make packages/import
+<p>Before resolving inference, prepare the genuine Uni-Core wheel in the separately checked build environment at <code>requirements/build.pyproject.toml</code>. Its build lock is issued through the common standalone <code>package.sh --project/--base</code> contract. The recipe does not resolve or install another graph:</p>
+<pre><code>make packages/unicore/prepare WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+# Or, after all source/build inputs have been acquired:
+make packages/unicore/prepare/offline WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
 </code></pre>
-<p>The wheelhouse workflow applies across repositories: each project supplies its
-locks, target Python/platform and package sources. <code>WHEELHOUSE</code> selects
-the cache; <code>NETWORK_INTERFACE</code> selects acquisition routing. Each project
-uses its own locks to acquire missing packages and consume compatible cached
-files. The pool has no global completeness marker.</p>
-<p><code>make packages/wheelhouse</code> prepares the locked packages for the inference,
-geometry and provider images, the pinned Uni-Core source, and the build streaming tool in that pool.
-<code>make packages/preparation/wheelhouse</code> prepares the geometry image's
-locked packages and SDK dependencies when only that image is needed. Each target resolves its locks separately.
-The SDK wheel comes from its pinned GitHub release; its source archive is acquired separately
-for consumer tests as described in the <a href="requirements/provider-core.html">shared runtime dependency guide</a>.</p>
-<p><code>WHEELHOUSE</code> selects a shared dependency cache. There is no default:
-when omitted, Make asks for a path on the controlling terminal.
-Both the prompt and <code>WHEELHOUSE=</code> accept absolute or relative paths,
-including <code>./</code>, <code>../</code> and trailing slashes. Relative paths
-are resolved once from Make's working directory (after any <code>-C</code> option)
-into the absolute path used internally. For example,
-<code>make build PROFILE=worker-cpu WHEELHOUSE=../shared-wheels</code> uses a cache beside
-the checkout. This follows
-<a href="https://www.gnu.org/software/make/manual/html_node/Recursion.html">GNU Make's working-directory semantics</a>;
-<a href="https://www.gnu.org/software/coreutils/manual/html_node/realpath-invocation.html">GNU realpath</a>
-normalizes the path, resolving operator-selected symlinks and allowing cache
-directories not yet created. Docker receives that resolved absolute target.
-Without a terminal, pass the path on the Make command line; piped input and
-environment variables do not select it. Wheel files live directly in this one
-root. Different projects, versions and platforms can share it: each consumer
-uses its own hash-locked requirements and pip's compatibility selection.
-Image builds select the needed files and stream them with the captured build inputs
-to Docker. Builds install offline and do not mount the live pool into BuildKit.</p>
-<p>The pinned Uni-Core source is also stored here, as
-<code>Uni-Core-&lt;commit&gt;.tar.gz</code>. It is verified separately against
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/requirements/unicore-source.json">its source declaration</a>,
-including its byte size and SHA-256; it is not treated as a wheel.</p>
-<p>The <a href="https://github.com/numpde/magnet-deploy/blob/0619d9ffd92a4326758b442c532aa09496161098/scripts/operator-input.sh#L19-L66">terminal prompt follows the established operator-input pattern</a>:
-command-line values are passed literally, and environment variables cannot
-choose a cache. The shared publisher verifies and publishes acquired artifacts
-in the selected pool. It coordinates publication with managed checks and build
-streams through locks on the pool. The pool is not replaced or cleared, and
-existing complete artifacts remain in the same location for later acquisitions.</p>
-<p>A complete cached lock needs no index query. With a partly populated pool,
-the shared publisher selects compatible cached wheels and acquires missing
-locked dependencies. The target Python environment verifies the selected wheels
-against the locks.
-If an acquisition is interrupted, completed files remain in the pool for a
-retry; no second HTTP cache or wheel staging directory is created. Acquisition
-may still contact package indexes; checks and builds select locally with
-<code>--no-index</code> and install nothing from the network. See
-<a href="https://pip.pypa.io/en/stable/reference/installation-report/">pip installation reports</a>.</p>
-<p>For the provider, acquire the two model archives and extract their declared
-members:</p>
-<pre><code class="language-sh">for archive in weight.zip checkpoints.zip; do
-    make weights/download ARCHIVE=&quot;$archive&quot; NETWORK_INTERFACE=YOUR_INTERFACE || break
-    make weights/extract ARCHIVE=&quot;$archive&quot; || break
-done
+<p>The actual wheel filename and embedded METADATA must agree with <code>requirements/unicore-source.json</code>. The retained receipt binds the source, checked build image, wheel and current project bytes. Review and apply the emitted <code>inference-project.patch</code> before inference <code>packages/lock</code>. It adds the exact local wheel path and SHA-256 to dependency intent. There is no guessed wheel hash or PyPI fallback. The wheel remains durable under <code>data/artifacts/unicore/</code>; ordinary transient inputs, logs and failed outputs remain with their dated operation.</p>
+<p>Then use the common package/build commands for the actual selected target:</p>
+<pre><code>make packages/prepare PROFILE=worker-cpu WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+make packages/stage PROFILE=worker-cpu WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+# Review the exact retained lock and captured inputs, then:
+make packages/apply PROFILE=worker-cpu STAGE=DATED_RUN WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
+make packages/acquire PROFILE=worker-cpu WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+make packages/check PROFILE=worker-cpu WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
+make build PROFILE=worker-cpu WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
 </code></pre>
-<p>Downloads verify their archive bytes; extraction verifies the archive and
-selected members again as it reads them. The standalone <code>weights/check</code>
-and <code>packages/wheelhouse/check</code> commands remain available for optional
-offline inspection. Successful operator commands show the relevant next action
-after cleanup; those hints do not run the suggested command.</p>
-<p>For baseline reproduction, also acquire the reference dataset. This is a
-separate path from running the provider:</p>
-<pre><code class="language-sh">make weights/download ARCHIVE=data.zip NETWORK_INTERFACE=YOUR_INTERFACE
-make weights/extract ARCHIVE=data.zip
-make baseline/prepare
+<p><code>provider</code>, <code>geometry</code> and <code>checker</code> use their own declared complete environments through those same commands. The checker recipe acquires only its declared Debian/system closure; Ruff and other Python packages belong to its complete environment:</p>
+<pre><code>make checks/dependencies/download DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+make checks/dependencies/check DOCKER_CONTEXT=science
+make build PROFILE=checker WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
 </code></pre>
-<p>All three baseline archives total about 6.96 GB. Complete-archive checksum verification is
-required before extraction, although the reference consumes only a dictionary,
-labelled validation data, two fold-0 checkpoints, their scalers, and release logs.
-Allow additional space for extracted artifacts, packages, images, and results.</p>
-<p>Downloads resume retained <code>.part</code> files. Prepared directories are published
-without replacing existing results; extraction refuses an existing destination.
-Each <code>baseline/prepare</code> creates a new dated run under <code>tmp/</code>,
-with scientific output in <code>outputs/prepared/</code>.
-Preparation selects two intact labelled examples for each element, with at most
-128 atoms and 130 tokens. It preserves original record bytes and atom order.
-Its <code>provenance.json</code> also records the preparation image ID, repository revision
-and size/SHA-256 of the mounted Python tools. These tool hashes identify the
-executed checkout bytes, including uncommitted edits that Git HEAD alone omits.</p>
-<p>Keep reusable archive downloads and extracted scientific inputs at their maintained
-<code>data/archives/</code> and <code>data/prepared/</code> paths, outside scheduled
-temporary-output cleanup. Weights commands capture their actual input files and
-retain verification or inspection output in the dated run's
-<code>logs/artifacts.log</code>; successful commands print the completed record
-and log paths. Build, package, weights, checker and baseline workflow outputs use dated <code>tmp/</code> runs managed by
-the shared retention owner. Consumers select successful outputs for the chosen
-engine and copy required inputs under the cleanup lock. Historical captures are
-evidence of past commands; use maintained Make commands to rerun workflows.
-The selected cache's <code>preparation/</code> set holds the reviewed RDKit dependency wheels
-for reading molecular structures and generating conformers offline, separately
-from its <code>inference/</code> set. Its evidence and limits are in
-<a href="requirements/preparation.html">the preparation dependency record</a>.</p>
-<p>Run <code>make test/integration/rdkit-runtime</code> to check the retained RDKit dependencies
-offline in a temporary Python environment. It checks the complete installed
-package list and native extension origins; it does not read molecular files or
-generate conformers. This lane requires the Debian Python base listed above.</p>
-<p>Build and check the RDKit image before testing native molecular readers:</p>
-<pre><code class="language-sh">make build PROFILE=geometry
-make test/integration/rdkit-worker
+<p>An interrupted checker preparation can be retried with its exact <code>RESUME_STAGE</code> basename. The shared owner requires the original retirement evidence before copying retained partials. It never falls back to another run. Completed checker inputs are borrowed by the image build through the declared <code>x-build-inputs</code> context.</p>
+<p>Acquire and prepare the actual scientific assets separately:</p>
+<pre><code>make weights/download ARCHIVE=data.zip DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+make weights/extract ARCHIVE=data.zip DOCKER_CONTEXT=science
+make weights/download ARCHIVE=weight.zip DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+make weights/extract ARCHIVE=weight.zip DOCKER_CONTEXT=science
+make weights/download ARCHIVE=checkpoints.zip DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+make weights/extract ARCHIVE=checkpoints.zip DOCKER_CONTEXT=science
 </code></pre>
-<p>The build copies committed image inputs and only the compatible, hash-locked wheels it selects, verifies
-the complete lock, and installs only those wheels into an isolated Python
-environment. Docker builds without network access or implicit image pulls.
-The recorded immutable image ID is checked against its local image and a label
-identifying the committed build inputs. A changed lock or image recipe requires
-a rebuild; unrelated commits do not. The check runs offline with read-only inputs
-and temporary scratch, using that image's installed packages. It checks the lock,
-interpreter isolation and native extension origins. Molecular reader tests and
-conformer generation require their own behavioral evidence.</p>
-<p><code>make test/integration/mol-reader</code> runs the direct V2000 MOL reader checks in that
-recorded image. The reader preserves supplied atoms and coordinates, requires
-declared source units and a 3D header, and rejects V3000 before native parsing.
-MOL/SDF reading is also available over the private worker protocol. The shared
-Upload/interpreter binding accepts declared formats. This lane checks direct MOL
-reading; the service's XYZ comparison is listed under Additional comparisons.</p>
-<p><code>make test/integration/sdf-reader</code> checks ordered SDF record selection in the same
-isolated image. It preserves supplied atoms, coordinates, original record numbers
-and the whole-file digest. Selected records must contain supported 3D V2000 MOL
-structures; a failed selected record rejects the whole selection. Associated data
-is kept outside geometry input. The reader does not check whether records describe
-the same molecule. This lane checks direct SDF reading independently of the XYZ
-service comparison.</p>
-<p><code>make test/integration/native-geometry-worker</code> runs real MOL/SDF parsing across
-the private socket in the recorded RDKit image. It checks original atom/record
-identity, source hashes, unit conversion, selected record order and whole-selection
-rejection. The controller process does not import RDKit. Native retirement
-has separate Compose checks below; the native socket tests run child
-processes inside one contained test.</p>
-<p><code>make test/integration/provider-core/runner</code> checks native connections,
- cancellation and lost-control retirement. The historical Compose recovery lane
- checked lost Docker replies, old-container-ID fencing and an installed reader-supervisor
- crash without scientific input. These checks establish control and retirement behavior;
- they do not demonstrate an observed RDKit hang or scientific accuracy.</p>
-<h2 id="retrieve-failure-diagnostics">Retrieve failure diagnostics</h2>
-<p>When a command reports a retained diagnostic path, inspect it first.
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/docker.sh">Acquisition</a> receipts under <code>/tmp/nmrnet-proxy.*</code> include create
-<code>stdout</code>/<code>stderr</code>, <code>preload-N.stderr</code>, container IDs and readiness
-<code>inspect.stderr</code>, <code>logs.stdout</code> and <code>logs.stderr</code>, when produced.
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/checker.sh">Checker</a> image-admission
-receipts are <code>stdout</code>/<code>stderr</code> under the dated build's
-<code>inputs/build/admission/</code>. The
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/baseline.sh">baseline</a> launcher retains those files under
-<code>/tmp/nmrnet-baseline-admission.*</code>. Each metadata output file is capped at
-4096 bytes. Failed captured operations can retain combined stdout/stderr in
-<code>/tmp/nmrnet-inference-native.*/command.log</code>, capped at 8 MiB by
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/make/bootstrap/acquisition/tools/inference_native.sh">the native client owner</a>.
-Failed <a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/docker_client.sh">Docker client preparation</a> can retain
-<code>/tmp/nmrnet-docker-client.*/preparation.log</code>, capped at 4096 bytes, alongside
-an empty or partial config directory. Directory-allocation failure has no
-private receipt path. Storage failure can also prevent the final reporter
-from starting; the command's exit status remains available.
-These directories have mode <code>0700</code>; read them as the user who ran the command.
-Capped files may be incomplete; storage failures can prevent retention.</p>
-<p>Cancellation can finish silently. Ordinary acquisition preflight exits 130/143
-also stay silent while retaining inspection receipts. Find surviving temporary
-diagnostic directories owned by your user:</p>
-<pre><code class="language-sh">find /tmp -maxdepth 1 -type d -uid &quot;$(id -u)&quot; \
-    \( -name 'nmrnet-proxy.*' -o -name 'nmrnet-inference-native.*' \
-    -o -name 'nmrnet-docker-client.*' \
-    -o -name 'nmrnet-baseline-admission.*' \) -print
-</code></pre>
-<p>The <a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/container.sh">contained test launcher</a> can retain failed checker-image
-inspection receipts in a private temporary directory: <code>observed-id</code> and
-<code>diagnostic</code>, each capped at 4096 bytes. Setup or storage failure can leave either
-file absent or incomplete; directory-allocation failure establishes no inspection
-receipt. A wrapper setup failure can also leave a captured cause in the native
-client owner's <code>command.log</code>, described above. These private receipts can survive
-silent cancellation too. Use the exact retained path printed by the launcher.</p>
-<p>Successful inspection receipts are normally removed during launcher cleanup.
-Failed inspections retain their receipts for review; no automatic lifetime is
-promised. A failed removal can leave partial evidence or no files, so check
-which paths survive before relying on them.</p>
-<p>Several attempts may coexist; a matching name alone neither identifies the
-attempt nor authorizes process/container cleanup. If retirement is unconfirmed,
-preserve resources and receipts until ownership and state are established.</p>
-<p>Acquisition workers stream output live; the launcher does not retain a
-transcript. Save stdout and stderr when running the command for later use.
-Manual or system cleanup or reboot can remove temporary diagnostics. Copy needed
-evidence to a private location and review it before deleting it.</p>
+<p>The archive owner preserves published size/digest checks, HTTPS Range resumption and no-replacement publication. Extraction admits only selected regular members and retains provenance. It first prepares its tree inside the dated run, then installs it atomically into <code>data/prepared/</code> after the worker retires. Durable model inputs are outside bounded cleanup. An existing extraction is preserved; actual prediction admission checks selected dictionary, checkpoint and scaler bytes before decoding them. <code>provider/prepare</code> now owns only the scientific Uni-Core/model preparation sequence; package and image construction use the common explicit commands above.</p>
 <h2 id="run-the-reference">Run the reference</h2>
-<p>Arriving directly at this example? First check the
-<a href="#prerequisites">container and source prerequisites</a> and complete
-<a href="#acquire-and-prepare">artifact acquisition and image construction</a>.
-This command uses the already prepared inputs; it does not download or build them.</p>
-<p>After image construction and artifact preparation, the maintained offline command
-preflights both H/C models, runs each twice and compares source-aligned predictions:</p>
-<pre><code class="language-sh">make baseline/run RUN_ID=reference-cpu-1 LABEL_ATOL=0.0001 ATOL=0 RTOL=0
+<p>Prepare the fixed intact H/C reference records, then run the comparison with explicit tolerances:</p>
+<pre><code>make baseline/prepare DOCKER_CONTEXT=science
+make baseline/run RUN_ID=reference-cpu-1 LABEL_ATOL=0.0001 ATOL=0 RTOL=0 DOCKER_CONTEXT=science
 </code></pre>
-<p>Supply <code>RUN_ID</code> as a label within the newly allocated dated run;
-reusing the label does not overwrite a prior run. Environment-only settings are not accepted.
-<code>RUN_ID</code> must start with a letter or digit and contain
-1-80 letters, digits, dots, underscores or hyphens. Each tolerance must be finite
-and nonnegative. <code>LABEL_ATOL</code> allows absolute rounding error when checking labels
-after the upstream float32 scaler round trip against the original record labels.
-<code>ATOL</code> and <code>RTOL</code> govern repeated predictions, with each atom requiring
-<code>abs(repeated - reference) &lt;= ATOL + RTOL * abs(reference)</code>.</p>
-<p>These tolerances were declared before execution. The label allowance exceeds
-the calculated float32 scaler-rounding bound for the selected labels; repeat
-tolerances require exact equality in the recorded CPU runtime. The qualified
-run used Python 3.12.12, Torch 2.13.0+cpu, batch size 1 and two computation
-threads. Cross-platform or GPU equality has not been established. Investigate
-differences rather than relaxing tolerances to make a comparison pass.
-<a href="notes/001_contained_upstream_baseline_20261013.html">Note 001</a> records the arithmetic
-rationale, actual errors, scaler-version warning and scientific source review.</p>
-<p>Both baseline commands use the immutable image ID recorded by <code>make build PROFILE=worker-cpu</code>.
-Before importing scientific code, they compare the image's embedded
-<code>inference.lock</code> and <code>unicore-source.json</code> against the current declarations in
-<code>requirements/</code>. A mismatch requires rebuilding the image: the package lock
-alone does not identify the separately built Uni-Core source. <code>baseline/run</code>
-also requires the image's upstream-revision label to match the recorded submodule
-commit and records the source declaration's hash. These checks are implemented
-in <a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/baseline.sh">tools/baseline.sh</a> and
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/baseline_run.py">tools/baseline_run.py</a>. Both commands run offline with
-read-only inputs.</p>
-<p>The command selects the newest successful baseline preparation for the same
-engine once, then captures its required files into the new run. A missing or
-invalid selected preparation fails without falling back to another output.</p>
-<p>Evidence is retained under <code>tmp/&lt;date&gt;_baseline-run/outputs/&lt;RUN_ID&gt;/</code>, including model
-preflights, separate H/C <code>run-1</code> and <code>run-2</code> outputs and logs, verification receipts
-and comparisons. <code>attempt.json</code> and a successful <code>complete.json</code> record the
-execution image ID, repository revision and mounted tool hashes. The run's
-<code>prepared_receipt</code> hash links back to the unchanged preparation provenance;
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/tools/baseline_prepare.py">tools/baseline_prepare.py</a> computes these file
-identities inside the container. Failed attempts preserve their available evidence
-in the unfinished dated run; another attempt allocates a new run.
-After creating a new attempt directory, the runner retains caught failures and
-their exception chains in <code>failure.log</code>, synchronizes it, then re-raises the
-original error. Admission failures create no attempt; abrupt termination or
-output-storage failure can prevent diagnostic retention.
-<code>complete.json</code> is published only after execution, output verification and
-repeatability checks succeed. Its <code>pending_review</code> entries remain explicit:
-this execution receipt alone does not establish scientific qualification. For
-the checked-in reference, the separate source/scaler review and independent
-runtime audit recorded in note 001 close those reviews without rewriting the
-original receipt. This is a fold-0 execution reference, not a five-fold ensemble
-or a benchmark accuracy claim.</p>
+<p>Preparation retains original record bytes and atom identity, with two records per element, at most 128 atoms and 130 tokens. The consumer copies exactly the selected preparation's provenance and H/C LMDB, database-ID and dictionary files under the common retention lock. Copied bytes are independent of the original run; no permanent dependency is added. Scientific model inputs remain read-only.</p>
+<p><code>LABEL_ATOL</code> allows absolute rounding error when checking saved labels. Repeated predictions satisfy <code>abs(repeated - reference) &lt;= ATOL + RTOL * abs(reference)</code>; all allowances must be finite and nonnegative. The example keeps exact repeated predictions while allowing the existing label scaler round trip. It changes no model, oracle or tolerance. Scientific preparation and comparison must produce their actual <code>provenance.json</code> or <code>complete.json</code> before workflow success is admitted. Failed attempts retain their scientific evidence.</p>
 <h2 id="additional-comparisons">Additional comparisons</h2>
-<p>Use the maintained lanes to check distinct boundaries:</p>
-<table>
-<thead>
-<tr>
-<th>Command</th>
-<th>Comparison</th>
-</tr>
-</thead>
-<tbody>
-<tr><td>Historical Compose pasted-input qualification</td>
-<td>Supplied chloromethane nm table, atom order, independent binary64 unit-conversion bound and complete finite H/C rows</td></tr>
-<tr><td>Historical Compose reference qualification</td>
-<td>Four original validation inputs: exact decoded predictions against pinned CPU packets, covering 137 full outputs and 64 historical positions</td></tr>
-<tr><td>Historical Compose SMILES qualification</td>
-<td>Two generated CCl geometries with distinct conformer IDs; source/H-parent identities and finite coordinates/predictions, without an accuracy claim</td></tr>
-<tr><td>Historical Compose capacity qualification</td>
-<td>Synthetic H128/C128 inputs and all 256 indexed outputs: capacity, not chemical accuracy</td></tr>
-<tr><td>Historical Compose successive-Job qualification</td>
-<td>Two Jobs in one service process, then restart without a third scientific execution</td></tr>
-</tbody>
-</table>
-<p>These recorded lanes used the retired deployment controller. Their command
-wrappers are removed; qualification of the new lane is deferred. The records use
-the production factory and installed serial runners with local signed API peers and scripted interpretation. A passing
-lane establishes its recorded comparison, not experimental accuracy or
-cross-platform equality. The <a href="https://numpde.github.io/nmrnet-repro/">scientific guide</a>
-explains how the numerical references differ from published benchmark errors.
-The <a href="provider.html">operator reference</a> covers deployed API checks and the
-<a href="notes/003_nmr_api_provider_20261018.html">experiment record</a> retains individual
-run outcomes and source/image identities.</p>
-<p>Prediction and input preparation run in separate offline containers. Only the
-prediction worker receives checkpoints; the controller owns API credentials and
-durable state. The SDK process-call owner confirms prediction-worker termination and scratch cleanup through the native supervisor.
-Reader and conformer workers retain their source-specific protocols. The host controls the retained runtime containers.
-Successful qualification runs retain source-hashed summaries in their dated <code>tmp/</code> run's <code>outputs/</code> directory;
-failed runs retain private receipts and diagnostic evidence at the reported
-paths. Runtime output stays in bounded Docker logs; it is not exported beside
-those receipts. Preserve retained owners before attempting recovery.</p>
+<pre><code>make prediction/tensor-parity DOCKER_CONTEXT=science
+make prediction/model-parity DOCKER_CONTEXT=science
+make prediction/model-parity/state DOCKER_CONTEXT=science
+</code></pre>
+<p>These use the selected installed inference image and exact retained reference preparation. Model/state checks read only the existing weight and checkpoint extractions. The actual scientific Gitlink must agree with the selected build; unrelated repository commits do not demand another model build. Reference packets and tolerances remain in <code>artifacts/reference-cpu-float32.json</code>. Historical receipts describe their original execution, not a fresh qualification.</p>
 <h2 id="checks-and-dependency-updates">Checks and dependency updates</h2>
-<pre><code class="language-sh">make test                 # offline unit, repository, core contract and integration suites
-make test/unit
-make test/repository
-make test/probe
+<p>Offline tests use the shared suite engine and selected declared image:</p>
+<pre><code>make test/support/acquire WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+make test PROFILE=checker TEST_SUITE=unit WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
+make test PROFILE=checker TEST_SUITE=repository WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
+make test PROFILE=geometry TEST_SUITE=rdkit-runtime WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
+make test PROFILE=checker TEST_SUITE=provider-core WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
 </code></pre>
-<p>These commands run offline with read-only inputs/root, a non-root identity,
-dropped capabilities, no-new-privileges, and bounded CPU, memory, PIDs, and scratch.
-They do not execute real checkpoints or establish scientific accuracy.
-The repository suite includes strict conventions imported from sibling
-repositories. Their provenance and review decisions are recorded in
-<a href="notes/011_repository_check_ports_20261014.html">note 011</a>,
-along with source crosswalks, execution requirements and exact run results.
-The prepared checker supplies Git, Make and Ruff 0.15.15; the unit lane keeps
-the smaller Python base.
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/repository_checks/test_conventions.py">Repository conventions</a> check early
-shared guards across owned Python sources, hierarchical Make targets and the
-test aggregate. New files under <code>tools/</code>, <code>repository_checks/</code> and
-<code>nmrnet_inference/</code> enter that inventory automatically. The suite records the
-pinned NMRPeak and Magnet precedents for its organization and source checks.</p>
-<p>For an intentional dependency update, stage a new lock and advisory receipt:</p>
-<pre><code class="language-sh">make packages/lock/stage NETWORK_INTERFACE=YOUR_INTERFACE
-</code></pre>
-<p>Review them, then apply offline with <code>make packages/lock/apply STAGE=DATED_RUN</code>,
-using the printed stage ID. Lock resolution also requires the pinned UV image
-declared in <code>tools/packages.sh</code> to be preloaded. The advisory check covers
-exact-version PyPI metadata; it is not a complete security audit.</p>
-<p>Image preflight and stage acquisition each wait for their controller's cleanup
-path to return on cancellation; that path can report cleanup failure.
-An unresponsive controller can keep that wait running indefinitely. Any captured
-stage inputs remain available after failure or cancellation. The successful-stage
-Review instruction follows only a zero controller result.</p>
-<p>Package staging accepts edits to the <code>requirements/</code> intent files <code>inference.in</code>,
-<code>build.in</code> and <code>unicore-source.json</code>. It captures the committed resolver recipe and tools,
-plus the current intent, in the stage's private <code>.inputs/</code> directory. Retain
-that snapshot with the review stage after success or failure. Apply checks a
-fresh snapshot of current intent against the reviewed report; edits since
-staging require another stage. Each snapshot reflects admission for that
-invocation; edits across the three files are not one transaction.</p></main><footer><p><a href="https://github.com/numpde/nmrnet-repro">Source code</a></p></footer></body></html>
+<p>Consumer protocol fixtures use the exact SDK release's hash-verified source fakes; SDK implementation and generic tests are not imported from a donor checkout. RDKit checks exercise the selected installed environment, native extension origins, actual molecular readers and private worker protocol. They do not build a temporary second environment. Generic controller, cancellation, capture, resolver and retirement tests live with their shared owners; Net retains scientific and wiring evidence.</p>
+<h2 id="retrieve-failure-diagnostics">Retrieve failure diagnostics</h2>
+<p>Read the ordinary command's reported record and private <code>logs/</code> before retrying. Known pre-effect refusal is failed; confirmed success is complete; unconfirmed worker or engine effects remain unfinished with their original inputs. A local client exit or empty name census does not establish daemon retirement. Use the maintained operation and recovery contract rather than deleting records or fabricating completion. <code>make tmp/clean</code> expires only unprotected completed output, and <code>make images/retire</code> uses the common borrower/alias/unfinished-work checks without forced image removal.</p>
+</main><footer><p><a href="https://github.com/numpde/nmrnet-repro">Source code</a></p></footer></body></html>

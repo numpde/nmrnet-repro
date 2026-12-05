@@ -10,7 +10,7 @@ Graph, charge, alternate-type and attribute sections are unused. This projection
 does not validate molecular identity, stereochemistry, isotope state or bonding.
 """
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -49,22 +49,34 @@ def _positive_number(token, maximum, subject):
     # Strip padding before bounding conversion; large decimal source tokens
     # cannot trigger Python's integer digit limit or create huge output IDs.
     digits = token.lstrip("0")
-    if re.fullmatch(r"[0-9]+", token) is None or not digits or len(digits) > len(str(maximum)) or int(digits) > maximum:
+
+    if (
+        (re.fullmatch(r"[0-9]+", token) is None) or
+        (not digits) or
+        (len(digits) > len(str(maximum))) or
+        (int(digits) > maximum)
+    ):
         raise InputRejected(f"Cannot read MOL2: {subject} must be a decimal integer from 1 through {maximum}.")
+
     return int(digits)
 
 
 def _records(text):
     """Frame the entire bounded source, leaving unselected record contents opaque."""
     records = []
+
     for raw in text.split("\n"):
         line = raw.removesuffix("\r")
-        if line.lstrip(" \t").startswith("@<TRIPOS>") and line[:1] != "@":
+
+        if line.lstrip(" \t").startswith("@<TRIPOS>") and (line[:1] != "@"):
             raise InputRejected("Cannot frame MOL2: section markers must start with @ in column 1.")
+
         marker = line.rstrip(" \t")
+
         if marker == "@<TRIPOS>MOLECULE":
             if len(records) >= MAX_RECORDS:
                 raise InputRejected("Cannot read MOL2: source exceeds the 128-record limit.")
+
             records.append([])
         elif marker.startswith("@<TRIPOS>MOLECULE"):
             raise InputRejected("Cannot frame MOL2: MOLECULE must occupy its own section-marker line.")
@@ -72,8 +84,10 @@ def _records(text):
             records[-1].append(line)
         elif marker and not marker.startswith("#"):
             raise InputRejected("Cannot frame MOL2: content before the first MOLECULE must be blank or a comment.")
+
     if not records:
         raise InputRejected("Cannot read MOL2: source contains no MOLECULE records.")
+
     return records
 
 
@@ -88,60 +102,76 @@ def _element(atom_type, row_number):
     request parser and later model dictionary still own usable element admission.
     Pseudo/query types and D/T labels cannot become supplied ordinary nuclei.
     """
+
     if atom_type in {"LP", "Du", "Du.C", "Any", "Hal", "Het", "Hev", "D", "T"}:
-        raise InputRejected(
-            f"Cannot read MOL2 ATOM row {row_number}: pseudo/query and isotope labels require an explicitly supported concrete element."
-        )
+        raise InputRejected(f"Cannot read MOL2 ATOM row {row_number}: pseudo/query and isotope labels require an explicitly supported concrete element.")
+
     # Two observed aliases, not general case folding: Open Babel 3.1.1's
     # ReadMolecule normalizes these; MDAnalysis 2.9.0 SYBYL2SYMB lists both cases.
     # https://github.com/openbabel/openbabel/blob/openbabel-3-1-1/src/formats/mol2format.cpp#L269-L272
     # https://docs.mdanalysis.org/2.9.0/_modules/MDAnalysis/guesser/tables.html
     if atom_type in {"S.o", "S.o2"}:
         return "S"
+
     if "." not in atom_type:
         if re.fullmatch(r"[A-Z][a-z]?", atom_type) is not None:
             return atom_type
     else:
-        symbol, suffix = atom_type.split(".", 1)
-        if symbol in _SYBYL_SUFFIXES and suffix in _SYBYL_SUFFIXES[symbol]:
+        (symbol, suffix) = atom_type.split(".", 1)
+
+        if (symbol in _SYBYL_SUFFIXES) and (suffix in _SYBYL_SUFFIXES[symbol]):
             return symbol
-    raise InputRejected(
-        f"Cannot read MOL2 ATOM row {row_number}: use a documented concrete SYBYL type or a bare element symbol; custom type sets are unsupported."
-    )
+
+    raise InputRejected(f"Cannot read MOL2 ATOM row {row_number}: use a documented concrete SYBYL type or a bare element symbol; custom type sets are unsupported.")
 
 
 def _atom_rows(lines):
-    sections = [(index, line.rstrip(" \t")) for index, line in enumerate(lines) if line.startswith("@<TRIPOS>")]
-    if any(marker.startswith("@<TRIPOS>ATOM") and marker != "@<TRIPOS>ATOM" for _, marker in sections):
+    sections = [(index, line.rstrip(" \t")) for (index, line) in enumerate(lines) if line.startswith("@<TRIPOS>")]
+
+    if any((marker.startswith("@<TRIPOS>ATOM") and (marker != "@<TRIPOS>ATOM")) for (_, marker) in sections):
         raise InputRejected("Cannot read MOL2: ATOM must occupy its own section-marker line.")
-    atom_sections = [index for index, marker in sections if marker == "@<TRIPOS>ATOM"]
+
+    atom_sections = [index for (index, marker) in sections if marker == "@<TRIPOS>ATOM"]
+
     if len(atom_sections) != 1:
         raise InputRejected("Cannot read MOL2: each selected record requires exactly one ATOM section.")
+
     header = _content(lines[: sections[0][0]])
+
     if len(header) < 2:
         raise InputRejected("Cannot read MOL2: the MOLECULE name and atom-count line are required.")
+
     count = _positive_number(header[1].split(maxsplit=1)[0], MAX_ATOMS, "selected atom count")
     start = atom_sections[0]
-    end = next((index for index, _ in sections if index > start), len(lines))
+    end = next((index for (index, _) in sections if index > start), len(lines))
     entries = _content(lines[start + 1 : end])
+
     if len(entries) != count:
         raise InputRejected("Cannot read MOL2: ATOM row count differs from the declared atom count.")
-    rows, identifiers = [], set()
-    for number, line in enumerate(entries, start=1):
+
+    (rows, identifiers) = ([], set())
+
+    for (number, line) in enumerate(entries, start=1):
         fields = line.split()
-        if len(fields) < 6 or line.rstrip().endswith("\\"):
+
+        if (len(fields) < 6) or line.rstrip().endswith("\\"):
             raise InputRejected(f"Cannot read MOL2 ATOM row {number}: provide ID, name, X/Y/Z and type on one physical line.")
+
         identifier = _positive_number(fields[0], MAX_ATOM_ID, f"source atom ID at ATOM row {number}")
+
         if identifier in identifiers:
-            raise InputRejected(
-                f"Cannot read MOL2 ATOM row {number}: source atom IDs must be unique within each selected record."
-            )
+            raise InputRejected(f"Cannot read MOL2 ATOM row {number}: source atom IDs must be unique within each selected record.")
+
         identifiers.add(identifier)
         symbol = _element(fields[5], number)
-        if not all(_COORDINATE_NUMBER.fullmatch(value) is not None for value in fields[2:5]):
+
+        if not all((_COORDINATE_NUMBER.fullmatch(value) is not None) for value in fields[2:5]):
             raise InputRejected(f"Cannot read MOL2 ATOM row {number}: X/Y/Z must be decimal numbers with optional exponents.")
+
         coordinates = (float(fields[2]), float(fields[3]), float(fields[4]))
+
         rows.append((identifier, symbol, coordinates))
+
     return rows
 
 
@@ -154,19 +184,26 @@ def prepare_mol2(source, *, source_unit, selection):
     molecular-equivalence check or geometry generation participates.
     """
     records = _records(decode_source(source))
+
     coordinate_conversion(source_unit)
-    if type(selection) is str and selection == "all":
+
+    if (type(selection) is str) and (selection == "all"):
         selected = tuple(range(1, len(records) + 1))
     elif (
-        type(selection) is tuple
-        and 1 <= len(selection) <= MAX_RECORDS
-        and all(type(number) is int and 1 <= number <= len(records) for number in selection)
-        and len(set(selection)) == len(selection)
+        (type(selection) is tuple) and
+        (1 <= len(selection) <= MAX_RECORDS) and
+        all(
+            ((type(number) is int) and (1 <= number <= len(records)))
+            for number in selection
+        ) and
+        (len(set(selection)) == len(selection))
     ):
         selected = selection
     else:
         raise InputRejected("Cannot select MOL2 records: choose all or unique existing positive record ordinals, up to 128.")
+
     geometries = []
+
     for record in selected:
         try:
             geometry = prepare_rows(
@@ -178,5 +215,7 @@ def prepare_mol2(source, *, source_unit, selection):
             )
         except InputRejected as cause:
             raise InputRejected(f"Cannot read MOL2 record {record}: {cause}", diagnostic=cause.diagnostic) from cause
+
         geometries.append(geometry)
+
     return tuple(geometries)

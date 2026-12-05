@@ -1,6 +1,6 @@
 """Generated provenance and ordered predictions use the existing result owner."""
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -25,10 +25,16 @@ class GeneratedResultTests(unittest.TestCase):
     def test_generated_origin_and_stereo_remain_distinct_from_file_positions(self):
         plan = ResultPlan(self.prepared, **self.facts)
         document = json.loads(plan.finish(scientific_outcomes(self.batch, self.facts)).content)
+
         self.assertEqual(json.loads(self.batch.provenance), document["generation"]["provenance"])
         self.assertEqual(hashlib.sha256(self.batch.provenance).hexdigest(), document["generation"]["provenance_sha256"])
-        for ordinal, (geometry, conformer) in enumerate(zip(document["geometries"], self.batch.conformers, strict=True), 1):
+
+        for (ordinal, (geometry, conformer)) in enumerate(
+            zip(document["geometries"], self.batch.conformers, strict=True),
+            1
+        ):
             self.assertEqual(geometry["geometry_id"], f"geometry-{ordinal}")
+
             self.assertEqual(
                 geometry["source"],
                 {
@@ -37,12 +43,15 @@ class GeneratedResultTests(unittest.TestCase):
                     "conformer_id": conformer.conformer_id,
                 },
             )
+
             self.assertEqual(json.loads(conformer.request_bytes), geometry["prepared_request"])
             self.assertEqual(json.loads(conformer.stereochemistry), geometry["preparation"]["stereochemistry"])
             self.assertEqual("angstrom", geometry["preparation"]["coordinate_unit"])
             self.assertNotIn("scale_to_angstrom", geometry["preparation"])
+
         self.assertNotIn(b"PRIVATE_NATIVE_DIAGNOSTIC", plan.finish(scientific_outcomes(self.batch, self.facts)).content)
         self.assertNotIn("rdkit", sys.modules)
+
         # The shared vocabulary is pure; result planning must not pull in API
         # transports, storage, cryptography or native scientific dependencies.
         import_probe = """
@@ -53,11 +62,14 @@ import nmrnet_provider.result
 modules = sorted(sys.modules)
 print(json.dumps(modules))
 """
+
         loaded = subprocess.check_output(
             [sys.executable, "-B", "-c", import_probe],
             text=True,
         )
+
         loaded = json.loads(loaded)
+
         for prefix in (
             "provider_core.api",
             "provider_core.transport",
@@ -77,9 +89,12 @@ print(json.dumps(modules))
     def test_identity_binds_generation_and_stereo_without_coordinates(self):
         plan = ResultPlan(self.prepared, **self.facts)
         identity = json.loads(plan.prepared_identity)
+
         self.assertEqual(identity["generation"]["provenance_sha256"], hashlib.sha256(self.batch.provenance).hexdigest())
         public = json.loads(plan.finish(scientific_outcomes(self.batch, self.facts)).content)
+
         self.assertEqual(public["generation"]["selection"], identity["generation"]["selection"])
+
         self.assertEqual(
             identity["generation"]["selection"],
             {
@@ -91,12 +106,17 @@ print(json.dumps(modules))
                 "source_sha256": hashlib.sha256(b"C").hexdigest(),
             },
         )
+
         self.assertEqual([item["source"]["conformer_id"] for item in identity["geometries"]], [2, 0])
-        for geometry, conformer in zip(identity["geometries"], self.batch.conformers, strict=True):
+
+        for (geometry, conformer) in zip(identity["geometries"], self.batch.conformers, strict=True):
             self.assertEqual(geometry["request_sha256"], hashlib.sha256(conformer.request_bytes).hexdigest())
+
             self.assertEqual(
-                geometry["preparation"]["stereochemistry_sha256"], hashlib.sha256(conformer.stereochemistry).hexdigest()
+                geometry["preparation"]["stereochemistry_sha256"],
+                hashlib.sha256(conformer.stereochemistry).hexdigest()
             )
+
         for field in (b'"coordinates"', b'"prepared_request"', b'"stereochemistry"', b'"source_atoms"'):
             self.assertNotIn(field, plan.prepared_identity)
 
@@ -104,7 +124,8 @@ print(json.dumps(modules))
         plan = ResultPlan(self.prepared, **self.facts)
         content = plan.finish(scientific_outcomes(self.batch, self.facts)).content
         document = json.loads(content)
-        for ordinal, geometry in enumerate(document["geometries"], 1):
+
+        for (ordinal, geometry) in enumerate(document["geometries"], 1):
             self.assertEqual(
                 {
                     "basis": "smiles_graph_expansion",
@@ -116,8 +137,11 @@ print(json.dumps(modules))
                 },
                 geometry["coverage"],
             )
+
             self.assertEqual([item["shift_ppm"] for item in geometry["predictions"]], [float(ordinal)] * 5)
+
         limits = " ".join(document["scientific_limits"])
+
         self.assertIn("not experimental", limits)
         self.assertIn("without checkpoint or conformer averaging", limits)
         self.assertIn("not model input features", limits)

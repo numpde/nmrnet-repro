@@ -2,7 +2,7 @@
 # Detector assertions adapted to NMRNet authored inputs; no private-file exemptions.
 from __future__ import annotations
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from . import _repo_surfaces
+
 from ._repo_surfaces import (
     INTERPOLATION_DEFAULT_RE,
     repo_path,
@@ -65,16 +66,21 @@ class ShellEmptyDefaultsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             config = root / "config"
+
             config.mkdir()
+
             for name in ("provider.env", "provider.env.example"):
                 (config / name).write_text("PROFILE=fixture\n")
+
             with patch.object(_repo_surfaces, "REPO_ROOT", root):
                 scanned = {repo_path(path) for path in _shell_surface_files()}
+
             self.assertEqual({Path("config/provider.env"), Path("config/provider.env.example")}, scanned)
 
     def test_shell_operator_surfaces_do_not_use_empty_default_expansion(self) -> None:
         findings: list[str] = []
-        for source, line_number, line in surface_lines(_shell_surface_files(), skip_comments=True):
+
+        for (source, line_number, line) in surface_lines(_shell_surface_files(), skip_comments=True):
             for match in INTERPOLATION_DEFAULT_RE.finditer(line):
                 findings.append(
                     f"{source}:{line_number}: "

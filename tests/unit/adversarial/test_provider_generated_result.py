@@ -1,6 +1,6 @@
 """Incomplete generation and oversized provenance cannot become a result plan."""
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -28,36 +28,49 @@ class GeneratedResultRejectionTests(unittest.TestCase):
         batch = collection()
         metadata = json.loads(batch.provenance)
         metadata["model_projection"] = "x" * MAX_RESULT_BYTES
+
         with self.assertRaises(ResultCapacityExceeded):
-            ResultPlan(generated_job_input(replace(batch, provenance=json.dumps(metadata).encode())), **scientific_facts())
+            ResultPlan(
+                generated_job_input(replace(batch, provenance=json.dumps(metadata).encode())),
+                **scientific_facts()
+            )
 
     def test_reordered_or_missing_outcomes_cannot_publish_a_prefix(self):
-        batch, facts = collection(), scientific_facts()
+        (batch, facts) = (collection(), scientific_facts())
         plan = ResultPlan(generated_job_input(batch), **facts)
         outcomes = scientific_outcomes(batch, facts)
+
         for changed in (outcomes[::-1], outcomes[:1]):
             with self.subTest(count=len(changed)), self.assertRaises(ResultRejected):
                 plan.finish(changed)
 
     def test_a_generated_collection_does_not_bypass_required_model_selection(self):
         facts = scientific_facts()
+
         del facts["selected_artifacts"]["elements"]["H"]
+
         with self.assertRaisesRegex(ValueError, "required model selection"):
             ResultPlan(generated_job_input(collection()), **facts)
 
     def test_other_job_or_input_cannot_supply_the_selected_source(self):
         prepared = generated_job_input(collection())
+
         for changed in ({"job_ref": "job:other"}, {"input_fingerprint": "sha256:" + "0" * 64}):
             with self.subTest(changed=changed), self.assertRaisesRegex(ResultRejected, "Job.*fingerprint"):
                 ResultPlan(replace(prepared, source=replace(prepared.source, **changed)), **scientific_facts())
 
     def test_selected_source_and_count_must_match_producer_provenance(self):
         prepared = generated_job_input(collection())
+
         for changed in ({"source_bytes": b"N"}, {"requested_count": 3}, {"requested_count": True}):
             with self.subTest(changed=changed), self.assertRaisesRegex(ResultRejected, "source or requested count"):
                 ResultPlan(replace(prepared, source=replace(prepared.source, **changed)), **scientific_facts())
 
     def test_received_source_must_remain_immutable(self):
         prepared = generated_job_input(collection())
+
         with self.assertRaisesRegex(ResultRejected, "immutable"):
-            ResultPlan(replace(prepared, source=replace(prepared.source, source_bytes=bytearray(b"C"))), **scientific_facts())
+            ResultPlan(
+                replace(prepared, source=replace(prepared.source, source_bytes=bytearray(b"C"))),
+                **scientific_facts()
+            )

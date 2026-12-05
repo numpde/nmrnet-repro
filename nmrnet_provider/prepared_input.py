@@ -4,7 +4,7 @@ Optional interpretation bytes are the trusted chooser's secret-free observation
 projection. They describe its work; they are not model arguments or authority.
 """
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 

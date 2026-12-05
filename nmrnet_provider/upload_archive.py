@@ -5,7 +5,7 @@ NMRNet owns direct-versus-archive classification and the smaller model-facing
 metadata budget. Decoder diagnostics stay in the protected correction field.
 """
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 

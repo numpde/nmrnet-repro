@@ -7,7 +7,7 @@ This follows the separate dependency-preparation boundary in Magnet's test base:
 https://github.com/numpde/magnet-deploy/blob/2d4ee50b0359e71900fce9289ea01f46d0f41249/containers/test/Dockerfile.base
 """
 
-from tools.container_guard import require_container
+from acquisition_tool.installer.tools.container_guard import require_container
 
 require_container()
 
@@ -16,10 +16,8 @@ import hashlib
 import json
 import os
 import re
-import runpy
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -29,10 +27,13 @@ from tools.artifacts import regular_file
 def unique_fields(pairs):
     """Reject ambiguous JSON authority before any declaration is consumed."""
     document = {}
-    for name, value in pairs:
+
+    for (name, value) in pairs:
         if name in document:
             raise ValueError("Cannot admit checker dependencies: duplicate JSON field")
+
         document[name] = value
+
     return document
 
 
@@ -44,84 +45,104 @@ def read_document(path):
 def file_identity(path):
     checksum = hashlib.sha256()
     size = 0
+
     with regular_file(path, os.O_RDONLY) as stream:
         while chunk := stream.read(1024 * 1024):
             size += len(chunk)
+
             checksum.update(chunk)
+
     return {"size": size, "sha256": checksum.hexdigest()}
 
 
 def admitted_declaration(path):
     """Read the closed Linux/amd64 dependency set, including transitive Debian inputs.
 
-    Official Debian pool files and the official PyPI wheel host are the only
+    Official Debian pool files are the only
     acquisition authorities. Extra fields cannot silently add mirrors, resolver
     options or installation behavior. Fields and digest share one captured read,
     so replacement during artifact verification cannot rebind admitted inputs.
     NMRPeak applies the same closed-field rule:
     https://github.com/numpde/nmrpeak-repro/blob/f8055ab1065795fd46f8c1539e894cf9773f5495/repository_checks/nmrpeak_weights.py#L47-L67
     """
+
     with regular_file(path, os.O_RDONLY) as stream:
         raw = stream.read()
+
     document = json.loads(raw, object_pairs_hook=unique_fields)
     declaration_sha256 = hashlib.sha256(raw).hexdigest()
-    if not isinstance(document, dict) or set(document) != {"schema", "base", "platform", "packages"}:
+
+    if not isinstance(document, dict) or (set(document) != {"schema", "base", "platform", "packages"}):
         raise ValueError("Cannot admit checker dependencies: declaration fields must be schema, base, platform and packages")
-    if document["schema"] != "nmrnet.checker-dependencies.v1" or document["platform"] != "linux/amd64":
+
+    if (document["schema"] != "nmrnet.checker-dependencies.v1") or (document["platform"] != "linux/amd64"):
         raise ValueError("Cannot admit checker dependencies: unsupported schema or platform")
+
     if (
-        not isinstance(document["base"], str)
-        or re.fullmatch(r"docker\.io/library/python:3\.14\.10-slim-bookworm@sha256:[0-9a-f]{64}", document["base"]) is None
+        not isinstance(document["base"], str) or
+        (
+            re.fullmatch(r"docker\.io/library/python:3\.14\.10-slim-bookworm@sha256:[0-9a-f]{64}", document["base"]) is None
+        )
     ):
         raise ValueError("Cannot admit checker dependencies: base must pin the Python 3.14.10 Bookworm image digest")
+
     packages = document["packages"]
-    if not isinstance(packages, list) or not packages:
+
+    if not isinstance(packages, list) or (not packages):
         raise ValueError("Cannot admit checker dependencies: packages must be a nonempty list")
+
     names = set()
     files = set()
+
     for package in packages:
-        if not isinstance(package, dict) or set(package) != {"name", "version", "file", "url", "size", "sha256"}:
-            raise ValueError(
-                "Cannot admit checker dependencies: package fields must be name, version, file, url, size and sha256"
-            )
-        name, version, filename = package["name"], package["version"], package["file"]
+        if not isinstance(package, dict) or (set(package) != {"name", "version", "file", "url", "size", "sha256"}):
+            raise ValueError("Cannot admit checker dependencies: package fields must be name, version, file, url, size and sha256")
+
+        (name, version, filename) = (package["name"], package["version"], package["file"])
+
         if not (
-            isinstance(name, str)
-            and re.fullmatch(r"[a-z0-9][a-z0-9+.-]*", name) is not None
-            and isinstance(version, str)
-            and re.fullmatch(r"[A-Za-z0-9.+:~_-]+", version) is not None
-            and isinstance(filename, str)
-            and name not in names
-            and filename not in files
-            and type(package["size"]) is int
-            and package["size"] > 0
-            and isinstance(package["sha256"], str)
-            and re.fullmatch(r"[0-9a-f]{64}", package["sha256"]) is not None
-            and isinstance(package["url"], str)
+            isinstance(name, str) and
+            (re.fullmatch(r"[a-z0-9][a-z0-9+.-]*", name) is not None) and
+            isinstance(version, str) and
+            (re.fullmatch(r"[A-Za-z0-9.+:~_-]+", version) is not None) and
+            isinstance(filename, str) and
+            (name not in names) and
+            (filename not in files) and
+            (type(package["size"]) is int) and
+            (package["size"] > 0) and
+            isinstance(package["sha256"], str) and
+            (re.fullmatch(r"[0-9a-f]{64}", package["sha256"]) is not None) and
+            isinstance(package["url"], str)
         ):
             raise ValueError("Cannot admit checker dependencies: invalid or duplicate package identity")
+
         url = urlsplit(package["url"])
-        if url.scheme != "https" or url.query or url.fragment or unquote(url.path.rsplit("/", 1)[-1]) != filename:
+
+        if (url.scheme != "https") or url.query or url.fragment or (unquote(url.path.rsplit("/", 1)[-1]) != filename):
             raise ValueError("Cannot admit checker dependencies: URL must name the exact HTTPS artifact")
-        if name == "ruff":
-            admitted = (
-                url.netloc == "files.pythonhosted.org"
-                and url.path.startswith("/packages/")
-                and re.fullmatch(re.escape(f"ruff-{version}-") + r"py3-none-manylinux[^/]+_x86_64\.whl", filename)
+
+        admitted = (
+            (url.netloc == "deb.debian.org") and
+            url.path.startswith(("/debian/pool/main/", "/debian-security/pool/updates/main/")) and
+            (
+                filename
+                in {
+                    f"{name}_{version.split(':', 1)[-1]}_{architecture}.deb"
+                    for architecture in ("amd64", "all")
+                }
             )
-        else:
-            admitted = (
-                url.netloc == "deb.debian.org"
-                and url.path.startswith(("/debian/pool/main/", "/debian-security/pool/updates/main/"))
-                and filename in {f"{name}_{version.split(':', 1)[-1]}_{architecture}.deb" for architecture in ("amd64", "all")}
-            )
+        )
+
         if not admitted:
             raise ValueError("Cannot admit checker dependencies: artifact host, package version or architecture differs")
+
         names.add(name)
         files.add(filename)
-    if not ({"git", "make", "ruff"} <= names):
-        raise ValueError("Cannot admit checker dependencies: Git, Make and Ruff must all be declared")
-    return document, declaration_sha256
+
+    if not ({"git", "make"} <= names):
+        raise ValueError("Cannot admit checker dependencies: Git and Make must both be declared")
+
+    return (document, declaration_sha256)
 
 
 def declaration(path):
@@ -129,136 +150,92 @@ def declaration(path):
 
 
 def private_inventory(document, declaration_sha256, directory):
-    """Verify private inputs and receipt identities without requiring the shared wheel."""
+    """Verify the exact Debian closure; transfer locks are byte-owner metadata."""
     directory = Path(directory)
+
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError("Cannot verify checker dependencies: directory is missing or a symlink")
-    expected = {package["file"]: {"size": package["size"], "sha256": package["sha256"]} for package in document["packages"]}
-    wheel = next(package["file"] for package in document["packages"] if package["name"] == "ruff")
-    required = set(expected) - {wheel}
+
+    expected = {
+        package["file"]: {"size": package["size"], "sha256": package["sha256"]}
+        for package in document["packages"]
+    }
+
     actual = {entry.name for entry in directory.iterdir()} - {".complete"}
-    if actual != required:
-        raise ValueError(
-            "Cannot verify checker dependencies: file inventory differs from declaration "
-            f"({len(required - actual)} missing, {len(actual - required)} unexpected); "
-            "preserve this directory for inspection; move it aside before reacquiring at the same path"
-        )
-    for filename in required:
-        if file_identity(directory / filename) != expected[filename]:
-            raise ValueError(
-                f"Cannot verify checker dependencies: artifact bytes differ from declaration for {filename!r}; "
-                "preserve this directory for inspection; move it aside before reacquiring at the same path"
-            )
+    locks = {(name + ".lock") for name in expected}
+
+    if not ((set(expected) <= actual) and (actual <= (set(expected) | locks))):
+        raise ValueError("Cannot verify checker dependencies: files differ from the declared Debian closure")
+
+    for (filename, identity) in expected.items():
+        if file_identity(directory / filename) != identity:
+            raise ValueError(f"Cannot verify checker dependency {filename!r}: bytes differ from its declaration")
+
+    for filename in actual & locks:
+        with regular_file(directory / filename, os.O_RDONLY):
+            pass
+
     return {"declaration_sha256": declaration_sha256, "files": expected}
 
 
-def inventory_for_declaration(document, declaration_sha256, directory, wheelhouse):
-    """Recompute identities against one already admitted declaration read."""
-    if wheelhouse is None:
-        raise ValueError("Cannot verify checker dependencies without the shared wheelhouse")
-    expected = private_inventory(document, declaration_sha256, directory)
-    wheel = next(package["file"] for package in document["packages"] if package["name"] == "ruff")
-    if file_identity(Path(wheelhouse) / wheel) != expected["files"][wheel]:
-        raise ValueError(f"Cannot verify checker dependencies: artifact bytes differ from declaration for {wheel!r}")
-    return expected
+def check(path, directory, base):
+    """Admit the domain receipt and current bytes before installation or reuse."""
+    (document, declaration_sha256) = admitted_declaration(path)
 
-
-def inventory(path, directory, wheelhouse):
-    """Recompute exact membership and identities; reject links and extra inputs."""
-    document, declaration_sha256 = admitted_declaration(path)
-    return inventory_for_declaration(document, declaration_sha256, directory, wheelhouse)
-
-
-def check(path, directory, base, wheelhouse):
-    document, declaration_sha256 = admitted_declaration(path)
-    if document["base"] != base:
+    if not (document["base"] == base):
         raise ValueError("Cannot verify checker dependencies: declaration names another base image")
-    expected = inventory_for_declaration(document, declaration_sha256, directory, wheelhouse)
-    if read_document(Path(directory) / ".complete") != expected:
+
+    expected = private_inventory(document, declaration_sha256, directory)
+
+    if not (read_document(Path(directory) / ".complete") == expected):
         raise ValueError("Cannot verify checker dependencies: completion receipt differs from admitted inputs")
+
     return expected
 
 
-def install(path, directory, base, wheelhouse):
-    """Install verified local artifacts during the networkless checker build only.
+def install(path, directory, base):
+    """Install only the verified Debian/system closure; Python is already complete."""
+    document = declaration(path)
 
-    This owner uses the closed Debian closure rather than a live resolver or
-    mirror options. Missing dependencies fail dpkg configuration and block image
-    publication. The build caller grants this tool only captured dependencies.
-    """
-    document, declaration_sha256 = admitted_declaration(path)
-    if document["base"] != base:
-        raise ValueError("Cannot install checker dependencies: declaration names another base image")
-    expected = inventory_for_declaration(document, declaration_sha256, directory, wheelhouse)
-    if read_document(Path(directory) / ".complete") != expected:
-        raise ValueError("Cannot install checker dependencies: completion receipt differs")
-    debs = [str(Path(directory) / package["file"]) for package in document["packages"] if package["name"] != "ruff"]
-    subprocess.run(["dpkg", "--install", *debs], check=True)
-    ruff = next(package for package in document["packages"] if package["name"] == "ruff")
-    with tempfile.TemporaryDirectory(prefix="checker-install-") as temporary:
-        lock = Path(temporary) / "ruff.lock"
-        lock.write_text(f"ruff=={ruff['version']} --hash=sha256:{ruff['sha256']}\n")
-        subprocess.run(
-            [
-                "python3",
-                "-m",
-                "pip",
-                "install",
-                "--no-index",
-                "--no-deps",
-                "--require-hashes",
-                "--only-binary=:all:",
-                "--no-cache-dir",
-                "--disable-pip-version-check",
-                "--find-links",
-                str(wheelhouse),
-                "--requirement",
-                str(lock),
-            ],
-            check=True,
-        )
+    check(path, directory, base)
+
+    subprocess.run(
+        ["dpkg", "--install", *[
+            str(Path(directory) / package["file"])
+            for package in document["packages"]
+        ]],
+        check=True
+    )
+
     for package in document["packages"]:
-        if package["name"] == "ruff":
-            result = subprocess.run(["ruff", "--version"], check=True, capture_output=True, text=True)
-            observed = result.stdout.strip().removeprefix("ruff ")
-        else:
-            result = subprocess.run(
-                ["dpkg-query", "--show", "--showformat=${Version}", package["name"]], check=True, capture_output=True, text=True
-            )
-            observed = result.stdout.strip()
-        if observed != package["version"]:
-            raise ValueError("Cannot install checker dependencies: installed version differs from declaration")
+        execution = subprocess.run(
+            ["dpkg-query", "--show", "--showformat=${Version}", package["name"]],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+        if not (execution.stdout.strip() == package["version"]):
+            raise ValueError(f"Cannot install checker dependency {package['name']!r}: installed version differs from declaration")
 
 
-def parse_arguments():
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
+
     parser.add_argument("action", choices=("download", "check", "install"))
     parser.add_argument("--declaration", type=Path, required=True)
     parser.add_argument("--directory", type=Path, required=True)
     parser.add_argument("--base", required=True)
-    parser.add_argument("--wheelhouse", type=Path)
-    parser.add_argument("--tool-assets", type=Path)
-    parser.add_argument("--stream-assets", type=Path)
-    parser.add_argument("--resume-stage", type=Path)
     args = parser.parse_args()
-    if args.wheelhouse is None:
-        parser.error("checker dependencies require --wheelhouse")
-    if args.action != "download" and args.resume_stage is not None:
-        parser.error("--resume-stage is only valid for checker acquisition")
-    if args.action == "download" and (args.tool_assets is None or args.stream_assets is None):
-        parser.error("checker acquisition requires shared tool pins")
-    return args
 
+    if args.action == "download":
+        from tools.checker_acquisition import download
 
-def main():
-    args = parse_arguments()
-    if args.action == "download" or (args.action == "check" and args.stream_assets is not None):
-        runpy.run_module("tools.checker_acquisition", run_name="__main__")
+        download(args.declaration, args.directory, args.base)
     elif args.action == "install":
-        install(args.declaration, args.directory, args.base, args.wheelhouse)
+        install(args.declaration, args.directory, args.base)
     else:
-        expected = check(args.declaration, args.directory, args.base, args.wheelhouse)
-        sys.stdout.write(expected["declaration_sha256"] + "\n")
+        print(check(args.declaration, args.directory, args.base)["declaration_sha256"])
 
 
 if __name__ == "__main__":

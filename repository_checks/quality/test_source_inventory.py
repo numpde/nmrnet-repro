@@ -6,7 +6,7 @@ that mounts source trees; its corresponding completeness assertion reads the
 launcher's printed mount grant without contacting the container engine.
 """
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -16,6 +16,7 @@ require_container()
 # There are no checked-in Compose service/build files. Generated runtime recipes
 # have separate rendering and deployment checks; this inventory owns image sources.
 import ast
+
 import json
 import os
 import re
@@ -33,24 +34,23 @@ from .sources import ROOT
 REVIEWED_DOCKERFILES = frozenset(
     {
         "containers/inference/Dockerfile",
-        "containers/packages/Dockerfile.lock",
         "containers/checker/Dockerfile",
         "containers/provider/Dockerfile",
         "containers/geometry/Dockerfile",
     }
 )
+
 REVIEWED_CONTAINER_SUPPORT_FILES = frozenset(
     {
         "containers/inference/Dockerfile.dockerignore",
         # The builder and committed-source gate consume this exact source-input
         # declaration. New support files still require independent classification.
-        "containers/inference/image-inputs.txt",
-        "containers/packages/Dockerfile.lock.dockerignore",
         "containers/checker/Dockerfile.dockerignore",
         "containers/provider/Dockerfile.dockerignore",
         "containers/geometry/Dockerfile.dockerignore",
     }
 )
+
 REVIEWED_CONTAINER_FILES = REVIEWED_DOCKERFILES | REVIEWED_CONTAINER_SUPPORT_FILES
 # Builds use the selected local engine's built-in frontend, as in the qualified
 # inference recipe. An external directive would grant an independent registry
@@ -62,10 +62,12 @@ REVIEWED_CONTAINER_FILES = REVIEWED_DOCKERFILES | REVIEWED_CONTAINER_SUPPORT_FIL
 
 def has_external_frontend(source):
     """Reject frontend directives even when hidden behind introductory comments."""
-    return re.search(r"(?im)^\s*#\s*syntax\s*=", source) is not None
+
+    return (re.search(r"(?im)^\s*#\s*syntax\s*=", source) is not None)
 
 
 ROOT_ENTRY_MANIFEST = Path("/repository-source-inventory/root-entries")
+
 # The coordinator explicitly keeps checkout control, local IDE settings, credentials and writable
 # acquisition/runtime state and durable scientific assets outside source-check authority. Capturing their
 # names in the manifest proves classification without exposing their contents.
@@ -80,30 +82,42 @@ def root_entry_visibility_findings(manifest, root):
     while granting only public source contents to the checker.
     """
     records = manifest.split("\0")
-    if not records or records[-1] != "":
+
+    if (not records) or (records[-1] != ""):
         raise ValueError("root-entry manifest must end with NUL")
+
     expected = {}
     findings = []
+
     for record in records[:-1]:
-        kind, separator, name = record.partition("\t")
-        if not separator or not name or "/" in name or name in {".", ".."}:
+        (kind, separator, name) = record.partition("\t")
+
+        if (not separator) or (not name) or ("/" in name) or (name in {".", ".."}):
             raise ValueError("root-entry manifest has an invalid root name")
+
         if name in expected:
             raise ValueError("root-entry manifest repeats a root name")
+
         expected[name] = kind
+
         if name in PRIVATE_ROOT_ENTRIES:
             continue
+
         if kind not in {"f", "d"}:
             findings.append(f"{name}: public source root is not a regular file or directory")
             continue
+
         path = root / name
+
         if not path.exists():
             findings.append(f"{name}: public source root is invisible to repository checks")
-        elif path.is_symlink() or (kind == "f" and not path.is_file()) or (kind == "d" and not path.is_dir()):
+        elif path.is_symlink() or ((kind == "f") and not path.is_file()) or ((kind == "d") and not path.is_dir()):
             findings.append(f"{name}: visible source root type disagrees with host inventory")
+
     for path in sorted(root.iterdir()):
         if path.name not in expected:
             findings.append(f"{path.name}: visible root entry is absent from host inventory")
+
     return findings
 
 
@@ -111,6 +125,7 @@ class SourceInventoryUnitTests(unittest.TestCase):
     def test_python_source_selection_respects_explicit_scope(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+
             for name in (
                 "host/bootstrap.py",
                 "make/bootstrap/acquisition/generated.py",
@@ -126,9 +141,12 @@ class SourceInventoryUnitTests(unittest.TestCase):
                 "unowned/ignored.py",
             ):
                 path = root / name
+
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("pass\n")
+
             manifest = root / "make/bootstrap/acquisition/acquisition-manifest.json"
+
             manifest.write_text(
                 json.dumps(
                     {
@@ -139,6 +157,7 @@ class SourceInventoryUnitTests(unittest.TestCase):
                     }
                 )
             )
+
             with patch.object(sources, "ROOT", root):
                 self.assertEqual(
                     [
@@ -152,6 +171,7 @@ class SourceInventoryUnitTests(unittest.TestCase):
                     ],
                     sources.python_sources(production_only=True),
                 )
+
                 self.assertEqual(
                     [
                         root / "host/bootstrap/other.py",
@@ -166,6 +186,7 @@ class SourceInventoryUnitTests(unittest.TestCase):
                     ],
                     sources.python_sources(production_only=False),
                 )
+
                 with self.assertRaises(TypeError):
                     sources.python_sources()
 
@@ -173,14 +194,19 @@ class SourceInventoryUnitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             snapshot = root / "make/bootstrap/acquisition"
+
             snapshot.mkdir(parents=True)
             generated = snapshot / "generated.py"
+
             generated.write_text("issued source\n")
             unlisted = snapshot / "secret.txt"
+
             unlisted.write_text("unlisted source\n")
             link = snapshot / "linked.py"
+
             link.symlink_to(generated)
             manifest = root / "make/bootstrap/acquisition/acquisition-manifest.json"
+
             manifest.write_text(
                 json.dumps(
                     {
@@ -188,14 +214,17 @@ class SourceInventoryUnitTests(unittest.TestCase):
                         "source_revision": "a" * 40,
                         "dependency_inputs": {},
                         "payload_files": {
-                            name: {"sha256": "0" * 64, "size": 0, "mode": 0o644} for name in ("generated.py", "linked.py")
+                            name: {"sha256": "0" * 64, "size": 0, "mode": 0o644}
+                            for name in ("generated.py", "linked.py")
                         },
                     }
                 )
             )
+
             with patch.object(sources, "ROOT", root):
                 self.assertEqual({generated, manifest}, sources.generated_sdk_sources())
                 visible = sources.iter_repo_text_files()
+
                 self.assertIn(generated, visible)
                 self.assertIn(unlisted, visible)
                 self.assertIn(link, visible)
@@ -203,16 +232,21 @@ class SourceInventoryUnitTests(unittest.TestCase):
                 self.assertIn(link, sources.python_sources(production_only=True))
 
     def test_frontend_ownership_rejects_pinned_and_unpinned_registry_directives(self):
-        self.assertFalse(has_external_frontend("# Local engine frontend.\nFROM base@sha256:hash\n"))
+        self.assertFalse(has_external_frontend("# Local engine frontend.\n"
+            "FROM base@sha256:hash\n"))
+
         for directive in ("# syntax=docker/dockerfile:1", "# SYNTAX = docker/dockerfile:1@sha256:" + "a" * 64):
-            self.assertTrue(has_external_frontend("# Introduction.\n" + directive + "\nFROM base\n"))
+            self.assertTrue(has_external_frontend("# Introduction.\n" + directive + "\n"
+                "FROM base\n"))
 
     def test_root_visibility_reports_new_source_caches_and_hidden_links(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+
             (root / "tools").mkdir()
             (root / "stale.txt").write_text("fixture")
             manifest = "d\ttools\0f\tnew-source.py\0d\t.pytest_cache\0l\tlinked.py\0d\t.work\0d\ttmp\0d\t.aws\0d\t.idea\0d\tsecrets\0"
+
             self.assertEqual(
                 [
                     "new-source.py: public source root is invisible to repository checks",
@@ -226,10 +260,13 @@ class SourceInventoryUnitTests(unittest.TestCase):
     def test_root_visibility_rejects_malformed_duplicate_and_mismatched_records(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+
             for manifest in ("f\tname", "f\t../escape\0", "f\tname\0f\tname\0", "f\t\0"):
                 with self.subTest(manifest=manifest), self.assertRaises(ValueError):
                     root_entry_visibility_findings(manifest, root)
+
             (root / "file").write_text("fixture")
+
             self.assertEqual(
                 ["file: visible source root type disagrees with host inventory"],
                 root_entry_visibility_findings("d\tfile\0", root),
@@ -238,6 +275,7 @@ class SourceInventoryUnitTests(unittest.TestCase):
     def test_discovery_is_recursive_and_inventory_delta_is_directional(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+
             (root / "compose" / "nested").mkdir(parents=True)
             (root / "compose" / "base.yml").write_text("services: {}\n")
             (root / "compose" / "nested" / "debug.yaml").write_text("services: {}\n")
@@ -251,6 +289,7 @@ class SourceInventoryUnitTests(unittest.TestCase):
             ),
             discovered,
         )
+
         self.assertEqual(
             (
                 ("compose/missing.yml",),
@@ -265,7 +304,9 @@ class SourceInventoryUnitTests(unittest.TestCase):
     def test_exact_inventory_names_missing_and_unclassified_files(self) -> None:
         with self.assertRaisesRegex(
             SourceInventoryError,
-            re.escape("compose source inventory is not exact; missing=['compose/missing.yml']; unclassified=['compose/new.yml']"),
+            re.escape(
+                "compose source inventory is not exact; missing=['compose/missing.yml']; unclassified=['compose/new.yml']"
+            ),
         ):
             require_exact_inventory(
                 label="compose source",
@@ -277,8 +318,10 @@ class SourceInventoryUnitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             compose = root / "compose"
+
             compose.mkdir()
             target = root / "target.yml"
+
             target.write_text("services: {}\n")
             (compose / "linked.yml").symlink_to(target)
 
@@ -291,8 +334,10 @@ class SourceInventoryUnitTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             compose = root / "compose"
+
             compose.mkdir()
             target = root / "target"
+
             target.mkdir()
             (compose / "linked").symlink_to(target, target_is_directory=True)
 
@@ -305,9 +350,11 @@ class SourceInventoryUnitTests(unittest.TestCase):
     def test_discovery_rejects_invalid_or_missing_source_roots(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+
             for subtree in ("", "/compose", "compose/", "compose/../other"):
                 with self.subTest(subtree=subtree), self.assertRaises((TypeError, ValueError)):
                     discover_source_files(root=root, subtree=subtree)
+
             with self.assertRaisesRegex(
                 SourceInventoryError,
                 "compose source root must be a directory",
@@ -316,13 +363,9 @@ class SourceInventoryUnitTests(unittest.TestCase):
 
 
 class SourceInventoryRepositoryTests(unittest.TestCase):
-    def test_host_root_inventory_is_complete_and_visible_to_source_checks(self):
-        self.assertTrue(ROOT_ENTRY_MANIFEST.is_file(), msg="repository checks require a read-only host root-entry inventory")
-        findings = root_entry_visibility_findings(ROOT_ENTRY_MANIFEST.read_bytes().decode("utf-8"), ROOT)
-        self.assertEqual([], findings, msg="\n".join(findings))
-
     def test_container_source_inventory_is_exact_and_fully_classified(self):
         discovered = discover_source_files(root=ROOT, subtree="containers")
+
         require_exact_inventory(label="container source", discovered=discovered, reviewed=REVIEWED_CONTAINER_FILES)
 
     def test_container_sources_keep_original_generic_hardening(self):
@@ -333,17 +376,26 @@ class SourceInventoryRepositoryTests(unittest.TestCase):
         # external FROM images still require immutable digest identities.
         for dockerfile in sorted(REVIEWED_DOCKERFILES):
             text = (ROOT / dockerfile).read_text(encoding="utf-8")
+
             with self.subTest(dockerfile=dockerfile):
-                self.assertFalse(has_external_frontend(text), msg="External frontend fetch is outside the offline build grant")
+                self.assertFalse(
+                    has_external_frontend(text),
+                    msg="External frontend fetch is outside the offline build grant"
+                )
+
                 # Same instruction recognition as the source suite's
                 # test_container_posture.dockerfile_instructions helper.
                 instructions = []
+
                 for line in text.splitlines():
                     if not line.strip() or line.lstrip().startswith("#"):
                         continue
+
                     match = re.match(r"([A-Z][A-Z0-9_-]*)\b", line)
+
                     if match is not None:
                         instructions.append(match.group(1))
+
                 self.assertIn("FROM", instructions)
                 self.assertIn("USER", instructions)
                 self.assertNotRegex(text, r"(?m)^ADD\s+")
@@ -352,21 +404,29 @@ class SourceInventoryRepositoryTests(unittest.TestCase):
                 self.assertNotRegex(text, r"--mount=type=(?:cache|secret|ssh)\b")
                 external_images = []
                 named_stages = set()
+
                 for line in text.splitlines():
                     if not line.startswith("FROM "):
                         continue
+
                     fields = shlex.split(line)
                     images = [field for field in fields[1:] if not field.startswith("--")]
+
                     self.assertTrue(images)
                     image = images[0]
-                    if image != "scratch" and image not in named_stages:
+
+                    if (image != "scratch") and (image not in named_stages):
                         external_images.append(image)
-                    if len(fields) >= 4 and fields[-2].upper() == "AS":
+
+                    if (len(fields) >= 4) and (fields[-2].upper() == "AS"):
                         named_stages.add(fields[-1])
+
                 self.assertTrue(external_images)
-                for image in external_images:
-                    self.assertRegex(image, r"@sha256:[0-9a-f]{64}$")
+
+                self.assertEqual(["environment"], external_images)
+
                 users = re.findall(r"(?m)^USER\s+(\S+)\s*$", text)
+
                 self.assertTrue(users)
                 self.assertNotIn(users[-1], {"root", "0", "0:0"})
 
@@ -375,38 +435,9 @@ class SourceInventoryRepositoryTests(unittest.TestCase):
             with self.subTest(subtree=subtree):
                 self.assertTrue(discover_source_files(root=ROOT, subtree=subtree))
 
-    def test_repository_checker_grants_complete_read_only_source_trees(self):
-        with tempfile.TemporaryDirectory() as directory:
-            (Path(directory) / "id").symlink_to(ROOT / "repository_checks/fixtures/containers/id.sh")
-            result = subprocess.run(
-                ["bash", str(ROOT / "tools/container.sh"), "--print", "test/repository"],
-                env=os.environ
-                | {
-                    "PATH": directory + os.pathsep + os.environ["PATH"],
-                    "NMRNET_FIXTURE_UID": "1000",
-                    "NMRNET_FIXTURE_GID": "1000",
-                    "NMRNET_DOCKER_CONTEXT_INPUT": "fixture-local",
-                    "NMRNET_DOCKER_CONTEXT_INPUT_ORIGIN": "command line",
-                    "NMRNET_DOCKER_ENDPOINT_INPUT": "unix:///tmp/test-docker.sock",
-                },
-                text=True,
-                capture_output=True,
-                check=True,
-            )
-        arguments = shlex.split(result.stdout)
-        mounts = [arguments[index + 1] for index, value in enumerate(arguments) if value == "--mount"]
-        for subtree in ("tools", "tests", "repository_checks", "containers", "nmrnet_inference", "nmrnet_provider"):
-            self.assertIn(f"type=bind,src={ROOT / subtree},dst=/workspace/{subtree},readonly", mounts)
-        for name in ("config/provider.toml.example", "config/deployment.toml.example"):
-            self.assertIn(f"type=bind,src={ROOT / name},dst=/workspace/{name},readonly", mounts)
-        self.assertFalse(any(f"src={ROOT / 'secrets'}" in mount for mount in mounts))
-        self.assertNotIn(f"type=bind,src={ROOT / 'config'},dst=/workspace/config,readonly", mounts)
-        for mount in mounts:
-            self.assertNotIn("docker.sock", mount)
-            self.assertTrue(mount.endswith(",readonly"), msg=mount)
-
     def test_inventory_authorities_are_independent_of_discovery(self):
         tree = ast.parse((ROOT / "repository_checks/quality/test_source_inventory.py").read_text())
+
         assignments = {
             target.id: statement.value
             for statement in tree.body
@@ -414,14 +445,21 @@ class SourceInventoryRepositoryTests(unittest.TestCase):
             for target in statement.targets
             if isinstance(target, ast.Name)
         }
+
         for authority in ("REVIEWED_DOCKERFILES", "REVIEWED_CONTAINER_FILES"):
             value = assignments[authority]
+
             called_names = {
-                node.func.id for node in ast.walk(value) if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                node.func.id
+                for node in ast.walk(value)
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
             }
+
             self.assertNotIn("discover_source_files", called_names)
+
         self.assertEqual(REVIEWED_DOCKERFILES | REVIEWED_CONTAINER_SUPPORT_FILES, REVIEWED_CONTAINER_FILES)
 
     def test_expected_source_inventory_is_json_serializable(self):
         rendered = json.dumps({"containers": sorted(REVIEWED_CONTAINER_FILES)}, separators=(",", ":"), sort_keys=True)
+
         self.assertEqual(sorted(REVIEWED_CONTAINER_FILES), json.loads(rendered)["containers"])

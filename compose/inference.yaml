@@ -22,7 +22,7 @@ services:
       bind: {create_host_path: false}
     configs:
     - {source: prediction_models, target: /input/prediction-models.json}
-    - {source: inference_lock, target: /input/inference.lock}
+    - {source: inference_lock, target: /input/inference.wheelhouse.lock}
     - {source: unicore_source, target: /input/unicore-source.json}
     healthcheck:
       test: [CMD, /usr/local/bin/python, -I, -B, -m, provider_core.process_status, /run/status.json, prediction]
@@ -31,17 +31,17 @@ services:
     command: [reader, --socket, /native/reader/runner.sock, --scratch, /scratch, --operation-seconds, '40', --startup-seconds, '6', --terminate-seconds, '6', --kill-seconds, '6', --cleanup-seconds, '6']
     volumes: [reader:/native/reader]
     healthcheck:
-      test: [CMD, /opt/rdkit/environment/bin/python, -I, -B, -m, provider_core.process_status, /run/status.json, reader]
+      test: [CMD, /usr/local/bin/python, -I, -B, -m, provider_core.process_status, /run/status.json, reader]
   smiles:
     extends: {file: compose/base.yaml, service: worker}
     command: [smiles, --socket, /native/smiles/runner.sock, --scratch, /scratch, --operation-seconds, '35', --startup-seconds, '6', --terminate-seconds, '6', --kill-seconds, '6', --cleanup-seconds, '6']
     volumes: [smiles:/native/smiles]
     healthcheck:
-      test: [CMD, /opt/rdkit/environment/bin/python, -I, -B, -m, provider_core.process_status, /run/status.json, smiles]
+      test: [CMD, /usr/local/bin/python, -I, -B, -m, provider_core.process_status, /run/status.json, smiles]
 volumes:
   prediction: {}
   reader: {}
   smiles: {}
 configs:
-  inference_lock: {file: requirements/inference.lock}
+  inference_lock: {file: requirements/inference.wheelhouse.lock}
   unicore_source: {file: requirements/unicore-source.json}

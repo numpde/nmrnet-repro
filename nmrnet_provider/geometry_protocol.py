@@ -9,7 +9,7 @@ never invokes RDKit or reparses their sources. Other native formats and conforme
 generation require separate qualification.
 """
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -19,6 +19,7 @@ import hashlib
 import json
 
 from nmrnet_inference.predict import MAX_INPUT_BYTES
+
 from nmrnet_provider.input_geometry import (
     InputRejected,
     PreparedGeometry,
@@ -26,6 +27,7 @@ from nmrnet_provider.input_geometry import (
     prepare_json,
     prepare_table,
 )
+
 from nmrnet_provider.mol import prepare_mol
 from nmrnet_provider.mol2 import MAX_ATOM_ID, prepare_mol2
 from nmrnet_provider.pdb import prepare_pdb
@@ -37,87 +39,119 @@ from nmrnet_provider.xyz import MAX_RECORDS, prepare_xyz
 
 def diagnostic_text(value):
     """Admit optional private text without clipping the reader's captured evidence."""
-    if value is not None and type(value) is not str:
+
+    if (value is not None) and (type(value) is not str):
         raise WorkerProtocolError("Structure worker diagnostic must be text or null.")
+
     return value
 
 
 def require_read_options(source_format, source_unit, selection, alternate_location=None):
     """Reject reading options before a caller acquires source or worker resources."""
+
     if source_format not in ("json", "table", "xyz", "mol", "sdf", "pdb", "mol2"):
         raise InputRejected("Cannot read structure: choose json, table, xyz, mol, sdf, pdb or mol2.")
+
     if source_format == "pdb":
-        if alternate_location is not None and (
-            type(alternate_location) is not str or len(alternate_location) != 1 or not "!" <= alternate_location <= "~"
+        if (
+            (alternate_location is not None) and
+            (
+                (type(alternate_location) is not str) or
+                (len(alternate_location) != 1) or
+                (not ("!" <= alternate_location <= "~"))
+            )
         ):
             raise InputRejected("Cannot select PDB alternate locations: supply one printable nonblank ASCII label.")
     elif alternate_location is not None:
         raise InputRejected("Cannot select alternate locations: this option applies only to PDB sources.")
-    if source_format != "json" or source_unit is not None:
+
+    if (source_format != "json") or (source_unit is not None):
         coordinate_conversion(source_unit)
+
     # silent-defaults: allow-contract -- PDB MODEL identifiers occupy four decimal columns; MAX_RECORDS separately bounds selection count and other formats' source-record ordinals.
     record_number_limit = 9999 if source_format == "pdb" else MAX_RECORDS
+
     if source_format not in ("xyz", "sdf", "pdb", "mol2"):
         if selection is not None:
             raise InputRejected("Cannot select records: JSON, coordinate tables and MOL contain one geometry; omit selection.")
-    elif selection != "all" and not (
-        type(selection) is tuple
-        and 1 <= len(selection) <= MAX_RECORDS
-        and all(type(number) is int and 1 <= number <= record_number_limit for number in selection)
-        and len(set(selection)) == len(selection)
-    ):
-        raise InputRejected(
-            "Cannot select structure records: choose all or at most 128 unique positive source identifiers within the format's range."
+    elif (
+        (selection != "all") and
+        (
+            not (
+                (type(selection) is tuple) and
+                (1 <= len(selection) <= MAX_RECORDS) and
+                all(
+                    ((type(number) is int) and (1 <= number <= record_number_limit))
+                    for number in selection
+                ) and
+                (len(set(selection)) == len(selection))
+            )
         )
+    ):
+        raise InputRejected("Cannot select structure records: choose all or at most 128 unique positive source identifiers within the format's range.")
 
 
 def decode_source_bytes(encoded):
-    if type(encoded) is not str or len(encoded) > 4 * ((MAX_INPUT_BYTES + 2) // 3):
+    if (type(encoded) is not str) or (len(encoded) > (4 * ((MAX_INPUT_BYTES + 2) // 3))):
         raise WorkerProtocolError("Cannot read structure request: encoded source exceeds the 1 MiB source limit or is not text.")
+
     try:
         source = base64.b64decode(encoded, validate=True)
     except (ValueError, binascii.Error) as cause:
         raise WorkerProtocolError("Cannot read structure request: source is not valid base64.") from cause
+
     if len(source) > MAX_INPUT_BYTES:
         raise WorkerProtocolError("Cannot read structure request: decoded source exceeds the 1 MiB source limit.")
+
     return source
 
 
 def encode_source_bytes(source):
     """Admit immutable source bytes before SDK startup or base64 expansion."""
+
     if type(source) is not bytes:
         raise TypeError("Cannot read structure: source must be immutable bytes.")
+
     if len(source) > MAX_INPUT_BYTES:
         raise InputRejected("Cannot read structure: source exceeds the 1 MiB byte limit.")
+
     return base64.b64encode(source).decode("ascii")
 
 
 def admit_upload_inventory(inventory):
     """Admit metadata only; declared sizes never establish decoded byte identity."""
-    if type(inventory) is not dict or set(inventory) != {"container", "members"}:
+
+    if (type(inventory) is not dict) or (set(inventory) != {"container", "members"}):
         raise WorkerProtocolError("Upload inspection returned incomplete source metadata.")
+
     members = inventory["members"]
-    if inventory["container"] not in ("direct", "zip") or type(members) is not list or len(members) > MAX_MEMBERS:
+
+    if (inventory["container"] not in ("direct", "zip")) or (type(members) is not list) or (len(members) > MAX_MEMBERS):
         raise WorkerProtocolError("Upload inspection returned an unsupported container or excessive member count.")
-    if inventory["container"] == "direct" and members:
+
+    if (inventory["container"] == "direct") and members:
         raise WorkerProtocolError("Direct Upload inspection cannot declare archive members.")
+
     for member in members:
         if (
-            type(member) is not dict
-            or set(member) != {"name", "byte_length"}
-            or type(member["name"]) is not str
-            or type(member["byte_length"]) is not int
-            or member["byte_length"] < 0
+            (type(member) is not dict) or
+            (set(member) != {"name", "byte_length"}) or
+            (type(member["name"]) is not str) or
+            (type(member["byte_length"]) is not int) or
+            (member["byte_length"] < 0)
         ):
             raise WorkerProtocolError("Upload inspection returned malformed member metadata.")
+
     if len(json.dumps(inventory, ensure_ascii=True).encode("ascii")) > MAX_LISTING_BYTES:
         raise WorkerProtocolError("Upload inspection returned an excessive member listing.")
+
     return inventory
 
 
 def read_records(source, source_format, source_unit, selection, alternate_location):
     if is_archive(source):
         raise InputRejected("Cannot read a ZIP as molecular coordinates: call inspect_upload and select an exact member name.")
+
     if source_format == "json":
         geometries = (prepare_json(source, source_unit=source_unit),)
     elif source_format == "table":
@@ -127,11 +161,17 @@ def read_records(source, source_format, source_unit, selection, alternate_locati
     elif source_format == "mol":
         geometries = (prepare_mol(source, source_unit=source_unit),)
     elif source_format == "pdb":
-        geometries = prepare_pdb(source, source_unit=source_unit, selection=selection, alternate_location=alternate_location)
+        geometries = prepare_pdb(
+            source,
+            source_unit=source_unit,
+            selection=selection,
+            alternate_location=alternate_location
+        )
     elif source_format == "mol2":
         geometries = prepare_mol2(source, source_unit=source_unit, selection=selection)
     else:
         geometries = prepare_sdf(source, source_unit=source_unit, selection=selection)
+
     return [
         {
             "request_base64": base64.b64encode(geometry.request_bytes).decode("ascii"),
@@ -158,36 +198,57 @@ def prepared_reply(records, source, *, source_format, source_unit, selection):
     Explicit selections have a caller-known
     record count and order to check independently.
     """
-    if type(records) is not list or not 1 <= len(records) <= MAX_RECORDS:
+
+    if (type(records) is not list) or (not (1 <= len(records) <= MAX_RECORDS)):
         raise WorkerProtocolError("Structure worker must return between 1 and 128 geometry records.")
+
     expected_numbers = tuple(range(1, len(records) + 1)) if selection == "all" else selection
-    if source_format == "pdb" and selection == "all":
+
+    if (source_format == "pdb") and (selection == "all"):
         # silent-defaults: allow-contract -- Missing identifiers and non-object PDB records project None for immediate rejection; no source MODEL identifier is invented.
-        expected_numbers = [record.get("source_record_number") if type(record) is dict else None for record in records]
-        if any(type(number) is not int or not 1 <= number <= 9999 for number in expected_numbers) or len(
-            set(expected_numbers)
-        ) != len(records):
-            raise WorkerProtocolError(
-                "Structure worker must return unique positive PDB source-record identifiers in their source order."
+        expected_numbers = [
+            (record.get("source_record_number") if type(record) is dict else None)
+            for record in records
+        ]
+
+        if (
+            any(
+                    ((type(number) is not int) or (not (1 <= number <= 9999)))
+                    for number in expected_numbers
+            ) or
+            (
+                len(set(expected_numbers)) != len(records)
             )
+        ):
+            raise WorkerProtocolError("Structure worker must return unique positive PDB source-record identifiers in their source order.")
     elif source_format not in ("xyz", "sdf", "pdb", "mol2"):
         expected_numbers = (1,)
+
     if len(records) != len(expected_numbers):
         raise WorkerProtocolError("Structure worker record count differs from the requested selection.")
+
     source_sha256 = hashlib.sha256(source).hexdigest()
+
     # JSON owns its unit. Bind the reply to the deterministic angstrom request
     # derived from the original source, not merely any valid worker request.
     # silent-defaults: allow-contract -- Derive original executable bytes only for JSON; qualified native readers own parsing for other formats.
     source_geometry = prepare_json(source, source_unit=source_unit) if source_format == "json" else None
+
     resolved_unit = source_geometry.source_unit if source_geometry is not None else source_unit
-    factor, reference = coordinate_conversion(resolved_unit)
+    (factor, reference) = coordinate_conversion(resolved_unit)
     line_count = len(source.splitlines())
     prepared = []
-    for record, number in zip(records, expected_numbers, strict=True):
+
+    for (record, number) in zip(records, expected_numbers, strict=True):
         # silent-defaults: allow-contract -- JSON replies must match the original deterministic conversion; None leaves native formats to their source-position checks.
         geometry = _prepared_record(
-            record, number, source_geometry.request_bytes if source_geometry is not None else None, source_format, line_count
+            record,
+            number,
+            source_geometry.request_bytes if source_geometry is not None else None,
+            source_format,
+            line_count,
         )
+
         prepared.append(
             PreparedGeometry(
                 request_bytes=geometry.request_bytes,
@@ -201,55 +262,77 @@ def prepared_reply(records, source, *, source_format, source_unit, selection):
                 diagnostic=diagnostic_text(record["diagnostic"]),
             )
         )
+
     return tuple(prepared)
 
 
 def _prepared_record(record, number, expected_json_bytes, source_format, line_count):
     fields = {"request_base64", "source_positions", "source_position_kind", "source_record_number", "diagnostic"}
-    if type(record) is not dict or set(record) != fields:
+
+    if (type(record) is not dict) or (set(record) != fields):
         raise WorkerProtocolError("Structure worker record has missing or unexpected fields.")
-    if type(record["source_record_number"]) is not int or record["source_record_number"] != number:
+
+    if (type(record["source_record_number"]) is not int) or (record["source_record_number"] != number):
         raise WorkerProtocolError("Structure worker records differ from the requested order or source identities.")
+
     raw = decode_source_bytes(record["request_base64"])
+
     try:
         admitted = prepare_json(raw, source_unit="angstrom")
     except InputRejected as cause:
         raise WorkerProtocolError("Structure worker returned an invalid executable coordinate request.") from cause
+
     positions = record["source_positions"]
+
     if (
-        type(positions) is not list
-        or len(positions) != len(admitted.source_positions)
-        or any(type(n) is not int for n in positions)
+        (type(positions) is not list) or
+        (len(positions) != len(admitted.source_positions)) or
+        any(
+            (type(n) is not int)
+            for n in positions
+        )
     ):
         raise WorkerProtocolError("Structure worker must return one integer source position for each atom.")
+
     if source_format == "json":
         valid = (
-            raw == expected_json_bytes
-            and positions == list(admitted.source_positions)
-            and record["source_position_kind"] == "atom_index"
+            (raw == expected_json_bytes) and
+            (positions == list(admitted.source_positions)) and
+            (record["source_position_kind"] == "atom_index")
         )
     elif source_format in ("mol", "sdf"):
         # Qualified native readers preserve MOL atom rows, numbered within each
         # selected record. Atom-map properties and source line numbers are not IDs.
-        valid = record["source_position_kind"] == "atom_id" and positions == list(range(1, len(positions) + 1))
+        valid = (record["source_position_kind"] == "atom_id") and (positions == list(range(1, len(positions) + 1)))
     elif source_format == "pdb":
         valid = (
-            record["source_position_kind"] == "atom_serial"
-            and len(set(positions)) == len(positions)
-            and all(1 <= number <= 99999 for number in positions)
+            (record["source_position_kind"] == "atom_serial") and
+            (len(set(positions)) == len(positions)) and
+            all(
+                (1 <= number <= 99999)
+                for number in positions
+            )
         )
     elif source_format == "mol2":
         valid = (
-            record["source_position_kind"] == "atom_id"
-            and len(set(positions)) == len(positions)
-            and all(1 <= number <= MAX_ATOM_ID for number in positions)
+            (record["source_position_kind"] == "atom_id") and
+            (len(set(positions)) == len(positions)) and
+            all(
+                (1 <= number <= MAX_ATOM_ID)
+                for number in positions
+            )
         )
     else:
         valid = (
-            record["source_position_kind"] == "line_number"
-            and positions == sorted(set(positions))
-            and all(1 <= n <= line_count for n in positions)
+            (record["source_position_kind"] == "line_number") and
+            (positions == sorted(set(positions))) and
+            all(
+                (1 <= n <= line_count)
+                for n in positions
+            )
         )
+
     if not valid:
         raise WorkerProtocolError("Structure worker returned changed direct JSON or invalid source atom locations.")
+
     return admitted

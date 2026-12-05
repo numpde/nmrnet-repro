@@ -5,7 +5,7 @@ aggregate names and authored Python roots differ. Dapp release, Foundry, CAM,
 branding and license-marker assertions have no corresponding owner here.
 """
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -13,6 +13,7 @@ require_container()
 # Original groups: Python bytecode, first-party symlinks, help completeness,
 # scoped targets, aggregate campaigns, sole entrypoint, phony/default/duplicates.
 import re
+
 import subprocess
 import tempfile
 import unittest
@@ -22,17 +23,25 @@ from unittest.mock import patch
 from .makefile import is_private_archive_origin_gate
 from .sources import is_skipped, iter_repo_text_files, read_text, repo_path
 
-MAKE_TARGET_RE = re.compile(r"^(?P<names>[A-Za-z0-9_/-]+(?:[ \t]+[A-Za-z0-9_/-]+)*)[ \t]*:(?!:*=)[ \t]*(?P<prereqs>.*)$")
+MAKE_TARGET_RE = re.compile(
+    r"^(?P<names>[A-Za-z0-9_/-]+(?:[ \t]+[A-Za-z0-9_/-]+)*)[ \t]*:(?!:*=)[ \t]*(?P<prereqs>.*)$"
+)
+
 MAKE_HELP_TARGET_RE = re.compile(r"'make\s+(?P<name>[A-Za-z0-9_/-]+)(?=\s|')")
 MAKE_PHONY_RE = re.compile(r"^\.PHONY:\s*(?P<names>.*)$", re.MULTILINE)
+
 # Dapp requires explicit safe discovery; API additionally requires caller-proof
 # ownership. Accept that modifier without admitting a second default authority.
 MAKE_DEFAULT_GOAL_RE = re.compile(
-    r"^(?:override[ \t]+)?\.DEFAULT_GOAL[ \t]*:?=[ \t]*(?P<name>[A-Za-z0-9_/-]+)[ \t]*$", re.MULTILINE
+    r"^(?:override[ \t]+)?\.DEFAULT_GOAL[ \t]*:?=[ \t]*(?P<name>[A-Za-z0-9_/-]+)[ \t]*$",
+    re.MULTILINE
 )
+
 MAKE_DEFAULT_AUTHORITY_RE = re.compile(
-    r"^[ \t]*(?:(?:override|export|private)[ \t]+)*\.DEFAULT_GOAL[ \t]*(?:::?=|[?+!]?=)", re.MULTILINE
+    r"^[ \t]*(?:(?:override|export|private)[ \t]+)*\.DEFAULT_GOAL[ \t]*(?:::?=|[?+!]?=)",
+    re.MULTILINE
 )
+
 FIRST_PARTY_PYTHON_ROOTS = (
     "host",
     "make",
@@ -44,6 +53,7 @@ FIRST_PARTY_PYTHON_ROOTS = (
     "nmrnet_provider",
     "packages",
 )
+
 SECRET_PATTERNS = [
     re.compile("GITHUB_" + "ACCESS_TOKEN"),
     re.compile(r"github_pat_[A-Za-z0-9_]+"),
@@ -55,10 +65,12 @@ SECRET_PATTERNS = [
 class RepositoryHygieneTest(unittest.TestCase):
     def test_secret_text_patterns_are_absent(self):
         findings = []
+
         for path in iter_repo_text_files():
-            for line_number, line in enumerate(read_text(path).splitlines(), start=1):
+            for (line_number, line) in enumerate(read_text(path).splitlines(), start=1):
                 if any(pattern.search(line) for pattern in SECRET_PATTERNS):
                     findings.append(f"{path}:{line_number}: secret pattern")
+
         self.assertEqual([], findings, msg="\n".join(findings))
 
     def test_first_party_python_bytecode_is_not_materialized_on_host(self) -> None:
@@ -69,10 +81,11 @@ class RepositoryHygieneTest(unittest.TestCase):
         # lane regressed.
         for root_name in FIRST_PARTY_PYTHON_ROOTS:
             root = repo_path(root_name)
+
             for path in root.rglob("*"):
-                if path.is_dir() and path.name == "__pycache__":
+                if path.is_dir() and (path.name == "__pycache__"):
                     failures.append(f"{path}: Python bytecode cache must not be materialized on host")
-                elif path.is_file() and path.suffix == ".pyc":
+                elif path.is_file() and (path.suffix == ".pyc"):
                     failures.append(f"{path}: Python bytecode must not be materialized on host")
 
         if failures:
@@ -88,6 +101,7 @@ class RepositoryHygieneTest(unittest.TestCase):
         for path in repo_path(".").rglob("*"):
             if is_skipped(path):
                 continue
+
             if path.is_symlink():
                 failures.append(f"{path}: first-party repository paths must not be symlinks")
 
@@ -105,6 +119,7 @@ class RepositoryHygieneTest(unittest.TestCase):
 
     def test_make_scoped_targets_are_hierarchical(self) -> None:
         targets = self.make_targets(read_text(repo_path("Makefile")))
+
         # Match the shared provider lifecycle entrypoints; other scopes stay hierarchical.
         for target in targets - {"help", "test", "build", "up", "down", "config", "status", "logs"}:
             with self.subTest(target=target):
@@ -114,10 +129,12 @@ class RepositoryHygieneTest(unittest.TestCase):
         # Original dapp aggregate/campaign assertions mapped to NMRNet's two
         # separately maintained suites. No recipe may replace aggregation.
         makefile = read_text(repo_path("Makefile"))
+
         self.assertEqual(
             ("test/unit", "test/repository", "test/integration/provider-core"),
             self.make_target_prereqs(makefile, "test"),
         )
+
         self.assertEqual("", self.make_target_recipe(makefile, "test").strip())
 
     def test_repository_has_one_make_entrypoint(self) -> None:
@@ -139,22 +156,34 @@ class RepositoryHygieneTest(unittest.TestCase):
 
     def test_make_default_goal_is_explicit_help_target(self) -> None:
         makefile = read_text(repo_path("Makefile"))
+
         self.assertEqual(
-            1, len(MAKE_DEFAULT_AUTHORITY_RE.findall(makefile)), msg="Makefile must have exactly one default-goal assignment"
+            1,
+            len(MAKE_DEFAULT_AUTHORITY_RE.findall(makefile)),
+            msg="Makefile must have exactly one default-goal assignment",
         )
+
         match = MAKE_DEFAULT_GOAL_RE.search(makefile)
+
         if match is None:
             self.fail("Makefile must declare an explicit default goal")
 
         goal = match.group("name")
+
         # The default invocation should be safe discovery, not an execution
         # lane. Keep `make` equivalent to `make help`.
         self.assertEqual("help", goal)
+
         self.assertIn(goal, self.make_targets(makefile))
 
     def test_default_goal_accepts_one_bare_or_owned_help_assignment(self):
         for assignment in (".DEFAULT_GOAL = help", ".DEFAULT_GOAL := help", "override .DEFAULT_GOAL := help"):
-            with self.subTest(assignment=assignment), patch(f"{__name__}.read_text", return_value=assignment + "\nhelp:\n"):
+            with (
+                self.subTest(assignment=assignment),
+                patch(f"{__name__}.read_text",
+                    return_value=assignment + "\n"
+                    "help:\n"),
+            ):
                 self.test_make_default_goal_is_explicit_help_target()
 
     def test_default_goal_rejects_changed_missing_and_duplicate_authority(self):
@@ -162,14 +191,20 @@ class RepositoryHygieneTest(unittest.TestCase):
             "",
             ".DEFAULT_GOAL := weights/download",
             "override .DEFAULT_GOAL := test",
-            ".DEFAULT_GOAL := help\noverride .DEFAULT_GOAL := help",
-            "override .DEFAULT_GOAL := help\n override .DEFAULT_GOAL := test",
-            "override .DEFAULT_GOAL := help\n.DEFAULT_GOAL := $(shell private-effect)",
-            "override .DEFAULT_GOAL := help\nexport .DEFAULT_GOAL = test",
+            ".DEFAULT_GOAL := help\n"
+            "override .DEFAULT_GOAL := help",
+            "override .DEFAULT_GOAL := help\n"
+            " override .DEFAULT_GOAL := test",
+            "override .DEFAULT_GOAL := help\n"
+            ".DEFAULT_GOAL := $(shell private-effect)",
+            "override .DEFAULT_GOAL := help\n"
+            "export .DEFAULT_GOAL = test",
         ):
             with (
                 self.subTest(assignments=assignments),
-                patch(f"{__name__}.read_text", return_value=assignments + "\nhelp:\n"),
+                patch(f"{__name__}.read_text",
+                    return_value=assignments + "\n"
+                    "help:\n"),
                 self.assertRaises(AssertionError),
             ):
                 self.test_make_default_goal_is_explicit_help_target()
@@ -193,14 +228,19 @@ class RepositoryHygieneTest(unittest.TestCase):
             "next/three:\n"
             "\t@echo next\n"
         )
+
         self.assertEqual(["first/one", "second/two", "common/input", "next/three"], self.make_target_list(makefile))
+
         for target in ("first/one", "second/two"):
             with self.subTest(target=target):
                 self.assertEqual(("common/input",), self.make_target_prereqs(makefile, target))
                 self.assertEqual("\t@echo $@", self.make_target_recipe(makefile, target))
+
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "Makefile"
+
             path.write_text(makefile)
+
             result = subprocess.run(
                 ["make", "--no-print-directory", "--dry-run", "-f", str(path), "first/one", "second/two"],
                 cwd=directory,
@@ -208,19 +248,26 @@ class RepositoryHygieneTest(unittest.TestCase):
                 text=True,
                 check=False,
             )
+
         self.assertEqual(0, result.returncode, msg=result.stderr)
         self.assertEqual(["echo input", "echo first/one", "echo second/two"], result.stdout.splitlines())
 
     def test_target_parser_excludes_assignments_and_recipe_text(self):
         makefile = (
-            "ROOT := /workspace\nROOT ::= /workspace\nROOT :::= /workspace\n"
-            "ROOT = value\nROOT += value\nROOT ?= value\nROOT != printf value\n"
+            "ROOT := /workspace\n"
+            "ROOT ::= /workspace\n"
+            "ROOT :::= /workspace\n"
+            "ROOT = value\n"
+            "ROOT += value\n"
+            "ROOT ?= value\n"
+            "ROOT != printf value\n"
             ".PHONY: help real/one real/two\n"
             "help:\n"
             "\t@echo 'recipe/target: hidden'\n"
             "real/one real/two:\n"
             "\t@echo $@\n"
         )
+
         self.assertEqual(["help", "real/one", "real/two"], self.make_target_list(makefile))
         self.assertEqual("\t@echo 'recipe/target: hidden'", self.make_help_recipe(makefile))
 
@@ -229,12 +276,17 @@ class RepositoryHygieneTest(unittest.TestCase):
             "provider-tools/import-checked-in-source: private override NMRNET_SOURCE_ARCHIVE_VALUE := "
             "$(if $(filter command line,$(origin INPUT_RELEASE_ARCHIVE)),$(value INPUT_RELEASE_ARCHIVE))"
         )
+
         projection = (
             "provider-tools/import-checked-in-source: override export NMRNET_SOURCE_ARCHIVE_INPUT = "
             "$(value NMRNET_SOURCE_ARCHIVE_VALUE)"
         )
+
         target = "provider-tools/import-checked-in-source"
-        makefile = gate + "\n" + projection + "\n" + target + ":\n\t@echo import\n"
+
+        makefile = gate + "\n" + projection + "\n" + target + (":\n"
+            "\t@echo import\n")
+
         self.assertEqual([target], self.make_target_list(makefile))
         self.assertEqual((), self.make_target_prereqs(makefile, target))
         self.assertEqual("\t@echo import", self.make_target_recipe(makefile, target))
@@ -242,6 +294,7 @@ class RepositoryHygieneTest(unittest.TestCase):
 
     def test_private_archive_handoff_keeps_its_empty_unexported_baseline(self):
         makefile = read_text(repo_path("Makefile"))
+
         declarations = (
             "unexport INPUT_RELEASE_ARCHIVE NMRNET_SOURCE_ARCHIVE_VALUE NMRNET_SOURCE_ARCHIVE_INPUT",
             "override NMRNET_SOURCE_ARCHIVE_VALUE :=",
@@ -250,16 +303,24 @@ class RepositoryHygieneTest(unittest.TestCase):
             "provider-tools/import-checked-in-source: override export NMRNET_SOURCE_ARCHIVE_INPUT = "
             "$(value NMRNET_SOURCE_ARCHIVE_VALUE)",
         )
+
         lines = makefile.splitlines()
         positions = []
+
         for declaration in declarations:
             self.assertEqual(1, lines.count(declaration))
             positions.append(lines.index(declaration))
+
         self.assertEqual(sorted(positions), positions)
 
     def test_duplicate_detection_retains_names_repeated_across_multi_target_rules(self):
-        makefile = "first/one second/two:\nsecond/two third/three:\n"
+        makefile = (
+            "first/one second/two:\n"
+            "second/two third/three:\n"
+        )
+
         self.assertEqual(["first/one", "second/two", "second/two", "third/three"], self.make_target_list(makefile))
+
         with patch(f"{__name__}.read_text", return_value=makefile), self.assertRaises(AssertionError):
             self.test_make_targets_are_unique()
 
@@ -274,14 +335,22 @@ class RepositoryHygieneTest(unittest.TestCase):
             "real/one real/two:\n"
             "\t@echo $@\n"
         )
+
         with patch(f"{__name__}.read_text", return_value=makefile):
             self.test_make_help_mentions_existing_targets()
             self.test_make_phony_targets_are_real_targets()
+
         with (
-            patch(f"{__name__}.read_text", return_value=makefile.replace("help:\n", "help:\n\t@echo 'make stale/lane'\n")),
+            patch(
+                f"{__name__}.read_text",
+                return_value=makefile.replace("help:\n",
+                    "help:\n"
+                    "\t@echo 'make stale/lane'\n")
+            ),
             self.assertRaises(AssertionError),
         ):
             self.test_make_help_mentions_existing_targets()
+
         with (
             patch(f"{__name__}.read_text", return_value=makefile + ".PHONY: stale/lane\n"),
             self.assertRaises(AssertionError),
@@ -292,25 +361,35 @@ class RepositoryHygieneTest(unittest.TestCase):
         lines = makefile.splitlines()
         start = lines.index("help:") + 1
         recipe: list[str] = []
+
         for line in lines[start:]:
             if MAKE_TARGET_RE.match(line):
                 break
+
             recipe.append(line)
+
         return "\n".join(recipe)
 
     def make_target_recipe(self, makefile: str, target: str) -> str:
         lines = makefile.splitlines()
-        for index, line in enumerate(lines):
+
+        for (index, line) in enumerate(lines):
             if is_private_archive_origin_gate("Makefile", line):
                 continue
+
             match = MAKE_TARGET_RE.match(line)
-            if match is not None and target in match.group("names").split():
+
+            if (match is not None) and (target in match.group("names").split()):
                 recipe: list[str] = []
+
                 for recipe_line in lines[index + 1 :]:
                     if MAKE_TARGET_RE.match(recipe_line):
                         break
+
                     recipe.append(recipe_line)
+
                 return "\n".join(recipe)
+
         raise self.failureException(f"missing Make target: {target}")
 
     def make_targets(self, makefile: str) -> set[str]:
@@ -320,7 +399,9 @@ class RepositoryHygieneTest(unittest.TestCase):
         return [
             name
             for line in makefile.splitlines()
-            if not is_private_archive_origin_gate("Makefile", line) and (match := MAKE_TARGET_RE.match(line)) is not None
+            if
+            not is_private_archive_origin_gate("Makefile", line) and
+            ((match := MAKE_TARGET_RE.match(line)) is not None)
             for name in match.group("names").split()
         ]
 
@@ -328,7 +409,10 @@ class RepositoryHygieneTest(unittest.TestCase):
         for line in makefile.splitlines():
             if is_private_archive_origin_gate("Makefile", line):
                 continue
+
             match = MAKE_TARGET_RE.match(line)
-            if match is not None and target in match.group("names").split():
+
+            if (match is not None) and (target in match.group("names").split()):
                 return tuple(match.group("prereqs").split("#", 1)[0].split())
+
         raise self.failureException(f"missing Make target: {target}")

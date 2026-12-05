@@ -194,14 +194,6 @@
       "url": "https://deb.debian.org/debian-security/pool/updates/main/p/perl/perl-modules-5.36_5.36.0-7+deb12u4_all.deb",
       "size": 2817356,
       "sha256": "3ed38ffa8320e9bf7597cefa01b6a6ace4a08ccc77cdfd15ef7d8b711dea7166"
-    },
-    {
-      "name": "ruff",
-      "version": "0.15.15",
-      "file": "ruff-0.15.15-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-      "url": "https://files.pythonhosted.org/packages/fe/1c/e6e5e568f22be4fb05d6244234aba384c06b451252453b821e1a529263cf/ruff-0.15.15-py3-none-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
-      "size": 11382027,
-      "sha256": "48decfa11d740de4889de623be1463308346312f2409a56e24aa280c86162dc4"
     }
   ]
 }

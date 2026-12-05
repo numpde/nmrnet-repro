@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -47,25 +47,31 @@ class PredictionContribution(Contribution):
 
     def __init__(self, *, startup):
         super().__init__()
-        for name in ("inference.lock", "unicore-source.json"):
+
+        for name in ("inference.wheelhouse.lock", "unicore-source.json"):
             if (Path("/input") / name).read_bytes() != (Path("/opt/inference") / name).read_bytes():
                 raise ValueError(f"Cannot start prediction: embedded {name} differs from its mounted declaration.")
+
         self.models = SelectedReleaseModels(
             declaration_path=Path(startup["declaration_path"]),
             weight_root=Path(startup["weight_root"]),
             checkpoint_root=Path(startup["checkpoint_root"]),
         )
+
         self.expected_declaration_sha256 = startup["expected_declaration_sha256"]
 
     @operation()
     def runtime_identity(self) -> PredictionRuntime:
         self.models.load_dictionary()
+
         if self.models.declaration_sha256 != self.expected_declaration_sha256:
             raise ValueError("Cannot start prediction: loaded declaration differs from the admitted prediction declaration.")
+
         return PredictionRuntime(
             python=platform.python_version(),
             installed_distributions={
-                name: importlib.metadata.version(name) for name in ("torch", "numpy", "scikit-learn", "joblib")
+                name: importlib.metadata.version(name)
+                for name in ("torch", "numpy", "scikit-learn", "joblib")
             },
             prediction_declaration_sha256=self.models.declaration_sha256,
             dictionary_sha256=self.models.observed_artifacts()["dictionary"]["sha256"],
@@ -75,12 +81,16 @@ class PredictionContribution(Contribution):
     def predict(self, *, scientific_input: PredictionBatch, control: ScientificControl) -> PredictionOutcomes:
         prediction = ReleasedPredictionSession(self.models)
         handle = prediction.prepare(scientific_input.requests)
+
         if control.stop_requested:
             raise CancelledError("Prediction stopped after preparation; model execution was not entered.")
+
         outcomes = prediction.execute(handle)
+
         return PredictionOutcomes(outcomes=tuple(outcomes))
 
 
 def construct_prediction(*, startup):
     """Construct the declared prediction contribution for the installed worker."""
+
     return PredictionContribution(startup=startup)

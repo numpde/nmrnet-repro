@@ -2,7 +2,7 @@
 # Original detector semantics and fixtures retained; inventories use authored NMRNet paths.
 from __future__ import annotations
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 

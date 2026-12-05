@@ -10,7 +10,7 @@ The qualified MOL reader owns dimensions, atom identities and native parsing;
 this module never checks molecular equivalence or generates missing atoms.
 """
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -26,36 +26,48 @@ def _records(text):
     """Frame the whole source before selected structures reach the native reader."""
     records = []
     current = []
+
     # Match the native MOL owner's LF/CRLF framing. Unicode separators are data,
     # not additional structure headers or record delimiters.
     for raw_line in text.split("\n"):
         line = raw_line.removesuffix("\r")
+
         if line.startswith("$$$$"):
             if not any(row.strip() for row in current):
                 raise InputRejected(f"Cannot locate SDF record {len(records) + 1}: the record is empty.")
+
             if len(records) == MAX_RECORDS:
                 raise InputRejected("Cannot prepare SDF: source exceeds the 128-record limit.")
+
             records.append(current)
             current = []
         else:
             current.append(line)
+
     if any(line.strip() for line in current):
         raise InputRejected(
             f"Cannot locate SDF record {len(records) + 1}: its closing $$$$ delimiter is missing; "
-            "use the MOL reader for a single unframed structure."
+            f"use the MOL reader for a single unframed structure."
         )
+
     if not records:
         raise InputRejected("Cannot prepare SDF: source contains no structure records.")
+
     return records
 
 
 def _mol_block(lines, number):
     """Separate one selected MOL block from structurally framed, opaque data items."""
+
     try:
         end = lines.index("M  END")
     except ValueError:
-        raise InputRejected(f"Cannot prepare SDF record {number}: its MOL structure has no M  END terminator.") from None
+        raise InputRejected(
+            f"Cannot prepare SDF record {number}: its MOL structure has no M  END terminator."
+        ) from None
+
     in_data = False
+
     for line in lines[end + 1 :]:
         if not line.strip():
             in_data = False
@@ -63,13 +75,14 @@ def _mol_block(lines, number):
             if not line.startswith(">") or not line[1:].strip():
                 raise InputRejected(
                     f"Cannot prepare SDF record {number}: content after M  END must be a data item "
-                    "starting with >; another structure requires its own $$$$ delimiter."
+                    f"starting with >; another structure requires its own $$$$ delimiter."
                 )
+
             in_data = True
+
     if in_data:
-        raise InputRejected(
-            f"Cannot prepare SDF record {number}: the last data item needs a blank line before its $$$$ delimiter."
-        )
+        raise InputRejected(f"Cannot prepare SDF record {number}: the last data item needs a blank line before its $$$$ delimiter.")
+
     return ("\n".join(lines[: end + 1]) + "\n").encode("utf-8")
 
 
@@ -83,23 +96,31 @@ def prepare_sdf(source, *, source_unit, selection):
     original complete SDF, including unselected records and opaque data values.
     """
     text = decode_source(source)
+
     coordinate_conversion(source_unit)
     records = _records(text)
-    if type(selection) is str and selection == "all":
+
+    if (type(selection) is str) and (selection == "all"):
         selected = tuple(range(1, len(records) + 1))
     elif (
-        type(selection) is tuple
-        and 1 <= len(selection) <= MAX_RECORDS
-        and all(type(number) is int and 1 <= number <= len(records) for number in selection)
-        and len(set(selection)) == len(selection)
+        (type(selection) is tuple) and
+        (1 <= len(selection) <= MAX_RECORDS) and
+        all(
+            ((type(number) is int) and (1 <= number <= len(records)))
+            for number in selection
+        ) and
+        (len(set(selection)) == len(selection))
     ):
         selected = selection
     else:
         raise InputRejected("Cannot select SDF records: choose all or unique existing positive record numbers, up to 128.")
+
     source_sha256 = hashlib.sha256(source).hexdigest()
     prepared = []
+
     for number in selected:
         block = _mol_block(records[number - 1], number)
+
         try:
             geometry = prepare_mol(block, source_unit=source_unit)
         except InputRejected as cause:
@@ -110,6 +131,9 @@ def prepare_sdf(source, *, source_unit, selection):
             # MOL's inconclusive native failures stay operational. This owner adds
             # only the selected record identity, without replacing type or cause.
             cause.add_note(f"While preparing SDF record {number} from the selected source.")
+
             raise
+
         prepared.append(replace(geometry, source_sha256=source_sha256, source_record_number=number))
+
     return tuple(prepared)

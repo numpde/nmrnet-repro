@@ -4,7 +4,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 
 class ContainerGuardTests(unittest.TestCase):
@@ -13,6 +13,7 @@ class ContainerGuardTests(unittest.TestCase):
             with self.subTest(value=value), patch.dict(os.environ, {}, clear=True):
                 if value is not None:
                     os.environ["NMRNET_IN_CONTAINER"] = value
+
                 with self.assertRaisesRegex(SystemExit, "maintained Make"):
                     require_container()
 

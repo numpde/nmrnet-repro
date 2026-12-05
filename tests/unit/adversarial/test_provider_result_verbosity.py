@@ -1,6 +1,6 @@
 """Invalid output fragments and malformed science cannot become low-verbosity success."""
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -61,6 +61,7 @@ class ResultVerbosityRejectionTests(unittest.TestCase):
             "OPAQUE_CREDENTIAL_CANARY": "SECOND_PRIVATE_VALUE_CANARY",
             "Bearer RECOGNIZABLE_CREDENTIAL_CANARY": "THIRD_PRIVATE_VALUE_CANARY",
         }
+
         original = dict(fragment)
 
         with self.assertLogs("nmrnet_provider.prepared_input", level="WARNING") as captured:

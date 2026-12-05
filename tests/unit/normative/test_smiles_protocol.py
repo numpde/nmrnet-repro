@@ -1,6 +1,6 @@
 """Frozen generated collections cross the protocol without regeneration."""
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -18,6 +18,7 @@ class SmilesProtocolNormativeTests(unittest.TestCase):
         expected = collection()
         reply = conformer_reply(expected, encoded_size=typed_result_size)
         actual = prepared_conformers(reply, SOURCE, 2, **SETTINGS)
+
         self.assertEqual(actual, expected)
         self.assertEqual([item.conformer_id for item in actual.conformers], [2, 0])
         self.assertNotIn("PRIVATE_NATIVE_DIAGNOSTIC", repr(actual))
@@ -28,8 +29,10 @@ class SmilesProtocolNormativeTests(unittest.TestCase):
             with self.subTest(identifiers=identifiers):
                 partial = collection(identifiers, requested=3)
                 reply = conformer_reply(partial, encoded_size=typed_result_size)
+
                 with self.assertRaises(ConformerShortfall) as caught:
                     prepared_conformers(reply, SOURCE, 3, **SETTINGS)
+
                 self.assertEqual(caught.exception.partial, partial)
                 self.assertNotIn("PRIVATE_NATIVE_DIAGNOSTIC", str(caught.exception))
 

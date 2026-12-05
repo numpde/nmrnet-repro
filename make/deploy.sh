@@ -14,8 +14,8 @@ deployment_admit() {
 
     # The existing image owner selects one successful build for this exact
     # engine/profile before any live container inventory is observed.
-    deployment_plan python3 -B "$root/make/images.py" selected \
-        --engine "$endpoint" --profile provider > "$run/inputs/provider-selected.id"
+    deployment_plan python3 -I -S -B "$root/make/bootstrap/acquisition/tools/image_build.py" \
+        selected-image "$root" provider "$endpoint" > "$run/inputs/provider-selected.id"
     deployment_plan python3 -B -m make.deployment image-refs "$rendered" \
         "$run/inputs/image-refs.argv"
     mapfile -d '' -t references < "$run/inputs/image-refs.argv"

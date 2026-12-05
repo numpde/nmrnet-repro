@@ -18,25 +18,31 @@ configured local Unix-socket contexts; unattended commands fail without a
 selection. The selected socket stays fixed for the whole operation. Run
 `make help` for maintained commands.
 
-Use `make build PROFILE=provider` to select the existing offline builder, wheel
-cache and local Docker context. Other profiles are `geometry`, `worker-cpu` and
-`checker`. Omitted inputs
-are offered on the terminal; profile suggestions use recent successful outputs.
-Image builds retain their captured inputs, private build
-log and verified image output under `tmp/<UTC>_build/`. Selection uses the latest
-successful build for the selected profile and engine.
-Before stopping a provider, `up` checks that Compose resolves to that selected
-immutable image.
-`make tmp/clean` expires unprotected completed output; `make tmp/timer/install`
-installs the daily cleanup timer. Unfinished runs and selected dependencies stay
-protected. Scientific model payloads are not disposable run output.
+The single target declaration is `compose/images.yaml`; normal package and image
+operations use the released common Make fragment. Use `make images/acquire` with
+an explicit WLAN, then `packages/tool`, `packages/prepare`, `packages/stage`,
+`packages/apply`, `packages/acquire`, `packages/check` and `build` for the selected
+`PROFILE`. Each actual installation has one project and complete Wheelhouse lock.
+Issued SDK/input requirements constrain resolution; they are never installed as
+separate dependency graphs. Scientific Dockerfiles consume the shared installed
+environment and retain only actual assembly.
 
-The source pin at `make/bootstrap/release.json` authenticates the shared host
-helpers in `make/bootstrap/acquisition/`. Operator choices, retained runs and
-cleanup use that source directly; there are no separately maintained copies.
-This source pin is independent of the runtime SDK pins. Image retirement refuses
-unfinished operations for the selected engine, including unknown legacy engine
-bindings; missing image receipts do not prove that a build has settled.
+The source cutover requires the qualified shared Tool/SDK distribution and normal
+complete-lock issuance before execution. First prepare the genuine Uni-Core wheel
+through `packages/unicore/prepare`, review its emitted `inference-project.patch`,
+and apply its exact wheel path/hash before inference `packages/lock`. No unknown
+wheel hash or PyPI fallback is supplied. The independently checked backend project
+is `requirements/build.pyproject.toml`; its complete lock is issued through the
+common standalone package contract. `provider/prepare` owns only scientific
+source/model preparation. Select package/build targets explicitly through the
+common front doors; it contains no second build-profile registry.
+
+Builds, tests, preparation and deployment retain captured inputs, logs and results
+under dated `tmp/` operations. Common capture, selection, leases, worker joins,
+publication and retirement have no local controller copies. Source distribution
+is authenticated by `make/bootstrap/release.json`; runtime SDK identity remains
+separate. `make tmp/clean` and `make images/retire` preserve current borrowers and
+unfinished work. Scientific payloads remain durable under `data/`.
 
 ### Named deployment workflow
 

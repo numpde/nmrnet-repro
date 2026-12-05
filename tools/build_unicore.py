@@ -1,15 +1,12 @@
-"""Install the pinned Uni-Core source offline after bounded, link-free extraction."""
+"""Admit and extract the pinned scientific Uni-Core source for its backend recipe."""
 
-from tools.container_guard import require_container
+from acquisition_tool.installer.tools.container_guard import require_container
 
 require_container()
 
-import argparse
 import gzip
 import os
 import shutil
-import subprocess
-import sys
 import tarfile
 import tempfile
 from contextlib import contextmanager
@@ -17,7 +14,8 @@ from pathlib import Path, PurePosixPath
 import hashlib
 
 from tools.artifacts import regular_file
-from tools.wheelhouse import source_identity
+import json
+import re
 
 # Bound expanded tar bytes before tarfile parses and allocates member metadata.
 # repo-check: allow-module-constant
@@ -28,13 +26,59 @@ MAX_ARCHIVE_BYTES = 16 * 1024 * 1024
 MAX_MEMBERS = 2048
 
 
+def source_identity(path):
+    """Read the closed Uni-Core declaration before staging or acquisition.
+
+    requirements/unicore-source.json owns these six fields; additions must not
+    silently introduce ignored source authority. This follows the exact-field
+    boundary in NMRPeak's read_declaration, using the local source identity.
+    https://github.com/numpde/nmrpeak-repro/blob/f8055ab1065795fd46f8c1539e894cf9773f5495/repository_checks/nmrpeak_weights.py#L47-L67
+    """
+
+    with regular_file(path, os.O_RDONLY) as source_stream:
+        source = json.load(source_stream)
+
+    if (
+        not isinstance(source, dict) or
+        (
+            set(source)
+            != {
+                "name",
+                "version",
+                "commit",
+                "url",
+                "size",
+                "sha256",
+            }
+        )
+    ):
+        raise ValueError("Cannot acquire Uni-Core source: declaration fields must be name, version, commit, url, size, and sha256")
+
+    commit = source["commit"]
+
+    if not (
+        (source["name"] == "unicore") and
+        re.fullmatch(r"[0-9a-f]{40}", commit) and
+        (source["url"] == f"https://codeload.github.com/dptech-corp/Uni-Core/tar.gz/{commit}") and
+        re.fullmatch(r"[0-9a-f]{64}", source["sha256"]) and
+        (type(source["size"]) is int) and
+        (source["size"] > 0)
+    ):
+        raise ValueError("Cannot acquire Uni-Core source: invalid pinned source identity")
+
+    return source
+
+
 @contextmanager
 def source_tree(pool: Path, declaration_path: Path):
     """Yield verified, bounded source in private scratch for one build operation."""
     source = source_identity(declaration_path)
 
-    archive_path = pool / (
-        f"Uni-Core-{source['commit']}.tar.gz"  # machine-string: the source cache filename must retain the pinned commit without field labels.
+    archive_path = (
+        pool
+        / (
+            f"Uni-Core-{source['commit']}.tar.gz"  # machine-string: the source cache filename must retain the pinned commit without field labels.
+        )
     )
 
     root_name = "Uni-Core-" + source["commit"]
@@ -55,7 +99,7 @@ def source_tree(pool: Path, declaration_path: Path):
                 checksum.update(chunk)
                 target.write(chunk)
 
-        if size != source["size"] or checksum.hexdigest() != source["sha256"]:
+        if (size != source["size"]) or (checksum.hexdigest() != source["sha256"]):
             raise ValueError("Cannot build Uni-Core: source archive size or hash differs from its declaration")
 
         expanded = scratch / "source.tar"
@@ -93,7 +137,10 @@ def source_tree(pool: Path, declaration_path: Path):
                     (not name) or
                     path.is_absolute() or
                     ("\\" in name) or
-                    any(part in ("", ".", "..") for part in name.split("/")) or
+                    any(
+                        (part in ("", ".", ".."))
+                        for part in name.split("/")
+                    ) or
                     (path.parts[0] != root_name) or
                     (not (member.isfile() or member.isdir())) or
                     member.issparse()
@@ -106,7 +153,7 @@ def source_tree(pool: Path, declaration_path: Path):
                 names.add(name)
                 members.append(member)
 
-            if not any(member.name == root_name + "/setup.py" and member.isfile() for member in members):
+            if not any(((member.name == (root_name + "/setup.py")) and member.isfile()) for member in members):
                 raise ValueError("Cannot build Uni-Core: pinned source has no regular setup.py")
 
             for member in members:
@@ -121,39 +168,3 @@ def source_tree(pool: Path, declaration_path: Path):
                         shutil.copyfileobj(stream, target, length=1024 * 1024)
 
         yield source_root
-
-
-def build(pool: Path, declaration_path: Path) -> None:
-    """Install declared source only after byte identity and bounded member admission."""
-
-    with source_tree(pool, declaration_path) as source_root:
-        # The pinned setup defaults to pure Python; torch is already installed from the lock.
-        subprocess.run(
-            [
-                sys.executable,  # Grant the declared path with the phase-specific access mode.
-                "-m",  # Invoke the selected Python module through its interpreter.
-                "pip",  # Use pip from the selected build interpreter.
-                "install",  # Install only the checked build-environment selection.
-                "--no-index",  # Forbid package-index access.
-                "--no-deps",  # Use only the complete locked selection.
-                "--no-build-isolation",  # Use the already locked and installed build environment.
-                "--no-cache-dir",  # Keep ambient pip caches out of the build.
-                "--disable-pip-version-check",  # Avoid an unrelated network check.
-                str(source_root),  # Install only the privately captured and verified source tree.
-            ],
-            check=True,
-        )
-
-
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-
-    parser.add_argument("pool", type=Path)
-    parser.add_argument("declaration", type=Path)
-    args = parser.parse_args()
-
-    build(args.pool, args.declaration)
-
-
-if __name__ == "__main__":
-    main()

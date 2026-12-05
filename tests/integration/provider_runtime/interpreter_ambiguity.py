@@ -7,7 +7,7 @@ Existing config, chat, interpretation and private process-report owners retain
 their admission, byte limits, redaction and connection-retirement responsibilities.
 """
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 

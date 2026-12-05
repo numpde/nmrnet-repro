@@ -25,7 +25,7 @@ services:
   worker:
     extends: {service: isolated}
     image: nmrnet-repro/geometry:local
-    entrypoint: [/opt/rdkit/environment/bin/python, -I, -B, -m, nmrnet_provider.worker_main]
+    entrypoint: [/usr/local/bin/python, -I, -B, -m, nmrnet_provider.worker_main]
     network_mode: none
     stop_grace_period: 30s
     tmpfs:

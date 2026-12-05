@@ -10,7 +10,7 @@ coverage without reference shift values. These cases do not qualify GUI behavior
 or experimental accuracy.
 """
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 

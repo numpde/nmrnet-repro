@@ -1,6 +1,6 @@
 """Missing and oversized kernel observations fail without disclosing their contents."""
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -24,8 +24,11 @@ class ContainerResourcesAdversarialTests(unittest.TestCase):
     def test_oversized_kernel_file_does_not_enter_a_report_or_exception(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+
             (root / "cpu.max").write_bytes(b"private-canary" * 400)
+
             with patch.object(container_resources, "CGROUP_ROOT", root), self.assertRaises(ValueError) as raised:
                 container_resources.cgroup_snapshot()
+
             self.assertIn("cpu.max", str(raised.exception))
             self.assertNotIn("private-canary", str(raised.exception))

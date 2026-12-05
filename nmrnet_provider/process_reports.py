@@ -6,7 +6,7 @@ actual owner fields, separate cause/context edges and admitted worker diagnostic
 This is an operator projection, never an API failure or a molecular result.
 """
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 

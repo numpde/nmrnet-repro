@@ -10,7 +10,7 @@ No HTTP, worker or journal is acquired here. Service settings take effect after
 restart; each Attempt separately captures reporting from the selected TOML.
 """
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 

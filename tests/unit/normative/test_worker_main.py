@@ -1,6 +1,6 @@
 """Runner composition preserves fixed role policy and scientific startup facts."""
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 

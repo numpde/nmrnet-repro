@@ -1,6 +1,6 @@
 """Strict scientific JSON and bounded-result evidence, without transport I/O."""
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -17,16 +17,19 @@ class WorkerProtocolError(ValueError):
 
 
 def require_seconds(seconds):
-    if not (type(seconds) in (int, float) and math.isfinite(seconds) and seconds > 0):
+    if not ((type(seconds) in (int, float)) and math.isfinite(seconds) and (seconds > 0)):
         raise ValueError("Worker operation duration must be finite and positive")
 
 
 def _unique(pairs):
     result = {}
-    for key, value in pairs:
+
+    for (key, value) in pairs:
         if key in result:
             raise WorkerProtocolError("Scientific JSON contains a repeated field")
+
         result[key] = value
+
     return result
 
 
@@ -36,8 +39,10 @@ def _constant(_value):
 
 def _finite_float(value):
     number = float(value)
+
     if not math.isfinite(number):
         raise WorkerProtocolError("Scientific JSON contains an out-of-range number")
+
     return number
 
 
@@ -46,15 +51,19 @@ def document(raw):
         value = json.loads(raw, object_pairs_hook=_unique, parse_constant=_constant, parse_float=_finite_float)
     except (ValueError, UnicodeError, RecursionError) as cause:
         raise WorkerProtocolError("Cannot decode scientific data as strict JSON") from cause
+
     if type(value) is not dict:
         raise WorkerProtocolError("Scientific JSON must contain one object")
-    return value
 
+    return value
 
 
 class WorkerResultRejected(WorkerProtocolError):
     """Preserve an unadmitted scientific result for bounded private reporting."""
 
     def __init__(self, reply):
-        super().__init__("Scientific worker returned an incomplete or malformed batch; preserve its private reply and confirm retirement.")
+        super().__init__(
+            "Scientific worker returned an incomplete or malformed batch; preserve its private reply and confirm retirement."
+        )
+
         self.diagnostic = json.dumps(reply, ensure_ascii=True, allow_nan=False, sort_keys=True)

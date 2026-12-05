@@ -1,130 +1,32 @@
-"""Acquire build inputs, then prepare Uni-Core in a separate offline worker."""
+"""Build the admitted Uni-Core source and emit a reviewable runtime wheel pin."""
 
-from tools.container_guard import require_container
+from acquisition_tool.installer.tools.container_guard import require_container
 
 require_container()
 
 import argparse
+import difflib
 from email.parser import BytesParser
 import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
-from urllib.parse import unquote, urlsplit
+import tomllib
 import zipfile
+import tomli_w
 
-from tools.artifacts import regular_file
-from tools.build_unicore import source_tree
-from tools.wheelhouse import prepare_source, source_identity
-
-
-def digest(path):
-    with regular_file(path, os.O_RDONLY) as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def command(*arguments):
-    subprocess.run(
-        [
-            sys.executable,  # Use the running pinned interpreter.
-            "-B",  # Keep bytecode out of captured acquisition inputs.
-            "/inputs/wheelhouse.pyz",  # Execute only the captured and hash-verified bundle.
-            *map(str, arguments),  # Preserve the phase's explicitly assembled Wheelhouse arguments.
-        ],
-        check=True,
-    )
-
-
-def acquire(pool, state):
-    prepare_source(Path("/inputs/unicore-source.json"), pool)
-
-    command(
-        "acquire",  # Prepare the exact declaration or fetch the locked closure.
-        "--project",  # Read the captured dependency and source declaration.
-        "/inputs/unicore-build.toml",  # Use the captured remote build intent.
-        "--package",  # Prepare only the named exact prerequisite before solving.
-        "torch",  # Prepare the pinned CPU wheel imported by the source backend.
-        "--pool",  # Use the selected shared artifact pool.
-        pool,  # Use the selected wheel pool.
-    )
-
-    command(
-        "lock",  # Resolve one complete environment from the declared intent.
-        "--project",  # Read the captured dependency and source declaration.
-        "/inputs/unicore-build.toml",  # Use the captured remote build intent.
-        "--pool",  # Use the selected shared artifact pool.
-        pool,  # Use the selected wheel pool.
-        "--lock",  # Write or consume the complete generated build lock.
-        state / "build.lock.json",  # Use the complete generated lock in the retained acquisition state.
-    )
-
-    command(
-        "acquire",  # Prepare the exact declaration or fetch the locked closure.
-        "--lock",  # Write or consume the complete generated build lock.
-        state / "build.lock.json",  # Use the complete generated lock in the retained acquisition state.
-        "--pool",  # Use the selected shared artifact pool.
-        pool,  # Use the selected wheel pool.
-    )
-
-
-def offline_project(project, pool, destination):
-    import tomllib
-
-    document = tomllib.loads(project.read_text())
-    project = document["project"]
-    settings = document["tool"]["wheelhouse"]
-    torch = settings["sources"]["torch"]
-    wheel = pool / Path(unquote(urlsplit(torch["wheel"]).path)).name
-
-    destination.write_text(
-        "[project]\nname = "
-        + json.dumps(project["name"])
-        + "\nversion = "
-        + json.dumps(project["version"])
-        + "\nrequires-python = "
-        + json.dumps(project["requires-python"])
-        + "\ndependencies = "
-        + json.dumps(project["dependencies"])
-        + "\n[tool.wheelhouse]\nindex = "
-        + json.dumps(settings["index"])
-        + "\n[tool.wheelhouse.sources.torch]\npath = "
-        + json.dumps(str(wheel))
-        + "\nsha256 = "
-        + json.dumps(torch["sha256"])
-        + "\n"
-    )
-
-
-def capture_source(pool, declaration, destination):
-    source = source_identity(declaration)
-    name = "Uni-Core-" + source["commit"] + ".tar.gz"
-    checksum = hashlib.sha256()
-    size = 0
-
-    with regular_file(pool / name, os.O_RDONLY) as stream, (destination / name).open("xb") as target:
-        while chunk := stream.read(1024 * 1024):
-            size += len(chunk)
-
-            if not (size <= source["size"]):
-                raise ValueError("Cannot prepare Uni-Core: source exceeds its pinned size.")
-
-            checksum.update(chunk)
-            target.write(chunk)
-
-    if size != source["size"] or checksum.hexdigest() != source["sha256"]:
-        raise ValueError("Cannot prepare Uni-Core: captured source bytes differ from the pin.")
-
-    return source
+from acquisition_tool.adapters.public_release import fetch_sized_artifact
+from tools.build_unicore import source_identity, source_tree
+from acquisition_tool.context import open_regular_file
 
 
 def validate_wheel(path, expected):
-    if path.name != "unicore-" + expected + "-py3-none-any.whl":
+    if path.name != ("unicore-" + expected + "-py3-none-any.whl"):
         raise ValueError(f"Cannot retain Uni-Core: unexpected output filename {path.name=!r}.")
 
-    with zipfile.ZipFile(path) as archive:
+    with open_regular_file(path) as wheel_stream, zipfile.ZipFile(wheel_stream) as archive:
         names = [name for name in archive.namelist() if name.endswith(".dist-info/METADATA")]
 
         if len(names) != 1:
@@ -134,152 +36,123 @@ def validate_wheel(path, expected):
 
     fields = BytesParser().parsebytes(metadata)
 
-    if fields.get_all("Name") != ["unicore"] or fields.get_all("Version") != [expected]:
+    if (fields.get_all("Name") != ["unicore"]) or (fields.get_all("Version") != [expected]):
         raise ValueError("Cannot retain Uni-Core: embedded name/version disagree with the source declaration.")
 
     return metadata
 
 
-def build(pool, state, output, image, offline, inputs=Path("/inputs")):
+def acquire_source(pool: Path, declaration: Path) -> None:
+    """Acquire only the authored scientific source identity, never a package graph."""
+    source = source_identity(declaration)
+
+    fetch_sized_artifact(
+        pool,
+        url=source["url"],
+        name="Uni-Core-" + source["commit"] + ".tar.gz",
+        size=source["size"],
+        digest=source["sha256"],
+        algorithm="sha256",
+    )
+
+
+def build(pool: Path, declaration: Path, project: Path, output: Path, image: str) -> None:
+    """Use the already checked build interpreter and retain the actual wheel bytes."""
+    source = source_identity(declaration)
+
     output.mkdir()
-    retained = output / "inputs"
 
-    retained.mkdir()
-
-    for source in inputs.rglob("*"):
-        if source.is_file():
-            destination = retained / source.relative_to(inputs)
-
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, destination)
-
-    declaration = retained / "unicore-source.json"
-    source = capture_source(pool, declaration, retained)
-    lock = retained / "build.lock.json"
-
-    if offline:
-        project = retained / "offline-build.toml"
-
-        offline_project(retained / "unicore-build.toml", pool, project)
-
-        command(
-            "lock",  # Resolve one complete environment from the declared intent.
-            "--offline",  # Resolve only from the supplied local wheel universe.
-            "--project",  # Read the captured dependency and source declaration.
-            project,  # Use the generated local-only project declaration.
-            "--pool",  # Use the selected shared artifact pool.
-            pool,  # Use the selected wheel pool.
-            "--lock",  # Write or consume the complete generated build lock.
-            lock,  # Use the complete build lock retained with the result.
-        )
-    else:
-        shutil.copyfile(state / "build.lock.json", lock)
-
-    requirements = retained / "build.requirements.txt"
-
-    command(
-        "check",  # Verify the locked bytes before rendering installation input.
-        "--lock",  # Write or consume the complete generated build lock.
-        lock,  # Use the complete build lock retained with the result.
-        "--pool",  # Use the selected shared artifact pool.
-        pool,  # Use the selected wheel pool.
-        "--requirements",  # Let Wheelhouse render the hashed pip input.
-        requirements,  # Use the checked requirements rendered by Wheelhouse.
-    )
-
-    captured = {str(path.relative_to(output)): digest(path) for path in retained.rglob("*") if path.is_file()}
-    environment = Path("/tmp/unicore-environment")
-
-    subprocess.run(
-        [
-            sys.executable,  # Use the running pinned interpreter.
-            "-m",  # Invoke the selected Python module through its interpreter.
-            "venv",  # Create an isolated build environment in executable scratch.
-            str(environment),  # Create the build environment at its private scratch path.
-        ],
-        check=True,
-    )
-
-    python = str(environment / "bin/python")
-
-    subprocess.run(
-        [
-            python,  # Use the isolated build environment interpreter.
-            "-m",  # Invoke the selected Python module through its interpreter.
-            "pip",  # Use pip from the selected build interpreter.
-            "install",  # Install only the checked build-environment selection.
-            "--no-index",  # Forbid package-index access.
-            "--no-deps",  # Use only the complete locked selection.
-            "--require-hashes",  # Recheck each selected wheel at installation.
-            "--no-cache-dir",  # Keep ambient pip caches out of the build.
-            "--disable-pip-version-check",  # Avoid an unrelated network check.
-            "-r",  # Read Wheelhouse-rendered installation requirements.
-            str(requirements),  # Use the checked requirements rendered by Wheelhouse.
-        ],
-        check=True,
-    )
-
-    with source_tree(retained, declaration) as root:
+    with source_tree(pool, declaration) as source_root:
         subprocess.run(
             [
-                python,  # Use the isolated build environment interpreter.
-                "-m",  # Invoke the selected Python module through its interpreter.
-                "pip",  # Use pip from the selected build interpreter.
-                "wheel",  # Prepare a retained wheel before runtime resolution.
-                "--no-index",  # Forbid package-index access.
-                "--no-deps",  # Use only the complete locked selection.
-                "--no-build-isolation",  # Use the already locked and installed build environment.
-                "--no-cache-dir",  # Keep ambient pip caches out of the build.
-                "--disable-pip-version-check",  # Avoid an unrelated network check.
-                "--wheel-dir",  # Place the backend output in the private retained directory.
-                str(output),  # Retain the new output without replacing earlier prepared bytes.
-                str(root),  # Build only the privately captured and verified source tree.
+                sys.executable,
+                "-m",
+                "pip",
+                "wheel",
+                "--no-index",
+                "--no-deps",
+                "--no-build-isolation",
+                "--no-cache-dir",
+                "--disable-pip-version-check",
+                "--wheel-dir",
+                str(output),
+                str(source_root),
             ],
             check=True,
         )
 
     wheels = list(output.glob("*.whl"))
 
-    if len(wheels) != 1:
-        raise ValueError("Cannot retain Uni-Core: expected exactly one output wheel.")
+    if not (len(wheels) == 1):
+        raise ValueError("Cannot retain Uni-Core: expected exactly one scientific backend wheel")
 
     wheel = wheels[0]
     metadata = validate_wheel(wheel, source["version"])
 
-    (output / (wheel.name + ".metadata")).write_bytes(metadata)
+    with open_regular_file(wheel) as wheel_stream:
+        wheel_digest = hashlib.file_digest(wheel_stream, "sha256").hexdigest()
 
-    for name, checksum in captured.items():
-        if digest(output / name) != checksum:
-            raise ValueError(f"Cannot retain Uni-Core: captured input changed during execution: {name=!r}.")
+    project_text = project.read_text()
+    project_document = tomllib.loads(project_text)
+    runtime_requirement = "unicore==" + source["version"]
+    dependencies = project_document["project"]["dependencies"]
 
-    receipt = {
-        "build_image": image,
-        "inputs": captured,
-        "wheel": {"filename": wheel.name, "sha256": digest(wheel)},
-        "metadata_sha256": hashlib.sha256(metadata).hexdigest(),
+    if runtime_requirement not in dependencies:
+        dependencies.append(runtime_requirement)
+
+    project_document["tool"]["wheelhouse"].setdefault("sources", {})["unicore"] = {
+        "path": "../data/artifacts/unicore/" + wheel_digest + "/" + wheel.name,
+        "sha256": wheel_digest,
     }
 
-    (output / "receipt.pending.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    reviewed_project = tomli_w.dumps(project_document)
+
+    patch = "".join(
+        difflib.unified_diff(
+            project_text.splitlines(keepends=True),
+            reviewed_project.splitlines(keepends=True),
+            fromfile="a/requirements/inference.pyproject.toml",
+            tofile="b/requirements/inference.pyproject.toml",
+        )
+    )
+
+    (output / "inference-project.patch").write_text(patch)
+    (output / (wheel.name + ".metadata")).write_bytes(metadata)
+
+    (output / "receipt.json").write_text(
+        json.dumps(
+            {
+                "source": source,
+                "build_image": image,
+                "project_sha256": hashlib.sha256(project_text.encode()).hexdigest(),
+                "wheel": {"filename": wheel.name, "sha256": wheel_digest},
+                "metadata_sha256": hashlib.sha256(metadata).hexdigest(),
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n"
+    )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
 
-    parser.add_argument("action", choices=("acquire", "build"))
-    parser.add_argument("--pool", type=Path, default=Path("/pool"))
-    parser.add_argument("--state", type=Path, default=Path("/state"))
-    parser.add_argument("--output", type=Path, default=Path("/result/wheel"))
+    parser.add_argument("action", choices=("acquire-source", "build"))
+    parser.add_argument("--pool", type=Path, required=True)
+    parser.add_argument("--declaration", type=Path, required=True)
+    parser.add_argument("--project", type=Path)
+    parser.add_argument("--output", type=Path)
     parser.add_argument("--image")
-    parser.add_argument("--offline", action="store_true")
     args = parser.parse_args()
 
-    if args.action == "acquire":
-        acquire(args.pool, args.state)
+    if args.action == "acquire-source":
+        acquire_source(args.pool, args.declaration)
     else:
-        if not args.image:
-            parser.error("The owning launcher must provide its actual immutable toolchain image ID.")
+        if (args.project is None) or (args.output is None) or (args.image is None):
+            parser.error("build requires --project, --output and the actual checked --image")
 
-        build(args.pool, args.state, args.output, args.image, args.offline)
+        build(args.pool, args.declaration, args.project, args.output, args.image)
 
 
 if __name__ == "__main__":

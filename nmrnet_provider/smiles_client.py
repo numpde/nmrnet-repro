@@ -1,6 +1,6 @@
 """Bind one generated collection to the original source and trusted settings."""
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 

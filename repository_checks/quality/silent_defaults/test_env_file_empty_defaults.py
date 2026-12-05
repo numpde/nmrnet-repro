@@ -2,7 +2,7 @@
 # Detector assertions adapted to NMRNet authored inputs; no private-file exemptions.
 from __future__ import annotations
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from . import _repo_surfaces
+
 from ._repo_surfaces import (
     INTERPOLATION_DEFAULT_RE,
     repo_path,
@@ -33,6 +34,7 @@ class EnvFileEmptyDefaultsTest(unittest.TestCase):
 
     def test_env_assignment_matcher_flags_blank_assignments(self) -> None:
         match = ENV_ASSIGNMENT_RE.match("OCI_TOKEN=")
+
         self.assertIsNotNone(match)
         assert match is not None
         self.assertEqual("", match.group("value"))
@@ -45,10 +47,13 @@ class EnvFileEmptyDefaultsTest(unittest.TestCase):
     def test_env_file_scan_includes_configurations_and_examples(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
+
             for name in ("provider.env", "provider.env.example"):
                 (root / name).write_text("PROFILE=fixture\n")
+
             with patch.object(_repo_surfaces, "REPO_ROOT", root):
                 scanned = {repo_path(path) for path in _env_files()}
+
             self.assertEqual({Path("provider.env"), Path("provider.env.example")}, scanned)
 
     def test_surface_files_always_excludes_silent_defaults_tests(self) -> None:
@@ -61,19 +66,24 @@ class EnvFileEmptyDefaultsTest(unittest.TestCase):
 
     def test_env_files_do_not_publish_blank_assignments(self) -> None:
         findings: list[str] = []
-        for source, line_number, line in surface_lines(_env_files(), skip_comments=True):
+
+        for (source, line_number, line) in surface_lines(_env_files(), skip_comments=True):
             stripped = line.strip()
+
             if not stripped:
                 continue
+
             match = ENV_ASSIGNMENT_RE.match(stripped)
-            if match and match.group("value").strip() in {"", '""', "''"}:
+
+            if match and (match.group("value").strip() in {"", '""', "''"}):
                 findings.append(f"{source}:{line_number}: {match.group('name')}={match.group('value')}")
 
         self.assertEqual([], findings)
 
     def test_env_files_do_not_use_interpolation_defaults(self) -> None:
         findings: list[str] = []
-        for source, line_number, line in surface_lines(_env_files(), skip_comments=True):
+
+        for (source, line_number, line) in surface_lines(_env_files(), skip_comments=True):
             for match in INTERPOLATION_DEFAULT_RE.finditer(line):
                 findings.append(
                     f"{source}:{line_number}: "

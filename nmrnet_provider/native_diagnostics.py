@@ -1,6 +1,6 @@
 """Bound native reader/generator messages at capture, retaining explicit omission."""
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -18,11 +18,14 @@ class NativeDiagnostic(io.TextIOBase):
         remaining = 8192 - len(self.content)
         self.content += text[:remaining]
         self.truncated |= len(text) > remaining
+
         return len(text)
 
     def value(self):
         if self.truncated:
-            return self.content + "\n[RDKit diagnostic truncated]\n"
+            return self.content + ("\n"
+                "[RDKit diagnostic truncated]\n")
+
         return self.content
 
     def add_failure_note(self, failure):

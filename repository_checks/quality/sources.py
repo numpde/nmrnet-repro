@@ -5,7 +5,7 @@ not authored tooling; local conventions govern host tools, contained tools, chec
 Nested inference and provider sources enter these inventories automatically.
 """
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -16,6 +16,7 @@ ROOT = Path("/workspace")
 REPOSITORY_ROOT = ROOT
 PYTHON_ROOTS = ("host", "tools", "make", "tests", "repository_checks")
 OPTIONAL_PYTHON_ROOTS = ("nmrnet_inference", "nmrnet_provider")
+
 SKIP_DIRS = {
     ".git",
     ".agents",
@@ -38,10 +39,13 @@ def python_sources(*, production_only):
     checks additionally own host and contained tools; whole-repository checks own tools, tests and
     repository_checks. The caller must choose the check's responsibility.
     """
+
     # silent-defaults: allow-contract -- The required production_only choice selects host and contained tools or all authored roots; future inference modules belong to both inventories; proof=repository_checks/quality/test_source_inventory.py::SourceInventoryUnitTests.test_python_source_selection_respects_explicit_scope
     roots = ("host", "tools", "make/bootstrap") if production_only else PYTHON_ROOTS
-    directories = [ROOT / name for name in (*roots, *OPTIONAL_PYTHON_ROOTS)]
+
+    directories = [(ROOT / name) for name in (*roots, *OPTIONAL_PYTHON_ROOTS)]
     generated = generated_sdk_sources()
+
     return sorted(path for directory in directories for path in directory.rglob("*.py") if path not in generated)
 
 
@@ -50,7 +54,7 @@ def repo_path(path):
 
 
 def is_skipped(path):
-    return any(part in SKIP_DIRS for part in path.relative_to(ROOT).parts)
+    return any((part in SKIP_DIRS) for part in path.relative_to(ROOT).parts)
 
 
 def generated_sdk_sources():
@@ -62,7 +66,8 @@ def generated_sdk_sources():
     snapshot = ROOT / "make/bootstrap/acquisition"
     manifest = json.loads((snapshot / "acquisition-manifest.json").read_bytes())
     names = set(manifest["payload_files"]) | {"acquisition-manifest.json"}
-    paths = (snapshot / name for name in names)
+    paths = ((snapshot / name) for name in names)
+
     return {path for path in paths if path.is_file() and not path.is_symlink()}
 
 
@@ -73,8 +78,9 @@ def read_text(path):
 def iter_repo_text_files():
     suffixes = {".py", ".sh", ".toml", ".json", ".txt", ".md", ".yaml", ".yml", ".in", ".lock"}
     names = {"Makefile", "Dockerfile", "Dockerfile.lock", ".dockerignore", ".gitignore"}
+
     return sorted(
         path
         for path in ROOT.rglob("*")
-        if path.is_file() and not is_skipped(path) and (path.suffix in suffixes or path.name in names)
+        if path.is_file() and not is_skipped(path) and ((path.suffix in suffixes) or (path.name in names))
     )

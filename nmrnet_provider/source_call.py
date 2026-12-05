@@ -1,6 +1,6 @@
 """Retain one SDK process call before source startup can suspend."""
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 

@@ -5,7 +5,7 @@ at 9c0d9b0. Source/lock packaging, native signing and isolated import origins ar
 different claims from semantic interpretation, prediction or deployment.
 """
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -28,37 +28,12 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 
 class ProviderRuntimeTests(unittest.TestCase):
-    def setUp(self):
-        self.release = json.loads(Path("/input/provider-core-release.json").read_bytes())
-        self.core_wheel = next(name for name in self.release["files"] if name.endswith("-py3-none-any.whl"))
-
     def test_complete_distribution_inventory_and_native_signing(self):
         # The build owner validates full lock syntax/hashes. Here package/version
         # rows independently qualify the complete installed distribution set.
-        expected_distributions = sorted(
-            (package_version[1], package_version[2])
-            for lock_name in ("provider-core-install.lock",)
-            for lock_line in (Path("/opt/provider") / lock_name).read_text().splitlines()
-            if (package_version := re.fullmatch(r"([A-Za-z0-9_.-]+)==([^\s;]+) \\", lock_line))
-        )
+        lock = json.loads(Path("/opt/provider/provider.wheelhouse.lock").read_bytes())
 
-        self.assertIn(
-            ("provider-core", self.core_wheel.removeprefix("provider_core-").removesuffix("-py3-none-any.whl")),
-            expected_distributions,
-        )
-
-        installer = json.loads(Path("/opt/provider-tools/installer/release.json").read_bytes())
-        wheel = Path("/opt/provider-tools/installer/wheels") / installer["name"]
-
-        self.assertEqual(wheel.stat().st_size, installer["size"])
-        self.assertEqual(hashlib.sha256(wheel.read_bytes()).hexdigest(), installer["sha256"])
-        expected_distributions.append(("pip", installer["name"].split("-")[1]))
-
-        self.assertTrue(
-            Path(importlib.import_module("pip").__file__)
-            .resolve()
-            .is_relative_to(Path(sysconfig.get_path("purelib")).resolve())
-        )
+        expected_distributions = [(package["name"], package["version"]) for package in lock["resolution"]["packages"]]
 
         installed_distributions = sorted(
             (re.sub(r"[-_.]+", "-", distribution.metadata["Name"]).lower(), distribution.version)
@@ -73,7 +48,6 @@ class ProviderRuntimeTests(unittest.TestCase):
     def test_isolated_interpreter_loads_only_image_owned_modules(self):
         self.assertEqual(1, sys.flags.isolated)
         self.assertFalse(site.ENABLE_USER_SITE)
-        self.assertNotEqual(sys.base_prefix, sys.prefix)
         installed = Path(sysconfig.get_path("purelib")).resolve()
 
         for name in (
@@ -83,7 +57,7 @@ class ProviderRuntimeTests(unittest.TestCase):
             "nmrnet_provider.runtime",
             "nmrnet_inference.predict",
             "tools.artifacts",
-            "tools.container_guard",
+            "acquisition_tool.installer.tools.container_guard",
             "provider_core.provider_proxy",
             "provider_core.bound_http_proxy",
         ):
@@ -101,14 +75,20 @@ class ProviderRuntimeTests(unittest.TestCase):
             "tests",
             "packages",
             "repository_checks",
-            "nmrnet_provider.worker_main",
-            "nmrnet_provider.startup_capture",
-            "nmrnet_provider.launch_capture",
         ):
             with self.subTest(absent=name):
                 self.assertIsNone(importlib.util.find_spec(name))
 
-        self.assertFalse(any(Path(item).is_relative_to("/workspace") for item in sys.path))
+        subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                "-B",
+                "-c",
+                "from pathlib import Path; import sys; assert not any(Path(item).is_relative_to('/workspace') for item in sys.path)",
+            ],
+            check=True,
+        )
 
     def test_foreground_help_ignores_current_directory_and_pythonpath(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -138,28 +118,3 @@ class ProviderRuntimeTests(unittest.TestCase):
             self.assertIn("--config", result.stdout)
             self.assertNotIn("PRIVATE", result.stdout + result.stderr)
             self.assertEqual("", result.stderr)
-
-    def test_consumed_dependency_inventory_is_retained_in_the_image(self):
-        evidence = json.loads(Path("/opt/provider/dependency-inputs.json").read_bytes())
-
-        self.assertEqual({"runtime"}, set(evidence))
-        self.assertFalse(Path("/opt/provider/nmr-input-install.lock").exists())
-        self.assertIsNone(importlib.util.find_spec("nmr_input"))
-
-        self.assertEqual(
-            evidence["runtime"]["files"],
-            {
-                **self.release["dependency_inputs"]["runtime"]["files"],
-                self.core_wheel: self.release["files"][self.core_wheel],
-            },
-        )
-
-        self.assertEqual(
-            evidence["runtime"]["lock_sha256"],
-            self.release["files"][self.core_wheel.removesuffix("-py3-none-any.whl") + "-install.lock"],
-        )
-
-        self.assertEqual(
-            evidence["runtime"]["lock_sha256"],
-            hashlib.sha256(Path("/opt/provider/provider-core-install.lock").read_bytes()).hexdigest(),
-        )

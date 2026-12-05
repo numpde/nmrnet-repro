@@ -34,7 +34,7 @@ Adaptation rationale: docs/notes/003_nmr_api_provider_20261018.html,
 "Precedents and adaptation rationale" in the direct-value input section.
 """
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 

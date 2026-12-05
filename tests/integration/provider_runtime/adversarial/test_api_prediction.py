@@ -1,6 +1,6 @@
 """Corrupted science, foreign interpreter routes and exceeded budgets fail qualification."""
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -28,6 +28,7 @@ from api_prediction import (
     receive,
     submit,
 )
+
 from prediction_test_ports import (
     UploadResponse,
     clocked_client,
@@ -46,12 +47,16 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
     def test_main_rejects_a_changed_oracle_before_constructing_or_submitting_a_client(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
+
             for directory in ("credentials", "input", "fixture", "output"):
                 (root / directory).mkdir()
+
             for name in ("registration.json", "signing.private.json"):
                 path = root / "credentials" / name
+
                 path.write_bytes(b"{}")
                 path.chmod(0o600)
+
             (root / "input/identity.json").write_text(
                 json.dumps(
                     {
@@ -60,6 +65,7 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                     }
                 )
             )
+
             (root / "input/retained-result.json").write_bytes(b"changed oracle")
             (root / "fixture/case.json").write_text('{"specification":"fixed input"}')
 
@@ -95,30 +101,46 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                 self.assertRaisesRegex(AssertionError, "independent retained scientific receipt differs"),
             ):
                 main()
+
             client.assert_not_called()
             submit_job.assert_not_called()
 
     def test_explicit_resume_refuses_changed_or_finalized_upload_before_capability_or_transfer(self):
-        _actual, retained, _receipt, _metadata, _interpreter, _upload = uploaded_sdf_documents()
+        (_actual, retained, _receipt, _metadata, _interpreter, _upload) = uploaded_sdf_documents()
+
         with patch("api_prediction._retained_sdf_science", return_value=retained):
             source = preflight_sdf_zip()
+
         for fault in ("already-finalized", "wrong-reservation"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
-                original_client, _calls, _source, _canary = upload_client(root, fault="lost-put", source=source)
+                (original_client, _calls, _source, _canary) = upload_client(root, fault="lost-put", source=source)
+
                 with (
                     patch("api_prediction._retained_sdf_science", return_value=retained),
                     patch("api_prediction.sign_request", side_effect=synthetic_signer),
                     self.assertRaises(RuntimeError),
                 ):
                     submit(original_client, {"specification": "Both SDF records."}, case_kind="sdf-zip")
+
                 original = json.loads((root / "upload-created.json").read_bytes())
+
                 if fault == "wrong-reservation":
                     original["project_ref"] = "project:other"
+
                     (root / "upload-created.json").write_text(json.dumps(original))
+
                 resumed = root / "resumed"
+
                 resumed.mkdir()
-                client, calls, _source, _canary = upload_client(resumed, fault=fault, source=source, existing=original)
+
+                (client, calls, _source, _canary) = upload_client(
+                    resumed,
+                    fault=fault,
+                    source=source,
+                    existing=original
+                )
+
                 with (
                     patch("api_prediction._retained_sdf_science", return_value=retained),
                     patch("api_prediction.sign_request", side_effect=synthetic_signer),
@@ -130,12 +152,14 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                         case_kind="sdf-zip",
                         upload_receipt=root / "upload-created.json",
                     )
-                self.assertTrue(all(method == "GET" for method, _target, _body, _headers in calls))
+
+                self.assertTrue(all((method == "GET") for (method, _target, _body, _headers) in calls))
 
     def test_sdf_zip_comparison_refuses_missing_reordered_changed_or_misattributed_records(self):
         for fault in ("missing", "order", "shift", "archive", "member", "upload"):
             with self.subTest(fault=fault):
-                actual, retained, receipt, metadata, interpreter, upload = uploaded_sdf_documents()
+                (actual, retained, receipt, metadata, interpreter, upload) = uploaded_sdf_documents()
+
                 if fault == "missing":
                     actual["geometries"].pop()
                 elif fault == "order":
@@ -148,6 +172,7 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                     actual["geometries"][1]["source"]["sha256"] = "0" * 64
                 else:
                     actual["geometries"][1]["source"]["upload_ref"] = "upload:sha256:" + "0" * 64
+
                 with self.assertRaises(AssertionError):
                     compare_sdf_scientific_documents(
                         actual,
@@ -161,12 +186,14 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
 
     def test_sdf_source_refusal_occurs_before_any_api_dispatch(self):
         with tempfile.TemporaryDirectory() as temporary:
-            client, calls, _source, _canary = upload_client(Path(temporary), fault=None)
+            (client, calls, _source, _canary) = upload_client(Path(temporary), fault=None)
+
             with (
                 patch("api_prediction._fixture_bytes", return_value=b"changed SDF"),
                 self.assertRaisesRegex(AssertionError, "authored SDF member"),
             ):
                 submit(client, {"specification": "Read both SDF records."}, case_kind="sdf-zip")
+
             self.assertEqual(calls, [])
 
     def test_every_qualification_route_requires_explicit_integer_ten_digit_output(self):
@@ -185,10 +212,13 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                 {"shift_significant_digits": 10, "verbosity": "max", "extra": 1},
             ):
                 with self.subTest(case_kind=case_kind, output=output):
-                    actual, retained, receipt, metadata, interpreter, _source = scientific_documents()
+                    (actual, retained, receipt, metadata, interpreter, _source) = scientific_documents()
+
                     del actual["output"]
+
                     if output is not None:
                         actual["output"] = output
+
                     with (
                         patch("api_prediction._retained_science", return_value=retained),
                         patch("api_prediction._fixture_bytes", return_value=b'{"geometries":{"chloromethane":{}}}'),
@@ -209,6 +239,7 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                             prediction_image_id="sha256:" + "c" * 64,
                             case_kind=case_kind,
                         )
+
                     pasted.assert_not_called()
                     smiles.assert_not_called()
                     upload.assert_not_called()
@@ -216,13 +247,17 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
     def test_multiple_smiles_missing_extra_or_duplicate_actual_conformer_ids_fail(self):
         for fault in ("missing", "extra", "duplicate-id"):
             with self.subTest(fault=fault):
-                actual, retained, receipt, metadata, interpreter, expected = generated_multiple_documents()
+                (actual, retained, receipt, metadata, interpreter, expected) = generated_multiple_documents()
+
                 if fault == "missing":
                     actual["geometries"].pop(1)
                 elif fault == "extra":
                     actual["geometries"].append(actual["geometries"][0])
                 else:
-                    actual["geometries"][1]["source"]["conformer_id"] = actual["geometries"][0]["source"]["conformer_id"]
+                    actual["geometries"][1]["source"]["conformer_id"] = actual["geometries"][0]["source"][
+                        "conformer_id"
+                    ]
+
                 with self.assertRaises(AssertionError):
                     compare_smiles_scientific_documents(
                         actual,
@@ -235,7 +270,7 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                     )
 
     def test_middle_conformer_source_order_native_values_stereo_coverage_or_prediction_cannot_be_skipped(self):
-        for fault, expected_error in (
+        for (fault, expected_error) in (
             ("source", "geometry 2"),
             ("geometry-id", "geometry 2"),
             ("missing-id", "geometry 2"),
@@ -249,8 +284,9 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
             ("parents", "parents"),
         ):
             with self.subTest(fault=fault):
-                actual, retained, receipt, metadata, interpreter, expected = generated_multiple_documents()
+                (actual, retained, receipt, metadata, interpreter, expected) = generated_multiple_documents()
                 geometry = actual["geometries"][1]
+
                 if fault == "source":
                     geometry["source"]["sha256"] = "0" * 64
                 elif fault == "geometry-id":
@@ -274,9 +310,15 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                 else:
                     provenance = actual["generation"]["provenance"]
                     provenance["added_hydrogen_parents"][4][1] = 0
-                    actual["generation"]["provenance_sha256"] = hashlib.sha256(
-                        json.dumps(provenance, sort_keys=True, allow_nan=False).encode()
-                    ).hexdigest()
+
+                    actual["generation"]["provenance_sha256"] = (
+                        hashlib
+                        .sha256(
+                            json.dumps(provenance, sort_keys=True, allow_nan=False).encode()
+                        )
+                        .hexdigest()
+                    )
+
                 with self.assertRaisesRegex(AssertionError, expected_error):
                     compare_smiles_scientific_documents(
                         actual,
@@ -289,9 +331,11 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                     )
 
     def test_upload_publication_then_readback_expiry_preserves_both_receipts_without_resubmission(self):
-        _actual, retained, _receipt, _metadata, _interpreter, _upload, _source, _expected = uploaded_documents()
+        (_actual, retained, _receipt, _metadata, _interpreter, _upload, _source, _expected) = uploaded_documents()
+
         with tempfile.TemporaryDirectory() as temporary:
-            client, clock, calls = clocked_upload_client(Path(temporary), ready_at=2000)
+            (client, clock, calls) = clocked_upload_client(Path(temporary), ready_at=2000)
+
             with (
                 patch("api_prediction._retained_science", return_value=retained),
                 patch("api_prediction.sign_request", side_effect=synthetic_signer),
@@ -299,13 +343,23 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                 patch("api_prediction.time.sleep", clock.sleep),
             ):
                 receipt = submit(client, {"specification": "Use attached XYZ, angstrom, record 1."}, case_kind="upload")
-                upload_bytes, job_bytes = (
+
+                (upload_bytes, job_bytes) = (
                     (client.output / "upload.json").read_bytes(),
                     (client.output / "created.json").read_bytes(),
                 )
+
                 mutations = [call for call in calls if call[0] != "GET"]
+
                 with self.assertRaisesRegex(TimeoutError, "no mutation was retried"):
-                    receive(client, receipt, readback_seconds=900, case_kind="upload", prediction_image_id="sha256:" + "c" * 64)
+                    receive(
+                        client,
+                        receipt,
+                        readback_seconds=900,
+                        case_kind="upload",
+                        prediction_image_id="sha256:" + "c" * 64,
+                    )
+
             self.assertEqual(990, clock.seconds)
             self.assertEqual([call for call in calls if call[0] != "GET"], mutations)
             self.assertEqual(8, len(mutations))
@@ -313,9 +367,10 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
             self.assertEqual((client.output / "created.json").read_bytes(), job_bytes)
 
     def test_put_acknowledgement_is_retained_when_close_fails_and_no_downstream_mutation_runs(self):
-        _actual, retained, _receipt, _metadata, _interpreter, _upload, _source, _expected = uploaded_documents()
+        (_actual, retained, _receipt, _metadata, _interpreter, _upload, _source, _expected) = uploaded_documents()
+
         with tempfile.TemporaryDirectory() as temporary:
-            client, calls, _source, canary = upload_client(Path(temporary), fault=None)
+            (client, calls, _source, canary) = upload_client(Path(temporary), fault=None)
             finite_exchange = client._exchange
             client.trust = Mock()
             response = UploadResponse(201, topology=client.identity["topology"])
@@ -327,10 +382,13 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
             def receive_put(prefix, method, path, query, body, headers, maximum_bytes):
                 if path.startswith("/upload/v1/"):
                     calls.append((method, path, body, headers))
+
                     return Client._exchange(client, prefix, method, path, query, body, headers, maximum_bytes)
+
                 return finite_exchange(prefix, method, path, query, body, headers, maximum_bytes)
 
             client._exchange = receive_put
+
             with (
                 patch("api_prediction._retained_science", return_value=retained),
                 patch("api_prediction.sign_request", side_effect=synthetic_signer),
@@ -339,13 +397,23 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                 self.assertRaises(RuntimeError) as caught,
             ):
                 submit(client, {"specification": "Use attached XYZ."}, case_kind="upload")
+
             rendered = "".join(traceback.format_exception(caught.exception))
+
             self.assertIn("connection close: OSError, errno=5", rendered)
             self.assertNotIn(canary, rendered)
-            self.assertFalse(any(canary.encode() in path.read_bytes() for path in client.output.iterdir()))
+            self.assertFalse(any((canary.encode() in path.read_bytes()) for path in client.output.iterdir()))
             self.assertEqual(1, len([call for call in calls if call[1].startswith("/upload/v1/")]))
-            self.assertFalse(any(path.endswith("/finalize") or path.startswith("/v1/jobs") for _method, path, *_rest in calls))
+
+            self.assertFalse(
+                any(
+                    (path.endswith("/finalize") or path.startswith("/v1/jobs"))
+                    for (_method, path, *_rest) in calls
+                )
+            )
+
             head = json.loads(next(client.output.glob("*-upload-bytes.head.json")).read_bytes())
+
             self.assertEqual((head["status"], head["request_id"]), (201, "synthetic-request-id"))
             constructor.assert_called_once_with("api.example", 9443, timeout=10, context=client.trust)
             bound.assert_called_once_with(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -361,7 +429,8 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
             KeyboardInterrupt("synthetic-publication-secret-canary"),
         ):
             with self.subTest(primary=type(primary).__name__), tempfile.TemporaryDirectory() as temporary:
-                client, _calls, source, canary = upload_client(Path(temporary), fault=None)
+                (client, _calls, source, canary) = upload_client(Path(temporary), fault=None)
+
                 del client._exchange
                 client.trust = Mock()
                 response = UploadResponse(200, topology=client.identity["topology"])
@@ -369,6 +438,7 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                 connection = Mock()
                 connection.getresponse.return_value = response
                 connection.close.side_effect = OSError(5, canary)
+
                 with (
                     patch("api_prediction.http.client.HTTPSConnection", return_value=connection),
                     patch("api_prediction.socket.socket"),
@@ -376,27 +446,33 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                     self.assertRaises(RuntimeError) as caught,
                 ):
                     client.publication_grant({"upload_ref": "upload:sha256:" + "d" * 64, "byte_length": len(source)})
+
                 rendered = "".join(traceback.format_exception(caught.exception))
+
                 self.assertIn("response body: " + type(primary).__name__, rendered)
                 self.assertIn("connection close: OSError, errno=5", rendered)
                 self.assertNotIn(canary, rendered)
                 connection.close.assert_called_once()
-                self.assertFalse(any(canary.encode() in path.read_bytes() for path in client.output.iterdir()))
+                self.assertFalse(any((canary.encode() in path.read_bytes()) for path in client.output.iterdir()))
                 head = json.loads(next(client.output.glob("*.head.json")).read_bytes())
+
                 self.assertEqual((head["status"], head["request_id"]), (200, "synthetic-request-id"))
 
     def test_proxy_refusal_does_not_dispatch_or_expose_proxy_text(self):
         with tempfile.TemporaryDirectory() as temporary:
-            client, _calls, _source, canary = upload_client(Path(temporary), fault=None)
+            (client, _calls, _source, canary) = upload_client(Path(temporary), fault=None)
+
             del client._exchange
             connection = Mock()
             connection._tunnel.side_effect = OSError(5, canary)
+
             with (
                 patch("api_prediction.http.client.HTTPSConnection", return_value=connection),
                 patch("api_prediction.socket.socket"),
                 self.assertRaises(RuntimeError) as caught,
             ):
                 client._exchange(client.output / "setup", "GET", "/", "", None, {}, 65536)
+
             self.assertIn("proxy CONNECT: OSError", str(caught.exception))
             self.assertNotIn(canary, str(caught.exception))
             connection.request.assert_not_called()
@@ -404,34 +480,40 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
 
     def test_proxy_socket_is_owned_before_timeout_or_tls_setup_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
-            client, _calls, _source, canary = upload_client(Path(temporary), fault=None)
+            (client, _calls, _source, canary) = upload_client(Path(temporary), fault=None)
+
             del client._exchange
-            outbound, connection = Mock(), Mock()
+            (outbound, connection) = (Mock(), Mock())
             outbound.settimeout.side_effect = OSError(5, canary)
             connection.close.side_effect = outbound.close
+
             with (
                 patch("api_prediction.http.client.HTTPSConnection", return_value=connection),
                 patch("api_prediction.socket.socket", return_value=outbound),
                 self.assertRaisesRegex(RuntimeError, "connect: OSError"),
             ):
                 client._exchange(client.output / "setup", "GET", "/", "", None, {}, 65536)
+
             self.assertIs(connection.sock, outbound)
             outbound.close.assert_called_once()
             connection.close.assert_called_once()
 
     def test_corrupted_xyz_preflight_refuses_before_any_request(self):
         with tempfile.TemporaryDirectory() as temporary:
-            client, calls, _source, _canary = upload_client(Path(temporary), fault=None)
+            (client, calls, _source, _canary) = upload_client(Path(temporary), fault=None)
+
             with (
                 patch("api_prediction._fixture_bytes", return_value=b"changed XYZ"),
                 self.assertRaisesRegex(AssertionError, "original XYZ"),
             ):
                 submit(client, {"specification": "Use attached XYZ."}, case_kind="upload")
+
             self.assertEqual(calls, [])
 
     def test_upload_errors_never_retry_or_advance_and_secret_bodies_never_reach_files_or_rendered_failure(self):
-        _actual, retained, _receipt, _metadata, _interpreter, _upload, _source, _expected = uploaded_documents()
-        for fault, expected_puts in (
+        (_actual, retained, _receipt, _metadata, _interpreter, _upload, _source, _expected) = uploaded_documents()
+
+        for (fault, expected_puts) in (
             ("hostile-url", 0),
             ("header-injection", 0),
             ("cap-error-body", 0),
@@ -444,28 +526,40 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
             ("wrong-attach", 1),
         ):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as temporary:
-                client, calls, _source, canary = upload_client(Path(temporary), fault=fault)
+                (client, calls, _source, canary) = upload_client(Path(temporary), fault=fault)
+
                 with (
                     patch("api_prediction._retained_science", return_value=retained),
                     patch("api_prediction.sign_request", side_effect=synthetic_signer),
                     self.assertRaises((RuntimeError, AssertionError)) as caught,
                 ):
-                    submit(client, {"specification": "Use attached atom_order.xyz, XYZ, angstrom, record 1."}, case_kind="upload")
+                    submit(
+                        client,
+                        {"specification": "Use attached atom_order.xyz, XYZ, angstrom, record 1."},
+                        case_kind="upload",
+                    )
+
                 byte_requests = [call for call in calls if call[1].startswith("/upload/v1/")]
+
                 self.assertEqual(expected_puts, len(byte_requests))
-                self.assertFalse(any(path.endswith("/state") for _method, path, *_rest in calls))
+                self.assertFalse(any(path.endswith("/state") for (_method, path, *_rest) in calls))
+
                 if fault in ("put-error-body", "lost-put"):
                     self.assertFalse(
                         any(
-                            path.endswith("/finalize") or (path.endswith("/uploads") and path.startswith("/v1/jobs/"))
-                            for _method, path, *_rest in calls
+                            (path.endswith("/finalize") or (path.endswith("/uploads") and path.startswith("/v1/jobs/")))
+                            for (_method, path, *_rest) in calls
                         )
                     )
+
                 if fault == "wrong-finalize":
-                    self.assertFalse(any(path.startswith("/v1/jobs/") for _method, path, *_rest in calls))
-                self.assertFalse(any(canary.encode() in path.read_bytes() for path in client.output.iterdir()))
+                    self.assertFalse(any(path.startswith("/v1/jobs/") for (_method, path, *_rest) in calls))
+
+                self.assertFalse(any((canary.encode() in path.read_bytes()) for path in client.output.iterdir()))
                 rendered = "".join(traceback.format_exception(caught.exception))
+
                 self.assertNotIn(canary, rendered)
+
                 if fault == "hostile-url":
                     self.assertIn("different store or path", rendered)
                 elif fault == "header-injection":
@@ -480,15 +574,18 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                     self.assertIn("canonical expiry", rendered)
 
     def test_upload_preflight_rejects_incompatible_actual_pinned_coordinates_before_any_dispatch(self):
-        _actual, retained, _receipt, _metadata, _interpreter, _upload, _source, _expected = uploaded_documents()
+        (_actual, retained, _receipt, _metadata, _interpreter, _upload, _source, _expected) = uploaded_documents()
         retained["geometries"][0]["float32_coordinates"][0][0] += 0.25
+
         with tempfile.TemporaryDirectory() as temporary:
-            client, calls, _source, _canary = upload_client(Path(temporary), fault=None)
+            (client, calls, _source, _canary) = upload_client(Path(temporary), fault=None)
+
             with (
                 patch("api_prediction._retained_science", return_value=retained),
                 self.assertRaisesRegex(AssertionError, "binary32"),
             ):
                 submit(client, {"specification": "Use attached XYZ."}, case_kind="upload")
+
             self.assertEqual(calls, [])
 
     def test_upload_source_order_positions_request_or_predictions_cannot_drift(self):
@@ -504,8 +601,9 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
             "turns",
         ):
             with self.subTest(fault=fault):
-                actual, retained, receipt, metadata, interpreter, upload, source, expected = uploaded_documents()
+                (actual, retained, receipt, metadata, interpreter, upload, source, expected) = uploaded_documents()
                 geometry = actual["geometries"][0]
+
                 if fault == "source":
                     geometry["source"]["upload_ref"] = "upload:sha256:" + "0" * 64
                 elif fault == "order":
@@ -516,7 +614,8 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                     geometry["request_sha256"] = "0" * 64
                 elif fault == "coordinate":
                     geometry["prepared_request"]["coordinates"][0][0] = math.nextafter(
-                        geometry["prepared_request"]["coordinates"][0][0], math.inf
+                        geometry["prepared_request"]["coordinates"][0][0],
+                        math.inf
                     )
                 elif fault == "prediction":
                     geometry["predictions"][0]["shift_ppm"] += 0.01
@@ -526,6 +625,7 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                     del geometry["coverage"]
                 else:
                     actual["interpretation"]["visits"][0]["turns_started"] = 1
+
                 with self.assertRaises(AssertionError):
                     compare_upload_scientific_documents(
                         actual,
@@ -542,12 +642,14 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
     def test_generated_observed_stereochemistry_must_be_retained_with_its_digest(self):
         for fault in ("omitted", "mismatched"):
             with self.subTest(fault=fault):
-                actual, retained, receipt, metadata, interpreter, expected = generated_documents()
+                (actual, retained, receipt, metadata, interpreter, expected) = generated_documents()
                 preparation = actual["geometries"][0]["preparation"]
+
                 if fault == "omitted":
                     del preparation["stereochemistry"]
                 else:
                     preparation["stereochemistry_sha256"] = "0" * 64
+
                 with self.assertRaisesRegex(AssertionError, "stereochemistry"):
                     compare_smiles_scientific_documents(
                         actual,
@@ -573,13 +675,19 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
             "turns",
         ):
             with self.subTest(fault=fault):
-                actual, retained, receipt, metadata, interpreter, expected = generated_documents()
+                (actual, retained, receipt, metadata, interpreter, expected) = generated_documents()
                 geometry = actual["geometries"][0]
+
                 if fault == "parents":
                     actual["generation"]["provenance"]["added_hydrogen_parents"][0][1] = 1
-                    actual["generation"]["provenance_sha256"] = hashlib.sha256(
-                        json.dumps(actual["generation"]["provenance"], sort_keys=True, allow_nan=False).encode()
-                    ).hexdigest()
+
+                    actual["generation"]["provenance_sha256"] = (
+                        hashlib
+                        .sha256(
+                            json.dumps(actual["generation"]["provenance"], sort_keys=True, allow_nan=False).encode()
+                        )
+                        .hexdigest()
+                    )
                 elif fault == "order":
                     geometry["prepared_request"]["atoms"][:2] = ["Cl", "C"]
                 elif fault == "chlorine-row":
@@ -598,6 +706,7 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                     geometry["coverage"]["predicted_hydrogen_atoms"] = 2
                 else:
                     actual["interpretation"]["visits"][0]["turns_started"] = 2
+
                 with self.assertRaises(AssertionError):
                     compare_smiles_scientific_documents(
                         actual,
@@ -612,8 +721,9 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
     def test_real_atom_order_binary32_coordinate_prediction_and_interpretation_changes_fail(self):
         for fault in ("order", "binary32", "prediction", "unit", "head", "model", "turns", "endpoint", "empty-routes"):
             with self.subTest(fault=fault):
-                actual, retained, receipt, metadata, interpreter, _source = scientific_documents()
+                (actual, retained, receipt, metadata, interpreter, _source) = scientific_documents()
                 geometry = actual["geometries"][0]
+
                 if fault == "order":
                     geometry["prepared_request"]["atoms"][:2] = ["Cl", "H"]
                 elif fault == "binary32":
@@ -632,21 +742,34 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                     actual["interpretation"]["visits"][0]["routes"][0]["endpoint"]["model"] = "different-model"
                 else:
                     actual["interpretation"]["visits"][0]["routes"] = []
+
                 with self.assertRaises(AssertionError):
                     compare_scientific_documents(
-                        actual, retained, receipt, metadata, interpreter=interpreter, prediction_image_id="sha256:" + "c" * 64
+                        actual,
+                        retained,
+                        receipt,
+                        metadata,
+                        interpreter=interpreter,
+                        prediction_image_id="sha256:" + "c" * 64,
                     )
 
     def test_changed_binary64_value_cannot_pass_merely_because_binary32_is_unchanged(self):
-        actual, retained, receipt, metadata, interpreter, _source = scientific_documents()
+        (actual, retained, receipt, metadata, interpreter, _source) = scientific_documents()
         request = actual["geometries"][0]["prepared_request"]
         original = request["coordinates"][0][0]
         changed = math.nextafter(original, math.inf)
+
         self.assertEqual(struct.pack("f", original), struct.pack("f", changed))
         request["coordinates"][0][0] = changed
+
         with self.assertRaisesRegex(AssertionError, "prepared_request"):
             compare_scientific_documents(
-                actual, retained, receipt, metadata, interpreter=interpreter, prediction_image_id="sha256:" + "c" * 64
+                actual,
+                retained,
+                receipt,
+                metadata,
+                interpreter=interpreter,
+                prediction_image_id="sha256:" + "c" * 64
             )
 
     def test_pinned_retained_receipt_hash_is_still_checked_before_comparison(self):
@@ -654,14 +777,27 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
             patch("api_prediction._fixture_bytes", return_value=b"{}"),
             self.assertRaisesRegex(AssertionError, "independent retained"),
         ):
-            compare_science(b"{}", {}, {}, interpreter=None, prediction_image_id="sha256:" + "c" * 64, case_kind="pasted")
+            compare_science(
+                b"{}",
+                {},
+                {},
+                interpreter=None,
+                prediction_image_id="sha256:" + "c" * 64,
+                case_kind="pasted"
+            )
 
     def test_scripted_source_positions_remain_exact(self):
-        actual, retained, receipt, metadata, _interpreter, _source = scientific_documents()
+        (actual, retained, receipt, metadata, _interpreter, _source) = scientific_documents()
         actual["geometries"][0]["source"]["positions"][0] = 2
+
         with self.assertRaises(AssertionError):
             compare_scientific_documents(
-                actual, retained, receipt, metadata, interpreter=None, prediction_image_id="sha256:" + "c" * 64
+                actual,
+                retained,
+                receipt,
+                metadata,
+                interpreter=None,
+                prediction_image_id="sha256:" + "c" * 64
             )
 
     def test_real_source_identity_and_actual_line_positions_are_required(self):
@@ -675,8 +811,9 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
             "repeated-line",
         ):
             with self.subTest(fault=fault):
-                actual, retained, receipt, metadata, interpreter, _text = scientific_documents()
+                (actual, retained, receipt, metadata, interpreter, _text) = scientific_documents()
                 source = actual["geometries"][0]["source"]
+
                 if fault.startswith("missing-"):
                     del source[fault.removeprefix("missing-")]
                 elif fault == "bad-digest":
@@ -687,26 +824,40 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                     source["positions"].pop()
                 else:
                     source["positions"][1] = source["positions"][0]
+
                 with self.assertRaises(AssertionError):
                     compare_scientific_documents(
-                        actual, retained, receipt, metadata, interpreter=interpreter, prediction_image_id="sha256:" + "c" * 64
+                        actual,
+                        retained,
+                        receipt,
+                        metadata,
+                        interpreter=interpreter,
+                        prediction_image_id="sha256:" + "c" * 64,
                     )
 
     def test_readback_expiry_retains_the_created_job_without_resubmission(self):
         with tempfile.TemporaryDirectory() as temporary:
-            client, clock, calls = clocked_client(Path(temporary), ready_at=1000)
+            (client, clock, calls) = clocked_client(Path(temporary), ready_at=1000)
             receipt = submit(client, {"specification": "Fixed supplied coordinates in nm"}, case_kind="pasted")
             created = (client.output / "created.json").read_bytes()
+
             with (
                 patch("api_prediction.time.monotonic", clock.monotonic),
                 patch("api_prediction.time.sleep", clock.sleep),
                 self.assertRaisesRegex(TimeoutError, "no mutation was retried"),
             ):
-                receive(client, receipt, readback_seconds=900, case_kind="pasted", prediction_image_id="sha256:" + "c" * 64)
+                receive(
+                    client,
+                    receipt,
+                    readback_seconds=900,
+                    case_kind="pasted",
+                    prediction_image_id="sha256:" + "c" * 64
+                )
+
             self.assertEqual(900, clock.seconds)
             self.assertEqual((client.output / "created.json").read_bytes(), created)
             self.assertFalse((client.output / "scientific-result.json").exists())
-            self.assertEqual([method for _label, method, *_rest in calls if method != "GET"], ["POST", "PUT", "PUT"])
+            self.assertEqual([method for (_label, method, *_rest) in calls if method != "GET"], ["POST", "PUT", "PUT"])
 
     def test_main_arms_the_selected_process_budget_before_credentials_or_dispatch(self):
         handlers = {}
@@ -730,7 +881,8 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
             "--readback-seconds",
             "900",
         ]
-        for case_kind, process_seconds in (("pasted", 960), ("upload", 1020)):
+
+        for (case_kind, process_seconds) in (("pasted", 960), ("upload", 1020)):
             with (
                 self.subTest(case_kind=case_kind),
                 patch("sys.argv", [*arguments, "--process-seconds", str(process_seconds), "--case-kind", case_kind]),
@@ -741,31 +893,42 @@ class ApiPredictionAdversarialTests(unittest.TestCase):
                 self.assertRaisesRegex(TimeoutError, f"{process_seconds} seconds"),
             ):
                 main()
+
             alarm.assert_called_once_with(process_seconds)
             dispatch.assert_not_called()
             read.assert_not_called()
 
     def test_late_received_result_is_retained_but_cannot_pass_after_readback_expiry(self):
         with tempfile.TemporaryDirectory() as temporary:
-            client, clock, calls = clocked_client(Path(temporary), ready_at=0)
+            (client, clock, calls) = clocked_client(Path(temporary), ready_at=0)
             receipt = submit(client, {"specification": "Fixed supplied coordinates in nm"}, case_kind="pasted")
             created = (client.output / "created.json").read_bytes()
             request = client.request
 
             def late_result(*args, **kwargs):
                 response = request(*args, **kwargs)
+
                 if args[0] == "result":
                     clock.seconds = 901
+
                 return response
 
             client.request = late_result
+
             with (
                 patch("api_prediction.time.monotonic", clock.monotonic),
                 patch("api_prediction.time.sleep", clock.sleep),
                 patch("api_prediction.compare_science"),
                 self.assertRaisesRegex(TimeoutError, "received result exceeded"),
             ):
-                receive(client, receipt, readback_seconds=900, case_kind="pasted", prediction_image_id="sha256:" + "c" * 64)
+                receive(
+                    client,
+                    receipt,
+                    readback_seconds=900,
+                    case_kind="pasted",
+                    prediction_image_id="sha256:" + "c" * 64
+                )
+
             self.assertEqual((client.output / "created.json").read_bytes(), created)
             self.assertTrue((client.output / "scientific-result.json").exists())
-            self.assertEqual([method for _label, method, *_rest in calls if method != "GET"], ["POST", "PUT", "PUT"])
+            self.assertEqual([method for (_label, method, *_rest) in calls if method != "GET"], ["POST", "PUT", "PUT"])

@@ -4,7 +4,7 @@
 
 from __future__ import annotations
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -31,8 +31,8 @@ class _Finding:
         return (
             f"{self.path}:{self.line}: tuple() directly consumes a comprehension "
             f"{self.expression!r}; tuple may add no semantic value, generator "
-            "syntax is comma-fragile, and an inline list is only a ceremonial "
-            "workaround; build the collection shape its consumer actually owns, "
+            f"syntax is comma-fragile, and an inline list is only a ceremonial "
+            f"workaround; build the collection shape its consumer actually owns, "
             f"or retain it with {_ESCAPE_PREFIX!r} and a concrete reason"
         )
 
@@ -43,12 +43,19 @@ def _has_documented_escape(node: ast.Call, source_lines: list[str]) -> bool:
 
     def documents_reason(line: str) -> bool:
         stripped = line.strip()
+
         return stripped.startswith(_ESCAPE_PREFIX) and bool(stripped.removeprefix(_ESCAPE_PREFIX).strip())
 
     immediate = source_lines[node.lineno - 2]
+
     if documents_reason(immediate):
         return True
-    return node.lineno >= 3 and immediate.strip().startswith("# repo-check:") and documents_reason(source_lines[node.lineno - 3])
+
+    return (
+        (node.lineno >= 3) and
+        immediate.strip().startswith("# repo-check:") and
+        documents_reason(source_lines[node.lineno - 3])
+    )
 
 
 def _findings(path: Path, source: str) -> list[_Finding]:
@@ -56,6 +63,7 @@ def _findings(path: Path, source: str) -> list[_Finding]:
 
     tree = ast.parse(source, filename=str(path))
     source_lines = source.splitlines()
+
     return sorted(
         [
             _Finding(
@@ -64,13 +72,14 @@ def _findings(path: Path, source: str) -> list[_Finding]:
                 expression=ast.unparse(node),
             )
             for node in ast.walk(tree)
-            if isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "tuple"
-            and len(node.args) == 1
-            and isinstance(node.args[0], (ast.GeneratorExp, ast.ListComp))
-            and not node.keywords
-            and not _has_documented_escape(node, source_lines)
+            if
+            isinstance(node, ast.Call) and
+            isinstance(node.func, ast.Name) and
+            (node.func.id == "tuple") and
+            (len(node.args) == 1) and
+            isinstance(node.args[0], (ast.GeneratorExp, ast.ListComp)) and
+            (not node.keywords) and
+            not _has_documented_escape(node, source_lines)
         ],
         key=lambda finding: finding.line,
     )
@@ -140,14 +149,21 @@ class TupleGeneratorPostureTests(unittest.TestCase):
                 (17, "tuple((item.value for item in items))"),
                 (18, "tuple([item.value for item in items])"),
             ],
-            [(finding.line, finding.expression) for finding in findings],
+            [
+                (finding.line, finding.expression)
+                for finding in findings
+            ],
         )
 
     def test_escape_requires_a_documented_reason_near_the_binding(self) -> None:
         cases = (
-            "# repo-check: allow-tuple-generator --\nvalue = tuple(x for x in xs)\n",
-            "# repo-check: allow-tuple-generator\nvalue = tuple(x for x in xs)\n",
-            "# repo-check: allow-tuple-generator -- immutable inventory\n\nvalue = tuple(x for x in xs)\n",
+            "# repo-check: allow-tuple-generator --\n"
+            "value = tuple(x for x in xs)\n",
+            "# repo-check: allow-tuple-generator\n"
+            "value = tuple(x for x in xs)\n",
+            "# repo-check: allow-tuple-generator -- immutable inventory\n"
+            "\n"
+            "value = tuple(x for x in xs)\n",
         )
 
         for source in cases:
@@ -159,5 +175,6 @@ class TupleGeneratorPostureTests(unittest.TestCase):
     ) -> None:
         paths = python_sources(production_only=False)
         findings = _scan(paths)
+
         if findings:
             self.fail("tuple() calls over comprehensions:\n" + "\n".join(finding.diagnostic() for finding in findings))

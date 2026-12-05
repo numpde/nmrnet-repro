@@ -1,6 +1,6 @@
 """Bind exact source bytes and options to the existing scientific reply checks."""
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 

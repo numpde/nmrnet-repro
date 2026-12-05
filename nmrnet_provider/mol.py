@@ -1,6 +1,6 @@
 """Read supplied V2000 MOL coordinates without generating or removing atoms."""
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -13,20 +13,23 @@ from nmrnet_provider.native_diagnostics import NativeDiagnostic
 
 def _atom_count(text):
     """Admit dimensions, work bounds and one record before importing native code."""
+
     # Match native LF framing (including CRLF), rather than treating Unicode
     # line separators as headers the C++ stream reader would not see.
     lines = [line.removesuffix("\r") for line in text.split("\n")]
+
     if len(lines) < 5:
         raise InputRejected("Cannot read MOL coordinates: the header, counts or structure terminator is missing.")
+
     # RDKit uses these CTfile byte columns and may otherwise upgrade declared 2D
     # with nonzero Z to 3D. Explicit 3D also admits planar supplied structures.
     # https://github.com/rdkit/rdkit/blob/Release_2026_09_1/Code/GraphMol/FileParsers/MolFileParser.cpp#L3392-L3417
     # https://github.com/rdkit/rdkit/blob/Release_2026_09_1/Code/GraphMol/FileParsers/MolFileParser.cpp#L2420-L2446
     if lines[1].encode("utf-8")[20:22] not in (b"3D", b"3d"):
-        raise InputRejected(
-            "Cannot read MOL coordinates: the header must explicitly declare 3D; a 2D drawing is not supplied geometry."
-        )
+        raise InputRejected("Cannot read MOL coordinates: the header must explicitly declare 3D; a 2D drawing is not supplied geometry.")
+
     counts = lines[3].encode("utf-8")
+
     # V3000 is rejected before entering its native parser while OSV-2022-675
     # remains unresolved. Advisory decision: docs/requirements/preparation.html.
     # Pinned counts/version offsets:
@@ -34,6 +37,7 @@ def _atom_count(text):
     # https://github.com/rdkit/rdkit/blob/Release_2026_09_1/Code/GraphMol/FileParsers/MolFileParser.cpp#L3495-L3515
     if counts[34:39] != b"V2000":
         raise InputRejected("Cannot read MOL coordinates: only V2000 is admitted; V3000 and unknown versions are blocked.")
+
     try:
         atoms = int(counts[:3].decode("ascii"))
         bonds = int(counts[3:6].decode("ascii"))
@@ -41,17 +45,18 @@ def _atom_count(text):
         raise InputRejected(
             "Cannot read MOL coordinates: atom and bond counts must be ASCII integers in their V2000 columns."
         ) from None
-    if not 1 <= atoms <= MAX_ATOMS or bonds < 0:
-        raise InputRejected(
-            f"Cannot read MOL coordinates: atom count must be 1 to {MAX_ATOMS}, and bond count cannot be negative."
-        )
-    terminators = [index for index, line in enumerate(lines) if line == "M  END"]
-    if len(terminators) != 1 or terminators[0] < 4 + atoms + bonds:
+
+    if (not (1 <= atoms <= MAX_ATOMS)) or (bonds < 0):
+        raise InputRejected(f"Cannot read MOL coordinates: atom count must be 1 to {MAX_ATOMS}, and bond count cannot be negative.")
+
+    terminators = [index for (index, line) in enumerate(lines) if line == "M  END"]
+
+    if (len(terminators) != 1) or (terminators[0] < (4 + atoms + bonds)):
         raise InputRejected("Cannot read MOL coordinates: the declared atom/bond rows and one M  END terminator are required.")
+
     if any(line.strip() for line in lines[terminators[0] + 1 :]):
-        raise InputRejected(
-            "Cannot read one MOL structure: additional records or trailing content require an explicit record-stream reader."
-        )
+        raise InputRejected("Cannot read one MOL structure: additional records or trailing content require an explicit record-stream reader.")
+
     return atoms
 
 
@@ -59,6 +64,7 @@ def _read_atoms(text, count):
     from rdkit import Chem, rdBase  # noqa: PLC0415 -- Reject blocked formats before loading any native parser.
 
     diagnostic = NativeDiagnostic()
+
     # RDKit's MOL wrapper logs parse exceptions at warning level and returns None;
     # swallowed native exceptions cannot be classified more precisely by this API.
     # CaptureErrorLog alone misses them. This single-thread, one-use worker owns
@@ -66,6 +72,7 @@ def _read_atoms(text, count):
     # https://github.com/rdkit/rdkit/blob/Release_2026_09_1/Code/GraphMol/Wrap/rdmolfiles.cpp#L133-L145
     # https://rdkit.org/docs/source/rdkit.rdBase.html
     rdBase.LogToPythonStderr()
+
     try:
         with redirect_stderr(diagnostic):
             molecule = Chem.MolFromMolBlock(text, sanitize=False, removeHs=False, strictParsing=True)
@@ -73,28 +80,39 @@ def _read_atoms(text, count):
         # Operational failures already travel on the protected worker channel.
         # Keep preceding native messages there without changing type or str().
         diagnostic.add_failure_note(cause)
+
         raise
     finally:
         rdBase.LogToCppStreams()
+
     if molecule is None:
         failure = RuntimeError(
             "Cannot read MOL coordinates: RDKit returned no geometry. "
             "Its API cannot distinguish an input parse error from an internal native failure."
         )
+
         diagnostic.add_failure_note(failure)
         raise failure from None
-    if molecule.GetNumAtoms() != count or molecule.GetNumConformers() != 1:
-        failure = RuntimeError("Cannot read MOL coordinates: RDKit did not retain the declared atoms and exactly one geometry.")
+
+    if (molecule.GetNumAtoms() != count) or (molecule.GetNumConformers() != 1):
+        failure = RuntimeError(
+            "Cannot read MOL coordinates: RDKit did not retain the declared atoms and exactly one geometry."
+        )
+
         diagnostic.add_failure_note(failure)
         raise failure
+
     conformer = molecule.GetConformer()
+
     # V2000 atom identity is its one-based atom-row number. The pinned parser adds
     # each atom and position at that row index; no atom-map label substitutes for it.
     # https://github.com/rdkit/rdkit/blob/Release_2026_09_1/Code/GraphMol/FileParsers/MolFileParser.cpp#L1761-L1778
     rows = [
-        (atom.GetIdx() + 1, atom.GetSymbol(), tuple(conformer.GetAtomPosition(atom.GetIdx()))) for atom in molecule.GetAtoms()
+        (atom.GetIdx() + 1, atom.GetSymbol(), tuple(conformer.GetAtomPosition(atom.GetIdx())))
+        for atom in molecule.GetAtoms()
     ]
-    return rows, diagnostic.value()
+
+    return (rows, diagnostic.value())
 
 
 def prepare_mol(source, *, source_unit):
@@ -105,9 +123,11 @@ def prepare_mol(source, *, source_unit):
     Native messages stay in protected diagnostics, outside exception text/repr.
     """
     text = decode_source(source)
+
     coordinate_conversion(source_unit)
     count = _atom_count(text)
-    rows, diagnostic = _read_atoms(text, count)
+    (rows, diagnostic) = _read_atoms(text, count)
+
     try:
         return prepare_rows(
             rows,
@@ -119,4 +139,5 @@ def prepare_mol(source, *, source_unit):
         )
     except InputRejected as cause:
         cause.diagnostic = diagnostic
+
         raise

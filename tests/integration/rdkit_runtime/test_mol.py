@@ -1,6 +1,6 @@
 """Check supplied MOL coordinates against independently authored fixture values."""
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -38,6 +38,7 @@ class MolReaderNormativeTests(unittest.TestCase):
                 identity = self.expected["native_files"][relative]
                 expected = self.expected["geometries"][identity["geometry_names"][0]]
                 actual = json.loads(geometry.request_bytes)
+
                 self.assertEqual(expected["atoms"], actual["atoms"])
                 self.assertEqual(expected["coordinates_angstrom"], actual["coordinates"])
                 self.assertEqual(tuple(identity["source_atom_ids"][0]), geometry.source_positions)
@@ -50,6 +51,7 @@ class MolReaderNormativeTests(unittest.TestCase):
         source = (self.fixtures / "normative/heavy_atoms_only.mol").read_bytes()
         geometry = prepare_mol(source, source_unit="nm")
         actual = json.loads(geometry.request_bytes)
+
         self.assertEqual([0.0, 0.0, 17.8], actual["coordinates"][0])
         self.assertEqual("nm", geometry.source_unit)
         self.assertEqual(10.0, geometry.scale_to_angstrom)
@@ -60,15 +62,19 @@ class MolReaderNormativeTests(unittest.TestCase):
         source = (self.fixtures / "normative/atom_order_v2000.mol").read_bytes()
         original = prepare_mol(source, source_unit="angstrom")
         changed = prepare_mol(source.replace(b"\n", b"\r\n") + b"\r\n", source_unit="angstrom")
+
         self.assertEqual(original.request_bytes, changed.request_bytes)
         self.assertNotEqual(original.source_sha256, changed.source_sha256)
         lowercase = prepare_mol(source.replace(b"3D\n", b"3d\n", 1), source_unit="angstrom")
+
         self.assertEqual(original.request_bytes, lowercase.request_bytes)
 
     def test_native_reader_keeps_hydrogens_and_disables_sanitization(self):
         source = (self.fixtures / "normative/atom_order_v2000.mol").read_bytes()
+
         with patch.object(Chem, "MolFromMolBlock", wraps=Chem.MolFromMolBlock) as reader:
             prepare_mol(source, source_unit="angstrom")
+
         self.assertEqual({"sanitize": False, "removeHs": False, "strictParsing": True}, reader.call_args.kwargs)
 
     def test_native_warnings_on_success_remain_available_without_public_repr(self):
@@ -76,12 +82,15 @@ class MolReaderNormativeTests(unittest.TestCase):
 
         def read_with_warning(*arguments, **keywords):
             sys.stderr.write("PRIVATE_NATIVE_WARNING\n")
+
             return original(*arguments, **keywords)
 
         source = (self.fixtures / "normative/atom_order_v2000.mol").read_bytes()
         unwarned = prepare_mol(source, source_unit="angstrom")
+
         with patch.object(Chem, "MolFromMolBlock", side_effect=read_with_warning):
             geometry = prepare_mol(source, source_unit="angstrom")
+
         self.assertIn("PRIVATE_NATIVE_WARNING", geometry.diagnostic)
         self.assertNotIn("PRIVATE_NATIVE_WARNING", repr(geometry))
         self.assertEqual(unwarned, geometry)
@@ -100,10 +109,12 @@ class MolReaderAdversarialTests(unittest.TestCase):
             self.source.replace(b"3D\n", b"  \n", 1),
             self.source.replace(b"V2000", b"V9999", 1),
         )
+
         with patch("nmrnet_provider.mol._read_atoms") as native:
             for source in sources:
                 with self.subTest(source_sha256=hashlib.sha256(source).hexdigest()), self.assertRaises(InputRejected):
                     prepare_mol(source, source_unit="angstrom")
+
             native.assert_not_called()
 
     def test_work_bounds_and_invalid_units_stop_before_native_parsing(self):
@@ -113,16 +124,23 @@ class MolReaderAdversarialTests(unittest.TestCase):
             self.source.replace(b"  5  4", b"  5 -1", 1),
             b"x" * (1024 * 1024 + 1),
         )
+
         with patch("nmrnet_provider.mol._read_atoms") as native:
             for source in sources:
                 with self.subTest(size=len(source)), self.assertRaises(InputRejected):
                     prepare_mol(source, source_unit="angstrom")
+
             with self.assertRaises(InputRejected):
                 prepare_mol(self.source, source_unit=None)
+
             native.assert_not_called()
 
     def test_single_mol_does_not_silently_ignore_a_second_record(self):
-        for suffix in (self.source, b"$$$$\nPRIVATE_TRAILING_RECORD\n"):
+        for suffix in (
+            self.source,
+            b"$$$$\n"
+            b"PRIVATE_TRAILING_RECORD\n"
+        ):
             with self.subTest(suffix_length=len(suffix)), self.assertRaises(InputRejected):
                 prepare_mol(self.source + suffix, source_unit="angstrom")
 
@@ -134,13 +152,16 @@ class MolReaderAdversarialTests(unittest.TestCase):
             self.source.replace(b"  5  4", b"\xc2\xb2 5 4", 1),
             self.source.replace(b"M  END", b"", 1),
             self.source + b"M  END\n",
-            b"\n".join(self.source.split(b"\n")[:5]) + b"\nM  END\n",
+            b"\n".join(self.source.split(b"\n")[:5]) + b"\n"
+                b"M  END\n",
             self.source.replace(b"\n", "\u2028".encode()),
         )
+
         with patch("nmrnet_provider.mol._read_atoms") as native:
             for source in sources:
                 with self.subTest(source_sha256=hashlib.sha256(source).hexdigest()), self.assertRaises(InputRejected):
                     prepare_mol(source, source_unit="angstrom")
+
             native.assert_not_called()
 
     def test_v3000_rejection_in_a_fresh_interpreter_does_not_import_rdkit(self):
@@ -157,6 +178,7 @@ except InputRejected:
 else:
     raise AssertionError('V3000 was not rejected')
 """
+
         subprocess.run(
             [
                 sys.executable,
@@ -177,16 +199,22 @@ else:
             sys.stderr.write("PRIVATE_WARNING_BEFORE_FAILURE\n")
             raise cause
 
-        with patch.object(Chem, "MolFromMolBlock", side_effect=fail_after_warning), self.assertRaises(RuntimeError) as failure:
+        with (
+            patch.object(Chem, "MolFromMolBlock", side_effect=fail_after_warning),
+            self.assertRaises(RuntimeError) as failure,
+        ):
             prepare_mol(self.source, source_unit="angstrom")
+
         self.assertIs(cause, failure.exception)
         self.assertIn("PRIVATE_WARNING_BEFORE_FAILURE", "\n".join(cause.__notes__))
         self.assertNotIn("PRIVATE_WARNING_BEFORE_FAILURE", str(cause))
 
     def test_native_parse_failure_keeps_its_cause_without_blame_on_the_input(self):
         malformed = self.source.replace(b"    1.0270", b"PRIVATE_BAD_COORDINATE", 1)
+
         with self.assertRaises(RuntimeError) as failure:
             prepare_mol(malformed, source_unit="angstrom")
+
         self.assertIn("RDKit", str(failure.exception))
         self.assertIn("cannot distinguish", str(failure.exception))
         self.assertTrue(failure.exception.__notes__)
@@ -196,15 +224,21 @@ else:
     def test_empty_native_result_without_a_reason_still_is_not_input_rejection(self):
         with patch.object(Chem, "MolFromMolBlock", return_value=None), self.assertRaises(RuntimeError) as failure:
             prepare_mol(self.source, source_unit="angstrom")
+
         self.assertIn("cannot distinguish", str(failure.exception))
 
     def test_oversized_native_reason_is_bounded_without_claiming_input_rejection(self):
         def reject_with_log(*_args, **_kwargs):
             sys.stderr.write("PRIVATE_NATIVE_CAUSE " + "x" * 100000)
 
-        with patch.object(Chem, "MolFromMolBlock", side_effect=reject_with_log), self.assertRaises(RuntimeError) as failure:
+        with (
+            patch.object(Chem, "MolFromMolBlock", side_effect=reject_with_log),
+            self.assertRaises(RuntimeError) as failure,
+        ):
             prepare_mol(self.source, source_unit="angstrom")
+
         diagnostic = "\n".join(failure.exception.__notes__)
+
         self.assertIn("PRIVATE_NATIVE_CAUSE", diagnostic)
         self.assertLess(len(diagnostic), 9000)
         self.assertIn("truncated", diagnostic)

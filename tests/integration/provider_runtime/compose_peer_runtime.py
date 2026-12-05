@@ -1,6 +1,6 @@
 """Serve prepared signed Compose qualification peers and scientific checks."""
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -30,17 +30,21 @@ from tests.fakes.uploads import UPLOAD_REF
 from tests.integration.nmrnet.config_ports import ConfigFiles
 from tests.integration.nmrnet.interpreter_ports import tool_reply
 from tests.integration.nmrnet.process_ports import ProcessPeers
+
 from tests.integration.nmrnet.reference_fixtures import (
     NM_TABLE,
     nm_conversion_oracle,
 )
+
 from tests.integration.nmrnet.runner_crash_peer import reader_crash_witness
+
 from tests.integration.nmrnet.runtime_ports import (
     RuntimePeers,
     require_api_credentials,
     require_download_credentials,
     require_model_credentials,
 )
+
 from tests.integration.nmrnet.scientific_inputs import load_scientific_inputs, require_exported_result
 
 from nmrnet_provider.config import ANALYSIS_KIND_REF, load_provider_config
@@ -53,9 +57,12 @@ def successive_api_reply(peer, path, body, completed, inputs):
 
     if completed not in (0, 1):
         raise AssertionError("Successive witness received a scientific operation outside its active two-Job sequence")
+
     current = inputs[completed]
+
     if path == "/provider/v1/jobs":
         document = page()
+
         jobs = [
             {
                 **asdict(current.identity),
@@ -63,29 +70,42 @@ def successive_api_reply(peer, path, body, completed, inputs):
                 "created_at": "2026-10-18T00:00:00.123456Z",
             }
         ]
+
         document.update(analysis_kind_ref=ANALYSIS_KIND_REF, jobs=jobs, next_cursor=None)
+
         return json.dumps(document).encode()
+
     job = current.identity.job_ref
-    attempt_suffix, result_suffix = {0: ("a", "b"), 1: ("c", "d")}[completed]
+    (attempt_suffix, result_suffix) = {0: ("a", "b"), 1: ("c", "d")}[completed]
     attempt = "execution_attempt:sha256:" + attempt_suffix * 64
+
     if path == f"/provider/v1/jobs/{job}/input":
         return response(current.specification_bytes, job_ref=job)
+
     if path == "/provider/v1/execution-attempts/start":
         if json.loads(body)["job_ref"] != job:
             raise AssertionError("Successive start changed the admitted Job")
+
         return start_response(job_ref=job, execution_attempt_ref=attempt, analysis_kind_ref=ANALYSIS_KIND_REF)
+
     if path == f"/provider/v1/execution-attempts/{attempt}":
         return observation(job_ref=job, execution_attempt_ref=attempt)
+
     if path == f"/provider/v1/execution-attempts/{attempt}/progress":
         return progress_response(execution_attempt_ref=attempt, phase=json.loads(body)["phase"])
+
     if path == "/provider/v1/execution-attempts/complete":
         declaration = json.loads(body)
+
         if declaration["execution_attempt_ref"] != attempt:
             raise AssertionError("Successive completion changed its Attempt")
+
         content = base64.b64decode(declaration["canonical_result_base64"], validate=True)
         peer.result = json.loads(content)
+
         if (peer.result["job_ref"], peer.result["execution_attempt_ref"]) != (job, attempt):
             raise AssertionError("Successive result changed its Job or Attempt association")
+
         return complete_response(
             execution_attempt_ref=attempt,
             analysis_result_ref="analysis_result:sha256:" + result_suffix * 64,
@@ -93,6 +113,7 @@ def successive_api_reply(peer, path, body, completed, inputs):
             result_byte_length=len(content),
             result_fingerprint="sha256:" + hashlib.sha256(content).hexdigest(),
         )
+
     raise AssertionError("Successive witness received an unexpected Job/Attempt route")
 
 
@@ -106,6 +127,7 @@ def require_generated_result(result, fixture):
     expected = next(item for item in fixture["normative"] if item["name"] == "implicit_hydrogens")
     digest = hashlib.sha256(expected["smiles"].encode()).hexdigest()
     selection = result["generation"]["selection"]
+
     if selection != {
         "job_ref": result["job_ref"],
         "input_fingerprint": result["input_fingerprint"],
@@ -115,47 +137,96 @@ def require_generated_result(result, fixture):
         "requested_count": 2,
     }:
         raise AssertionError("Generated selection differs from the received CCl/count arguments")
+
     provenance = result["generation"]["provenance"]
-    if [(atom["source_atom_index"], atom["element"]) for atom in provenance["source_atoms"]] != list(
-        enumerate(expected["source_atoms"])
-    ) or provenance["added_hydrogen_parents"] != expected["expected_added_hydrogen_parents"]:
+
+    if (
+        (
+            [
+                (atom["source_atom_index"], atom["element"])
+                for atom in provenance["source_atoms"]
+            ]
+            != list(enumerate(expected["source_atoms"]))
+        ) or
+        (provenance["added_hydrogen_parents"] != expected["expected_added_hydrogen_parents"])
+    ):
         raise AssertionError("Generated source order or added-hydrogen parents differ from the authored fixture")
+
     geometries = result["geometries"]
+
     if len(geometries) != 2:
         raise AssertionError("Generated result must contain both requested conformers")
+
     identifiers = set()
     atoms = expected["source_atoms"] + ["H"] * len(expected["expected_added_hydrogen_parents"])
+
     for geometry in geometries:
         source = geometry["source"]
         identifier = source["conformer_id"]
+
         if (
-            source["kind"] != "smiles"
-            or source["sha256"] != digest
-            or type(identifier) is not int
-            or identifier < 0
-            or identifier in identifiers
+            (source["kind"] != "smiles") or
+            (source["sha256"] != digest) or
+            (type(identifier) is not int) or
+            (identifier < 0) or
+            (identifier in identifiers)
         ):
             raise AssertionError("Generated conformer source/identity differs or repeats")
+
         identifiers.add(identifier)
         request = geometry["prepared_request"]
         coordinates = request["coordinates"]
+
         if (
-            request["atoms"] != atoms
-            or request["coordinate_unit"] != "angstrom"
-            or len(coordinates) != len(atoms)
-            or not all(len(row) == 3 and all(math.isfinite(value) for value in row) for row in coordinates)
+            (request["atoms"] != atoms) or
+            (request["coordinate_unit"] != "angstrom") or
+            (len(coordinates) != len(atoms)) or
+            not all(
+                ((len(row) == 3) and
+                all(
+                    math.isfinite(value)
+                    for value in row
+                ))
+                for row in coordinates
+            )
         ):
             raise AssertionError("Generated atoms or finite angstrom coordinates differ")
+
         wire = {key: request[key] for key in ("coordinate_unit", "atoms", "coordinates")}
-        if geometry["request_sha256"] != hashlib.sha256(json.dumps(wire, separators=(",", ":")).encode()).hexdigest() or geometry[
-            "float32_coordinates"
-        ] != [[struct.unpack("f", struct.pack("f", value))[0] for value in row] for row in coordinates]:
+
+        if (
+            (
+                geometry["request_sha256"] != hashlib.sha256(json.dumps(wire, separators=(",", ":")).encode()).hexdigest()
+            ) or
+            (
+                geometry["float32_coordinates"]
+                != [
+                    [
+                        struct.unpack("f", struct.pack("f", value))[0]
+                        for value in row
+                    ]
+                    for row in coordinates
+                ]
+            )
+        ):
             raise AssertionError("Generated executable bytes or binary32 projection differ")
+
         predictions = geometry["predictions"]
-        if [(item["atom_index"], item["element"]) for item in predictions] != [(0, "C"), (2, "H"), (3, "H"), (4, "H")] or not all(
-            math.isfinite(item["shift_ppm"]) for item in predictions
+
+        if (
+            (
+                [
+                    (item["atom_index"], item["element"])
+                    for item in predictions
+                ] != [(0, "C"), (2, "H"), (3, "H"), (4, "H")]
+            ) or
+            not all(
+                math.isfinite(item["shift_ppm"])
+                for item in predictions
+            )
         ):
             raise AssertionError("Generated H/C population differs or contains nonfinite shifts")
+
     return {
         "molecule": expected["smiles"],
         "conformers": 2,
@@ -166,13 +237,16 @@ def require_generated_result(result, fixture):
 
 async def serve(root, seconds, case, delivery_project, host_uid, host_gid):
     expected_jobs = {"pasted": 1, "smiles": 1, "references": 1, "capacity": 1, "successive": 2, "recovery": 0}[case]
+
     os.umask(0o077)
     peer = ProcessPeers()
-    direct_case = case in ("pasted", "smiles", "successive", "recovery")
+    direct_case = (case in ("pasted", "smiles", "successive", "recovery"))
     peer.output = {"verbosity": "max"}
+
     if case == "references":
         # Compare the reference population at the public maximum precision.
         peer.output["shift_significant_digits"] = MAX_SHIFT_SIGNIFICANT_DIGITS
+
     if case == "smiles":
         peer.route = "smiles"
         instructions = b"Predict CCl from SMILES, generating two conformers."
@@ -186,16 +260,19 @@ async def serve(root, seconds, case, delivery_project, host_uid, host_gid):
         maximum_records = 1
     else:
         peer.route = "upload"
-        peer.ports.source, manifest = load_scientific_inputs(Path("/fixture/scientific_inputs"), case)
+        (peer.ports.source, manifest) = load_scientific_inputs(Path("/fixture/scientific_inputs"), case)
         maximum_records = len(manifest["records"])
         instructions = f"Predict Upload {UPLOAD_REF}, all {maximum_records} records, in angstroms.".encode()
         expected_model_calls = 2
+
     peer.ports.instructions = verify_job_input(response(instructions), feed=facts(instructions))
+
     if case == "successive":
         successive_inputs = [
             verify_job_input(response(instructions, job_ref=job), feed=replace(facts(instructions), job_ref=job))
             for job in ("job:compose-first", "job:compose-second")
         ]
+
     calls = {"model": 0, "start": 0, "complete": 0, "hello": 0, "download": 0}
     discoveries = 0
     oracle_bytes = Path("/fixture/expected.json").read_bytes()
@@ -206,18 +283,24 @@ async def serve(root, seconds, case, delivery_project, host_uid, host_gid):
 
     def publish_bytes(name, content):
         pending = root / ("." + name + ".pending")
+
         with pending.open("xb") as stream:
             stream.write(content)
+
         pending.replace(root / name)
 
     async def model_reply(request, body):
         calls["model"] += 1
+
         if calls["model"] > expected_model_calls:
             raise AssertionError("The connected witness must not repeat successful interpretation")
+
         if not direct_case:
             require_model_credentials(request)
+
             if json.loads(body)["messages"][-2]["role"] != "tool":
                 return tool_reply("inspect", "inspect_uploads", {})
+
             return tool_reply(
                 "prepare",
                 "prepare_upload",
@@ -230,38 +313,54 @@ async def serve(root, seconds, case, delivery_project, host_uid, host_gid):
                     "output": peer.output,
                 },
             )
+
         return await RuntimePeers.model_reply(peer, request, body)
 
     async def store_reply(request, body):
         require_download_credentials(request, body)
         calls["download"] += 1
+
         if calls["download"] != 1:
             raise AssertionError("The connected witness must acquire its selected Upload once")
+
         return peer.ports.source
 
     async def api_reply(request, body):
         nonlocal discoveries
         require_api_credentials(request)
         path = urlsplit(request.split(b"\r\n", 1)[0].decode().split()[1]).path
+
         if path.endswith("/hello"):
             calls["hello"] += 1
+
         if path.endswith("/start"):
             calls["start"] += 1
+
             if calls["start"] > expected_jobs:
                 raise AssertionError("The connected witness must not create another Attempt")
-        if path == "/provider/v1/jobs" and (
-            case == "recovery" or calls["start"] > calls["complete"] or calls["complete"] >= expected_jobs
+
+        if (
+            (path == "/provider/v1/jobs") and
+            (
+                (case == "recovery") or (calls["start"] > calls["complete"]) or (calls["complete"] >= expected_jobs)
+            )
         ):
             # A claimed Job is not offered again while its result is published.
 
             verify_signed_request(request, body, origin=peer.peer.origin, key=peer.config.api.identity.private_key)
+
             if case == "recovery":
                 discoveries += 1
+
                 publish("discoveries.json", {"count": discoveries})
+
             empty = page()
+
             empty.update(analysis_kind_ref=ANALYSIS_KIND_REF, jobs=[], next_cursor=None)
+
             return json.dumps(empty).encode()
-        if case == "successive" and path not in ("/provider/v1/hello", "/provider/v1/execution-attempts"):
+
+        if (case == "successive") and (path not in ("/provider/v1/hello", "/provider/v1/execution-attempts")):
             verify_signed_request(request, body, origin=peer.peer.origin, key=peer.config.api.identity.private_key)
             result = successive_api_reply(peer, path, body, calls["complete"], successive_inputs)
         elif path.endswith("/read-capability"):
@@ -269,14 +368,19 @@ async def serve(root, seconds, case, delivery_project, host_uid, host_gid):
             result = await RuntimePeers.api_reply(peer, request, body)
         else:
             result = await ProcessPeers.reply(peer, request, body)
+
         if path.endswith("/complete"):
             calls["complete"] += 1
+
             if calls["complete"] > expected_jobs:
                 raise AssertionError("The no-outage witness must publish its result once")
+
             if case == "smiles":
                 fixture_bytes = Path("/fixture/smiles.json").read_bytes()
                 proof = require_generated_result(peer.result, json.loads(fixture_bytes))
+
                 publish("result.json", peer.result)
+
                 publish(
                     "completed.json",
                     {
@@ -287,72 +391,106 @@ async def serve(root, seconds, case, delivery_project, host_uid, host_gid):
                         "result_sha256": hashlib.sha256((root / "result.json").read_bytes()).hexdigest(),
                     },
                 )
+
                 return result
+
             if not direct_case:
                 scientific_proof = require_exported_result(peer.result, case, manifest)
+
                 publish("result.json", peer.result)
+
                 publish(
                     "completed.json",
                     {
                         "calls": calls,
                         "case": case,
                         "scientific_proof": scientific_proof,
-                        "historical_input_manifest_sha256": hashlib.sha256(
+                        "historical_input_manifest_sha256": hashlib
+                        .sha256(
                             (Path("/fixture/scientific_inputs") / (case + ".manifest.json")).read_bytes()
-                        ).hexdigest(),
+                        )
+                        .hexdigest(),
                         "result_sha256": hashlib.sha256((root / "result.json").read_bytes()).hexdigest(),
                     },
                 )
+
                 return result
+
             (geometry,) = peer.result["geometries"]
             prepared = geometry["prepared_request"]
-            if prepared["atoms"] != expected["atoms"] or prepared["coordinate_unit"] != "angstrom":
+
+            if (prepared["atoms"] != expected["atoms"]) or (prepared["coordinate_unit"] != "angstrom"):
                 raise AssertionError("Connected result changed supplied atom order")
+
             source_rows = [line.split()[1:] for line in NM_TABLE.decode().splitlines()]
-            for source, target, actual in zip(
-                source_rows, expected["coordinates_angstrom"], prepared["coordinates"], strict=True
+
+            for (source, target, actual) in zip(
+                source_rows,
+                expected["coordinates_angstrom"],
+                prepared["coordinates"],
+                strict=True
             ):
-                for original_nm, independent_angstrom, observed in zip(source, target, actual, strict=True):
-                    intended, bound = nm_conversion_oracle(original_nm, independent_angstrom)
+                for (original_nm, independent_angstrom, observed) in zip(source, target, actual, strict=True):
+                    (intended, bound) = nm_conversion_oracle(original_nm, independent_angstrom)
+
                     if abs(Fraction.from_float(observed) - intended) > bound:
                         raise AssertionError("Connected coordinate conversion exceeds the independent binary64 rounding bound")
-            if [(item["atom_index"], item["element"]) for item in geometry["predictions"]] != [
+
+            if [
+                        (item["atom_index"], item["element"])
+                        for item in geometry["predictions"]
+            ] != [
                 (0, "H"),
                 (2, "C"),
                 (3, "H"),
                 (4, "H"),
             ]:
                 raise AssertionError("Connected result changed the H/C prediction population")
+
             if not all(math.isfinite(item["shift_ppm"]) for item in geometry["predictions"]):
                 raise AssertionError("Connected prediction contains a nonfinite shift")
+
             publish("result.json", peer.result)
+
             completion = {
                 "calls": dict(calls),
                 "coordinate_oracle_sha256": hashlib.sha256(oracle_bytes).hexdigest(),
                 "result_sha256": hashlib.sha256((root / "result.json").read_bytes()).hexdigest(),
             }
+
             if case == "successive":
                 publish(f"result-{calls['complete']}.json", peer.result)
                 publish(f"completed-{calls['complete']}.json", completion)
+
             if calls["complete"] == expected_jobs:
                 publish("completed.json", completion)
+
         return result
 
     async with asyncio.timeout(seconds), AsyncExitStack() as peers:
         model = await peers.enter_async_context(TlsPeer("success", response_factory=model_reply))
         peer.model_peer = model
         api = await peers.enter_async_context(api_tls_peer("success", response_factory=api_reply))
+
         if direct_case:
             store = api
         else:
-            headers = [(name, value) for name, value in store_headers(peer.ports.source) if name != b"content-length"]
-            store = await peers.enter_async_context(TlsPeer("success", response_factory=store_reply, response_headers=headers))
+            headers = [(name, value) for (name, value) in store_headers(peer.ports.source) if name != b"content-length"]
+
+            store = await peers.enter_async_context(
+                TlsPeer("success", response_factory=store_reply, response_headers=headers)
+            )
+
             peer.store_peer = store
+
         peer.peer = api
         source = root / "configuration"
+
         source.mkdir(mode=0o700)
-        for name, owner in (("api-ca.pem", api), ("model-ca.pem", model), ("store-ca.pem", store)):
+
+        for (name, owner) in (("api-ca.pem", api), ("model-ca.pem", model), ("store-ca.pem", store)):
             (source / name).write_bytes((Path(owner.scratch.name) / "cert.pem").read_bytes())
+
         files = ConfigFiles(
             source,
             api_origin=api.origin,
@@ -364,12 +502,14 @@ async def serve(root, seconds, case, delivery_project, host_uid, host_gid):
             model_ca_file=source / "model-ca.pem",
             store_ca_file=source / "store-ca.pem",
         )
+
         peer.config = load_provider_config(files.path)
         raw = files.raw.replace(str(files.state).encode(), b"/srv/nmrnet/attempts")
         raw = raw.replace(str(source).encode(), b"/srv/nmrnet/input")
         route = {"mode": "mapped", "interface": "lo", "log_level": "INFO", "addresses": ["127.0.0.1=127.0.0.1"]}
         runtime = tomllib.loads(raw.decode())
         actual_api = tomllib.loads(files.raw.decode())["api"]
+
         write_deployment_inputs(
             root,
             runtime,
@@ -383,39 +523,59 @@ async def serve(root, seconds, case, delivery_project, host_uid, host_gid):
             shared_fixture=True,
             shared_uid=host_uid,
         )
+
         endpoint_directory = root / "interpreter.d"
+
         endpoint_directory.mkdir(mode=0o700)
-        (endpoint_directory / "00-primary.toml").write_text(files.endpoint.read_text().replace(str(source), "/srv/nmrnet/input"))
-        publish(
-            "ready.json", {"api_origin": api.origin, "model_origin": model.origin, "provider_ref": actual_api["provider_ref"]}
+
+        (endpoint_directory / "00-primary.toml").write_text(
+            files.endpoint.read_text().replace(str(source), "/srv/nmrnet/input")
         )
+
+        publish(
+            "ready.json",
+            {"api_origin": api.origin, "model_origin": model.origin, "provider_ref": actual_api["provider_ref"]},
+        )
+
         crash = None
+
         while not (root / "done").exists():
-            if case == "recovery" and crash is None and (root / "reader-crash-start").exists():
+            if (case == "recovery") and (crash is None) and (root / "reader-crash-start").exists():
                 crash = asyncio.create_task(
                     asyncio.to_thread(reader_crash_witness, root, Path("/reader-witness"), publish, publish_bytes)
                 )
-            if crash is not None and crash.done():
+
+            if (crash is not None) and crash.done():
                 crash.result()
+
             await asyncio.sleep(0.1)
+
         if case == "recovery":
             assert crash is not None, "Recovery qualification omitted its reader supervisor crash."
             await asyncio.shield(crash)
+
         # silent-defaults: allow-contract -- Reader recovery keeps one provider lifetime; the restart case must witness two Hellos.
         minimum_hellos = 1 if case == "recovery" else 2
+
         if (
-            calls["model"] != expected_model_calls
-            or any(calls[name] != expected_jobs for name in ("start", "complete"))
-            or calls["hello"] < minimum_hellos
+            (calls["model"] != expected_model_calls) or
+            any(
+                (calls[name] != expected_jobs)
+                for name in ("start", "complete")
+            ) or
+            (calls["hello"] < minimum_hellos)
         ):
             raise AssertionError("Connected initial/restart witness changed the intended number of scientific executions")
+
         # silent-defaults: allow-contract -- Direct inputs require no Upload download; uploaded inputs require exactly one.
         if calls["download"] != (0 if direct_case else 1):
             raise AssertionError("Connected initial/restart witness repeated or omitted Upload acquisition")
+
         # silent-defaults: allow-contract -- The receipt distinguishes reader-only recovery from a scripted scientific execution.
         scope = (
             "local signed API; actual Compose and reader-supervisor recovery; no Job, model call or scientific input/inference"
             if case == "recovery"
             else "local signed API; scripted model; actual Compose/native path"
         )
+
         publish("receipt.json", {"calls": calls, "scope": scope})

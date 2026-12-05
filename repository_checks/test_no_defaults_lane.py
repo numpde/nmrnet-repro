@@ -1,6 +1,6 @@
 """Verify that the silent-default lane cannot pass without discovered checks."""
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -13,6 +13,7 @@ from repository_checks.no_defaults import load_checks
 class NoDefaultsLaneTests(unittest.TestCase):
     def test_empty_discovery_is_rejected(self):
         loader = unittest.TestLoader()
+
         with (
             patch.object(loader, "discover", return_value=unittest.TestSuite()),
             self.assertRaisesRegex(ValueError, "discovery found no tests"),

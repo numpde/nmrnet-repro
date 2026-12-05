@@ -4,7 +4,7 @@ Parser fixtures test format semantics separately. These tests exercise the
 contribution/result boundary, without recreating SDK framing or process state.
 """
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 

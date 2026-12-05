@@ -1,6 +1,6 @@
 """Invalid runner profiles fail before child creation or scientific dispatch."""
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -26,4 +26,5 @@ class RunnerProfileRefusalTests(unittest.TestCase):
             with self.subTest(arguments=arguments), patch.object(worker_main, "supervise") as supervise:
                 with self.assertRaises((SystemExit, ValueError)):
                     worker_main.main(arguments)
+
                 supervise.assert_not_called()

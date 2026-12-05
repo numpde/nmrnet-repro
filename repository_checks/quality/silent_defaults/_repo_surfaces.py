@@ -2,7 +2,7 @@
 # Source discovery and line classification adapted to NMRNet authored files.
 from __future__ import annotations
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
@@ -16,6 +16,7 @@ INTERPOLATION_DEFAULT_RE = re.compile(
     r"\$\{(?P<name>[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[#$!?*@_-])"
     r"(?P<operator>:?[-=])(?P<value>[^}]*)\}"
 )
+
 SILENT_DEFAULTS_TEST_PARTS = frozenset({"silent_defaults"})
 
 
@@ -34,8 +35,10 @@ def surface_files(
 ) -> list[Path]:
     exclude_parts = SILENT_DEFAULTS_TEST_PARTS | extra_exclude_parts
     paths: set[Path] = set()
+
     for pattern in patterns:
         paths.update(REPO_ROOT.glob(pattern))
+
     return sorted(path for path in paths if path.is_file() and not exclude_parts.intersection(repo_path(path).parts))
 
 
@@ -46,10 +49,12 @@ def surface_lines(
 ) -> Iterator[tuple[str, int, str]]:
     for path in paths:
         source = repo_source(path)
-        for line_number, line in enumerate(
+
+        for (line_number, line) in enumerate(
             path.read_text(encoding="utf-8").splitlines(),
             start=1,
         ):
             if skip_comments and line.lstrip().startswith("#"):
                 continue
-            yield source, line_number, line
+
+            yield (source, line_number, line)

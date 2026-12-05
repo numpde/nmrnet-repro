@@ -1,6 +1,6 @@
 """Apply the NMRNet process verbosity through the shared SDK logging sink."""
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 

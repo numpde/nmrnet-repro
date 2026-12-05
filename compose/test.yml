@@ -1,0 +1,58 @@
+x-tests: &tests
+  image: "${TEST_IMAGE:?Select the built image}"
+  user: "${TEST_UID:?}:${TEST_GID:?}"
+  init: true
+  network_mode: none
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges]
+  cpus: 2
+  mem_limit: 4g
+  pids_limit: 128
+  tmpfs: [/tmp:rw,nosuid,nodev,exec,size=2g]
+  volumes: ["${TEST_CHECKOUT:?}:/workspace:ro"]
+  working_dir: /workspace
+  environment:
+    NMRNET_IN_CONTAINER: '1'
+    PROVIDER_CORE_IN_CONTAINER: '1'
+    NMR_PROVIDER_TOOLS_IN_CONTAINER: '1'
+    PYTHONDONTWRITEBYTECODE: '1'
+    PYTHONPATH: /workspace:/workspace/make/bootstrap/acquisition
+  entrypoint: [python]
+services:
+  unit:
+    <<: *tests
+    command: [-B, /shared-test-suite.py, tests, --top-level, ., --pattern, "${TEST_PATTERN:?}", --workers, "${TEST_WORKERS:?}"]
+  repository:
+    <<: *tests
+    command: [-B, /shared-test-suite.py, repository_checks, --top-level, ., --pattern, "${TEST_PATTERN:?}", --workers, "${TEST_WORKERS:?}"]
+  operator:
+    <<: *tests
+    command: [-B, /shared-test-suite.py, tests/operator, --top-level, ., --pattern, "${TEST_PATTERN:?}", --workers, "${TEST_WORKERS:?}"]
+  prediction-parity:
+    <<: *tests
+    command: [-B, /shared-test-suite.py, tests/integration/prediction_parity, --top-level, ., --pattern, "${TEST_PATTERN:?}", --workers, "${TEST_WORKERS:?}"]
+  provider-runtime:
+    <<: *tests
+    command: [-I, -B, /shared-test-suite.py, /workspace/tests/integration/provider_runtime/normative, --top-level, /workspace/tests/integration/provider_runtime, --pattern, "${TEST_PATTERN:?}", --workers, "${TEST_WORKERS:?}"]
+  provider-core:
+    <<: *tests
+    volumes:
+      - "${TEST_CHECKOUT:?}:/workspace:ro"
+      - "${REPRO_WHEELHOUSE:?Supply WHEELHOUSE for captured SDK protocol witnesses}:/wheelhouse:ro"
+    command: [-B, /workspace/tools/provider_consumer_tests.py, run, --release, /workspace/requirements/provider-core-release.json, --pool, /wheelhouse, --pattern, "${TEST_PATTERN:?}", --workers, "${TEST_WORKERS:?}"]
+  rdkit-runtime:
+    <<: *tests
+    volumes:
+      - "${TEST_CHECKOUT:?}:/workspace:ro"
+      - "${REPRO_WHEELHOUSE:?Supply WHEELHOUSE for captured SDK protocol witnesses}:/wheelhouse:ro"
+    command: [-B, /workspace/tools/rdkit_runtime_tests.py, --release, /workspace/requirements/provider-core-release.json, --pool, /wheelhouse, --pattern, "${TEST_PATTERN:?}", --workers, "${TEST_WORKERS:?}"]
+  imports:
+    <<: *tests
+    command: [-I, -B, -c, "import torch, unicore, uninmr, uninmr.infer; assert torch.version.cuda is None; assert torch.get_default_dtype() == torch.float32"]
+  probe:
+    <<: *tests
+    mem_limit: 512m
+    pids_limit: 64
+    tmpfs: [/tmp:rw,nosuid,nodev,noexec,size=64m, /output:rw,nosuid,nodev,noexec,size=1m]
+    command: [-B, /workspace/tools/probe.py, "${TEST_UID:?}", "${TEST_GID:?}"]

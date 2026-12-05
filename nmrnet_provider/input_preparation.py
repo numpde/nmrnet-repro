@@ -8,7 +8,7 @@ The chooser selects Upload records or supplies coordinate/SMILES text for a
 verified Job. This owner supplies no external interpreter or format/unit inference.
 """
 
-from tools.container_guard import require_container
+from provider_core.container_guard import require_container
 
 require_container()
 
