@@ -165,6 +165,10 @@ class InputPreparation:
         self._chooser_task = None
         self._chooser_retirement_task = None
 
+        # Task.cancel preserves this private identity in CancelledError.args,
+        # including when model cleanup groups our stop with an earlier failure.
+        self._chooser_stop = object()
+
         (self._max_worker_calls, self._seconds) = (max_worker_calls, seconds)
         self._worker_calls = 0
         self._phase = _Phase.NEW
@@ -293,7 +297,7 @@ class InputPreparation:
                 if (observed is not None) and not isinstance(observed, asyncio.CancelledError)
             ]
 
-            chooser_failure = independent_interruption_failure(self.chooser_failure)
+            chooser_failure = self._independent_chooser_failure()
 
             if chooser_failure is not None:
                 independent.append(chooser_failure)
@@ -313,6 +317,30 @@ class InputPreparation:
         finally:
             if self._phase in (_Phase.CHOOSING, _Phase.SELECTED):
                 self._phase = _Phase.FINISHED
+
+    def _independent_chooser_failure(self) -> BaseException | None:
+        """Exclude only our settled stop; keep other interruptions and causes."""
+        failure = self.chooser_failure
+
+        def expected_stop(cause: BaseException | None) -> bool:
+            return (
+                (type(cause) is asyncio.CancelledError) and
+                (len(cause.args) == 1) and
+                (cause.args[0] is self._chooser_stop) and
+                (independent_interruption_failure(cause) is None)
+            )
+
+        if isinstance(failure, BaseExceptionGroup):
+            (_, independent) = failure.split(expected_stop)
+
+            return independent
+
+        independent = independent_interruption_failure(failure)
+
+        if independent is not None:
+            return independent
+
+        return None if expected_stop(failure) else failure
 
     @asynccontextmanager
     async def _conversation(self):
@@ -769,7 +797,10 @@ class InputPreparation:
         cancellation_count = asyncio.current_task().cancelling()
 
         if not task.done():
-            task.cancel()
+            if task is self._chooser_task:
+                task.cancel(msg=self._chooser_stop)
+            else:
+                task.cancel()
 
         try:
             async with asyncio.timeout(self._seconds):

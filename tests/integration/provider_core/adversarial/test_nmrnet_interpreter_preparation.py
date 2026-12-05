@@ -28,11 +28,157 @@ from nmrnet_provider.result import MAX_RESULT_BYTES, ResultRejected
 from nmrnet_provider.session import PreparationEvidenceFailed
 from nmrnet_provider.worker_protocol import WorkerProtocolError
 from provider_core.attempt_record import MAX_EVIDENCE_BYTES
+from provider_core.conversation_errors import ConversationFailed
 from provider_core.transport import HttpResponseHead
 from provider_core.uploads import UploadFailed
 
 
 class InterpreterPreparationFailureTests(unittest.IsolatedAsyncioTestCase):
+    async def test_selection_deadline_preserves_unrelated_chooser_interruptions(self) -> None:
+        """A stop issued here does not authorize dropping another interruption."""
+
+        for grouped in (False, True):
+            with self.subTest(grouped=grouped):
+                ports = SessionPorts()
+                foreign_interruption = asyncio.CancelledError("Another owner interrupted chooser work")
+
+                foreign_failure = (
+                    BaseExceptionGroup("Independent chooser interruption", (foreign_interruption,))
+                    if grouped
+                    else foreign_interruption
+                )
+
+                async def choose(_instructions, _capability):
+                    try:
+                        await asyncio.Event().wait()
+                    except asyncio.CancelledError:
+                        raise foreign_failure from None
+
+                owner = ports.owner(choose, seconds=0.02)
+
+                try:
+                    with self.assertRaises(BaseExceptionGroup) as caught:
+                        await owner.prepare(ports.instructions, require_execution=lambda: None)
+
+                    self.assertIs(owner.chooser_failure, foreign_failure)
+                    self.assertIsNotNone(caught.exception.subgroup(lambda failure: failure is foreign_interruption))
+                    self.assertEqual([], ports.worker.events)
+                finally:
+                    await owner.retire()
+
+    async def test_selection_stop_in_a_group_retains_its_independent_cleanup_cause(self) -> None:
+        ports = SessionPorts()
+        cleanup_failure = WorkerProtocolError("Independent worker cleanup failed; api_key=PRIVATE_CREDENTIAL")
+        retained_interruptions = []
+
+        async def choose(_instructions, _capability):
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError as interruption:
+                interruption.__cause__ = cleanup_failure
+
+                retained_interruptions.append(interruption)
+                raise BaseExceptionGroup("Chooser stop with independent cleanup failure", (interruption,)) from None
+
+        owner = ports.owner(choose, seconds=0.02)
+
+        try:
+            with self.assertRaises(BaseExceptionGroup) as caught:
+                await owner.prepare(ports.instructions, require_execution=lambda: None)
+
+            self.assertEqual(1, len(retained_interruptions))
+            self.assertIs(cleanup_failure, retained_interruptions[0].__cause__)
+            self.assertIsNotNone(caught.exception.subgroup(lambda failure: failure is retained_interruptions[0]))
+            rendered = json.dumps(failure_evidence(caught.exception, secrets=()))
+
+            self.assertIn("Independent worker cleanup failed", rendered)
+            self.assertNotIn("PRIVATE_CREDENTIAL", rendered)
+            self.assertEqual([], ports.worker.events)
+        finally:
+            await owner.retire()
+
+    async def test_selection_deadline_during_failed_model_cleanup_keeps_only_independent_faults(self) -> None:
+        """The selection owner's stop must not become a second operational fault."""
+
+        ports = SessionPorts()
+        cleanup_entered = asyncio.Event()
+        release_cleanup = asyncio.Event()
+        selection_stopping = asyncio.Event()
+
+        async with TlsPeer("success", response_status=503, response_body=b"PRIVATE_MODEL_BODY") as peer:
+            endpoint = chat_endpoint(peer)
+            chooser = fixture_interpreter((endpoint,), timeout_seconds=30)
+            managed = chooser._conversation
+            original_endpoint_retire = endpoint.retire
+
+            async def held_model_retirement() -> None:
+                if asyncio.current_task() is managed._retirement_task:
+                    self.assertTrue(managed._run_task.done())
+                    self.assertIsInstance(managed.last_failure, ConversationFailed)
+                    cleanup_entered.set()
+                    await release_cleanup.wait()
+
+                await original_endpoint_retire()
+
+            endpoint.retire = held_model_retirement
+            owner = ports.owner(chooser.run, chooser=chooser, seconds=2.5)
+            original_settle_task = owner._settle_task
+            original_chooser_retire = chooser.retire
+
+            async def observe_selection_stop(task) -> None:
+                if task is owner._chooser_task:
+                    selection_stopping.set()
+
+                await original_settle_task(task)
+
+            async def observe_chooser_retirement() -> None:
+                selection_stopping.set()
+                await original_chooser_retire()
+
+            owner._settle_task = observe_selection_stop
+            chooser.retire = observe_chooser_retirement
+            selection = asyncio.create_task(owner.prepare(ports.instructions, require_execution=lambda: None))
+
+            try:
+                await asyncio.wait_for(cleanup_entered.wait(), 5)
+                original_failure = managed.last_failure
+
+                await asyncio.wait_for(selection_stopping.wait(), 5)
+                self.assertFalse(selection.done())
+                release_cleanup.set()
+
+                with self.assertRaises(BaseExceptionGroup) as caught:
+                    await asyncio.wait_for(selection, 5)
+
+                (admitted, unexpected) = caught.exception.split((TimeoutError, ConversationFailed))
+
+                self.assertIsNone(unexpected)
+                self.assertIsNotNone(admitted.subgroup(TimeoutError))
+                self.assertIsNotNone(admitted.subgroup(lambda failure: failure is original_failure))
+                self.assertTrue(chooser.retirement_confirmed)
+                self.assertTrue(owner._chooser_task.done())
+                self.assertTrue(owner._chooser_retirement_task.done())
+                diagnostics = json.dumps(json.loads(owner.interpreter_diagnostics.content))
+
+                self.assertIn("503", diagnostics)
+                self.assertNotIn("PRIVATE_MODEL_KEY", diagnostics)
+                self.assertNotIn("PRIVATE_MODEL_BODY", diagnostics)
+                self.assertEqual([], ports.worker.events)
+                ports.allocate_reader.assert_not_called()
+                ports.allocate_generator.assert_not_called()
+                request_count = len(peer.requests)
+
+                await owner.retire()
+                self.assertEqual(request_count, len(peer.requests))
+            finally:
+                release_cleanup.set()
+
+                if not selection.done():
+                    selection.cancel()
+                    await asyncio.gather(selection, return_exceptions=True)
+
+                await owner.retire()
+
     async def test_unstarted_source_cancellation_does_not_reuse_prior_upload_failure(self):
         ports = SessionPorts()
         ports.uploads.last_failure = OSError(5, "PRIVATE_OLD_SOURCE_FAILURE")
