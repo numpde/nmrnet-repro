@@ -5,6 +5,11 @@ services:
     group_add: ['1000']
     volumes:
     - type: bind
+      source: ./deployments/nmr-localhost/config
+      target: /config
+      read_only: true
+      bind: {create_host_path: false}
+    - type: bind
       source: /home/ra/.local/share/nmr/credentials/nmr.localhost/dev-local/nmrnet-fw-a/credential.json
       target: /srv/nmrnet/input/credential.json
       read_only: true
@@ -15,7 +20,7 @@ services:
       read_only: true
       bind: {create_host_path: false}
     configs:
-    - {source: api_ca, target: /config/api-ca.crt}
+    - {source: api_ca, target: /run/config/api-ca.crt}
 configs:
   api_ca: {file: secrets/deployments/nmr-localhost/api-ca.crt}
 volumes:

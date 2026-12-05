@@ -49,7 +49,7 @@ header-safe ASCII, with trailing CR/LF bytes removed. Other whitespace remains
 invalid. Optional CA files are limited to 1 MiB. Key and trust bytes are captured
 once; selecting the later proxy route does not reopen them.</p>
 <p>Write the complete policy, API references and delivery socket settings in
-<code>deployments/&lt;name&gt;/provider.toml</code>. Its Compose overlay grants the
+<code>deployments/&lt;name&gt;/config/provider.toml</code>. Its Compose overlay grants the
 selected API proxy/outbox volumes, signer file and ordered interpreter directory.
 Keys stay in the common host directory; ordinary deployment never copies them.
 The provider admits those exact mounted inputs using its installed SDK.</p>

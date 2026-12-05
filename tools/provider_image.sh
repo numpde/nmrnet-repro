@@ -40,7 +40,7 @@ build_provider_image() {
     next_actions=$(
         next_make_command 'If the model archives are not prepared yet:' weights/download ARCHIVE=weight.zip "${acquisition_interface[@]}"
         printf '%s\n' 'Starting the provider requires controller, prediction, geometry and delivery images and both prepared model archives.' \
-            'Choose deployments/<name> and configure its provider.toml, Compose bindings. Credentials stay in the common host directory.'
+            'Choose deployments/<name> and configure its config/provider.toml and Compose bindings. Credentials stay in the common host directory.'
         next_make_command 'Inspect the named deployment:' config 'DEPLOYMENT=<name>'
         printf '%s\n' 'Start the shared proxy and outbox through their SDK owner. Review docs/provider.html for deployment prerequisites and current acceptance limits.'
         next_make_command 'Then start the provider:' up 'DEPLOYMENT=<name>'

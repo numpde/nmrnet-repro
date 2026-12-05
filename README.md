@@ -53,7 +53,10 @@ actually reads. There is no hand-maintained `execution.json` or caller-authored
 image/source attestation. Native runtime and model-byte observations remain
 owned by the original prediction contribution and released model loader.
 
-Provider policy is in `deployments/<name>/provider.toml`. The signer and ordered
+Provider policy is in `deployments/<name>/config/provider.toml`. To update
+reporting for subsequent Attempts, atomically replace the file inside that
+directory, preserving its admitted permissions. Each active Attempt keeps its
+snapshot. Recreate the provider to apply startup settings. The signer and ordered
 interpreter TOMLs/sibling keys are mounted directly from the common host tree;
 ordinary deployment never copies keys. Credential rotation requires a newly
 issued API credential and actual provider recreation, followed by a signed

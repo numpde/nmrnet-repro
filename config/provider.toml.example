@@ -1,4 +1,4 @@
-# Copy to deployments/<name>/provider.toml. Credentials remain in the common
+# Copy to deployments/<name>/config/provider.toml. Credentials remain in the common
 # host directory and are mounted directly by that deployment's provider.yaml.
 
 [api]
@@ -7,7 +7,7 @@ profile = "dev-local"
 topology = "dev-local"
 provider_ref = "provider:nmrnet-fw-a"
 credential_file = "/srv/nmrnet/input/credential.json"
-ca_file = "/config/api-ca.crt"
+ca_file = "/run/config/api-ca.crt"
 exchange_seconds = 10
 retirement_seconds = 5
 
@@ -23,7 +23,7 @@ requests = 8
 seconds = 300
 exchange_seconds = 10
 retirement_seconds = 5
-ca_file = "/config/api-ca.crt"
+ca_file = "/run/config/api-ca.crt"
 
 [preparation]
 seed = 17

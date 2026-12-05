@@ -29,7 +29,6 @@ services:
       read_only: true
       volume: {nocopy: true}
     configs:
-    - {source: deployment_provider, target: /config/provider.toml}
     - {source: prediction_models, target: /input/prediction-models.json}
 volumes:
   provider-lifetime: {}

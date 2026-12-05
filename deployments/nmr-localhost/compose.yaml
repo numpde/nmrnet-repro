@@ -1,4 +1,3 @@
 name: nmrnet-72bbed8597e52316e53c
 configs:
-  deployment_provider: {file: deployments/nmr-localhost/provider.toml}
   prediction_models: {file: artifacts/prediction-models.json}

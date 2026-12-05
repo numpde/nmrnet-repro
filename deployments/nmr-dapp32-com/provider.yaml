@@ -3,6 +3,11 @@ services:
     group_add: ['1000']
     volumes:
     - type: bind
+      source: ./deployments/nmr-dapp32-com/config
+      target: /config
+      read_only: true
+      bind: {create_host_path: false}
+    - type: bind
       source: /home/ra/.local/share/nmr/credentials/nmr.dapp32.com/run/nmrnet-pa-a/credential.json
       target: /srv/nmrnet/input/credential.json
       read_only: true

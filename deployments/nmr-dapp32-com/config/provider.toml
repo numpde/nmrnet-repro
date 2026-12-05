@@ -1,4 +1,4 @@
-# Copy to deployments/<name>/provider.toml. Credentials remain in the common
+# Copy to deployments/<name>/config/provider.toml. Credentials remain in the common
 # host directory and are mounted directly by that deployment's provider.yaml.
 
 [logging]
