@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path("/workspace")
 REPOSITORY_ROOT = ROOT
-PYTHON_ROOTS = ("host", "tools", "make", "tests", "repository_checks")
+PYTHON_ROOTS = ("host", "tools", "make", "hub/bootstrap", "tests", "repository_checks")
 OPTIONAL_PYTHON_ROOTS = ("nmrnet_inference", "nmrnet_provider")
 
 SKIP_DIRS = {
@@ -41,7 +41,7 @@ def python_sources(*, production_only):
     """
 
     # silent-defaults: allow-contract -- The required production_only choice selects host and contained tools or all authored roots; future inference modules belong to both inventories; proof=repository_checks/quality/test_source_inventory.py::SourceInventoryUnitTests.test_python_source_selection_respects_explicit_scope
-    roots = ("host", "tools", "make/bootstrap") if production_only else PYTHON_ROOTS
+    roots = ("host", "tools", "hub/bootstrap") if production_only else PYTHON_ROOTS
 
     directories = [(ROOT / name) for name in (*roots, *OPTIONAL_PYTHON_ROOTS)]
     generated = generated_sdk_sources()
@@ -63,7 +63,7 @@ def generated_sdk_sources():
     General text and symlink inventories still inspect the complete subtree.
     Unlisted acquisition files remain authored inputs to semantic policies.
     """
-    snapshot = ROOT / "make/bootstrap/acquisition"
+    snapshot = ROOT / "hub/bootstrap"
     manifest = json.loads((snapshot / "acquisition-manifest.json").read_bytes())
     names = set(manifest["payload_files"]) | {"acquisition-manifest.json"}
     paths = ((snapshot / name) for name in names)

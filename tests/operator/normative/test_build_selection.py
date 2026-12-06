@@ -26,7 +26,4 @@ class BuildSelectionTests(unittest.TestCase):
 
                 self.assertTrue(dependencies)
 
-        self.assertIn(
-            "include $(REPOSITORY_ROOT)/make/bootstrap/acquisition/tools/provider.mk",
-            Path("Makefile").read_text()
-        )
+        self.assertIn("include $(REPOSITORY_ROOT)/hub/bootstrap/tools/hub.mk", Path("Makefile").read_text())

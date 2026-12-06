@@ -991,7 +991,7 @@ class PythonSilentDefaultsTest(unittest.TestCase):
 
         self.assertIn("tools/artifacts.py", scanned)
         self.assertIn("host/git_stream_sources.py", scanned)
-        self.assertNotIn("make/bootstrap/acquisition/acquisition_tool/source_update.py", scanned)
+        self.assertNotIn("hub/bootstrap/acquisition_tool/source_update.py", scanned)
         self.assertIn("repository_checks/test_conventions.py", scanned)
 
     def test_python_files_do_not_default_operator_inputs(self) -> None:

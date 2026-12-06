@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 [[ $# == 3 ]] || { printf '%s\n' 'Usage: baseline.sh ROOT ENDPOINT TARGET' >&2; exit 2; }
 root=$1 endpoint=$2 target=$3
-tools=$root/make/bootstrap/acquisition/tools
+tools=${HUB_RELEASE_ROOT:?Run through make}/tools
 case $target in
     baseline/prepare) action=prepare ;;
     baseline/run) action=run ;;
@@ -27,27 +27,27 @@ operation_begin "$root" "baseline-$action" worker-cpu baseline.json
 run=$operation_record_run
 operation_call --controller 'capture baseline inputs' untimed stdio \
     bash -c 'trap "" HUP INT TERM; exec "$@"' bash \
-    python3 -I -S -B "$tools/image_build.py" source "$root" "$run"
+    python3 -I -S -B "$HUB_RELEASE_ROOT/hub/image_build.py" source "$root" "$run"
 checkout=$run/inputs/repository
 operation_call 'render scientific image declaration' 30 stdio "${engine[@]}" compose \
     --project-directory "$checkout" --env-file /dev/null -f "$checkout/compose/images.yaml" \
     config --no-path-resolution --format json > "$run/inputs/test-profiles.json"
 operation_call 'select scientific image' 30 stdio python3 -I -S -B \
-    "$tools/image_build.py" test-selection "$root" "$run" worker-cpu "$endpoint"
+    "$HUB_RELEASE_ROOT/hub/image_build.py" test-selection "$root" "$run" worker-cpu "$endpoint"
 read -r image < "$run/inputs/test-image.id"
-operation_host_identity "$(dirname -- "$tools")" "$image" /usr/local/bin/python "$(id -u)" "$(id -g)"
+operation_host_identity "$run/inputs/hub" "$image" /usr/local/bin/python "$(id -u)" "$(id -g)"
 mkdir "$run/outputs"
 if [[ $action != prepare ]]; then
     operation_call 'capture intact reference preparation' 30 stdio python3 -I -S -B \
-        "$tools/image_build.py" snapshot "$root" "$run" baseline-prepare worker-cpu "$endpoint" \
+        "$HUB_RELEASE_ROOT/hub/image_build.py" snapshot "$root" "$run" baseline-prepare worker-cpu "$endpoint" \
         outputs/prepared prepared provenance.json \
         H/valid.lmdb H/valid_dbid.pkl H/dict.txt C/valid.lmdb C/valid_dbid.pkl C/dict.txt
 fi
-operation_call 'read captured scientific Gitlink' 30 stdio env PYTHONPATH="$(dirname -- "$tools")" python3 -P -S -B -c \
+operation_call 'read captured scientific Gitlink' 30 stdio env PYTHONPATH="$run/inputs/hub" python3 -P -S -B -c \
     'from pathlib import Path; import sys; from acquisition_tool.context import source_git; sys.stdout.buffer.write(source_git(Path(sys.argv[1]), "ls-tree", "HEAD", "--", "NMRNetplusplus"))' \
     "$checkout" > "$run/inputs/upstream.txt"
 if [[ $action != prepare ]]; then
-    operation_call 'admit built scientific Gitlink' 30 stdio env PYTHONPATH="$(dirname -- "$tools")" python3 -P -S -B -c \
+    operation_call 'admit built scientific Gitlink' 30 stdio env PYTHONPATH="$run/inputs/hub" python3 -P -S -B -c \
         'import json,sys; from pathlib import Path; from acquisition_tool.context import source_git; selected=json.loads(Path(sys.argv[2]).read_text()); sys.stdout.buffer.write(source_git(Path(sys.argv[1]), "ls-tree", selected["revision"], "--", "NMRNetplusplus"))' \
         "$root" "$run/inputs/test-image.source.json" > "$run/inputs/built-upstream.txt"
     cmp -s "$run/inputs/upstream.txt" "$run/inputs/built-upstream.txt" || { printf '%s\n' 'Cannot run baseline: build the current scientific Gitlink first.' >&2; exit 2; }
@@ -65,7 +65,10 @@ grants=(--pull never --network none --init --read-only --user "$operation_host_u
     --mount "type=bind,src=$checkout/artifacts,dst=/input,readonly"
     --mount "type=bind,src=$checkout/requirements/inference.wheelhouse.lock,dst=/input/inference.wheelhouse.lock,readonly"
     --mount "type=bind,src=$checkout/requirements/unicore-source.json,dst=/input/unicore-source.json,readonly"
-    --mount "type=bind,src=$(dirname -- "$tools"),dst=/bootstrap,readonly"
+    --mount "type=bind,src=$run/inputs/hub/acquisition_tool,dst=/bootstrap/acquisition_tool,readonly"
+    --mount "type=bind,src=$run/inputs/hub/hub/image_build.py,dst=/bootstrap/hub/image_build.py,readonly"
+    --mount "type=bind,src=$run/inputs/hub/tools/inference_native.sh,dst=/bootstrap/tools/inference_native.sh,readonly"
+    --mount "type=bind,src=$run/inputs/hub/tools/container_operation.sh,dst=/bootstrap/tools/container_operation.sh,readonly"
     --mount "type=bind,src=$run/outputs,dst=/outputs")
 identity=(--image-id "$image" --repository-revision "$operation_source_revision")
 for source in tools/artifacts.py tools/baseline_prepare.py; do identity+=(--tool-source "$source" "/workspace/$source"); done

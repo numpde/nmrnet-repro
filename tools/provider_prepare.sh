@@ -4,7 +4,7 @@
 set -euo pipefail
 [[ $# == 4 ]] || { printf '%s\n' 'Usage: provider_prepare.sh ROOT ENDPOINT POOL ROUTE' >&2; exit 2; }
 root=$1 endpoint=$2 pool=$3 route=$4
-source "$root/make/bootstrap/acquisition/tools/inference_native.sh"
+source "${HUB_RELEASE_ROOT:?Run through make}/tools/inference_native.sh"
 prepare_models() {
     local archive=$1 directory=$root/data/prepared/${1%.zip}
     if [[ -e $directory || -L $directory ]]; then

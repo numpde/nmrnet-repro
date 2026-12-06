@@ -124,10 +124,7 @@ class RepositoryConventionTests(unittest.TestCase):
             if name not in ("test", "help", "build", "up", "down", "config", "status", "logs"):
                 self.assertRegex(name, r"^[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)+$")
 
-        self.assertIn(
-            "include $(REPOSITORY_ROOT)/make/bootstrap/acquisition/tools/provider.mk",
-            (ROOT / "Makefile").read_text()
-        )
+        self.assertIn("include $(REPOSITORY_ROOT)/hub/bootstrap/tools/hub.mk", (ROOT / "Makefile").read_text())
 
 
 class ConventionDetectionTests(unittest.TestCase):

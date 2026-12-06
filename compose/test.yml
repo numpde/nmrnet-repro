@@ -10,14 +10,22 @@ x-tests: &tests
   mem_limit: 4g
   pids_limit: 128
   tmpfs: ["/tmp:rw,nosuid,nodev,exec,size=2g"]
-  volumes: ["${TEST_CHECKOUT:?}:/workspace:ro"]
+  volumes:
+    - "${TEST_CHECKOUT:?}:/workspace:ro"
+    - "${TEST_HUB:?}/acquisition_tool:/bootstrap/acquisition_tool:ro"
+    - "${TEST_HUB:?}/hub:/bootstrap/hub:ro"
+    - "${TEST_HUB:?}/type_requirements.py:/bootstrap/type_requirements.py:ro"
+    - "${TEST_HUB:?}/tools/inference_native.sh:/bootstrap/tools/inference_native.sh:ro"
+    - "${TEST_HUB:?}/tools/container_operation.sh:/bootstrap/tools/container_operation.sh:ro"
   working_dir: /workspace
   environment:
     NMRNET_IN_CONTAINER: '1'
     PROVIDER_CORE_IN_CONTAINER: '1'
     NMR_PROVIDER_TOOLS_IN_CONTAINER: '1'
     PYTHONDONTWRITEBYTECODE: '1'
-    PYTHONPATH: /workspace:/workspace/make/bootstrap/acquisition
+    PYTHONPATH: /workspace:/bootstrap
+    TEST_HUB: /bootstrap
+    HUB_RELEASE_ROOT: /bootstrap
   entrypoint: [python]
 x-test-suites: &test-suites
   unit:
@@ -39,12 +47,18 @@ x-test-suites: &test-suites
     <<: *tests
     volumes:
       - "${TEST_CHECKOUT:?}:/workspace:ro"
+      - "${TEST_HUB:?}/acquisition_tool:/bootstrap/acquisition_tool:ro"
+      - "${TEST_HUB:?}/hub:/bootstrap/hub:ro"
+      - "${TEST_HUB:?}/type_requirements.py:/bootstrap/type_requirements.py:ro"
       - "${REPRO_WHEELHOUSE:?Supply WHEELHOUSE for captured SDK protocol witnesses}:/wheelhouse:ro"
     command: [-B, /workspace/tools/provider_consumer_tests.py, run, --release, /workspace/requirements/provider-core-release.json, --pool, /wheelhouse, --pattern, "${TEST_PATTERN:?}", --workers, "${TEST_WORKERS:?}"]
   rdkit-runtime:
     <<: *tests
     volumes:
       - "${TEST_CHECKOUT:?}:/workspace:ro"
+      - "${TEST_HUB:?}/acquisition_tool:/bootstrap/acquisition_tool:ro"
+      - "${TEST_HUB:?}/hub:/bootstrap/hub:ro"
+      - "${TEST_HUB:?}/type_requirements.py:/bootstrap/type_requirements.py:ro"
       - "${REPRO_WHEELHOUSE:?Supply WHEELHOUSE for captured SDK protocol witnesses}:/wheelhouse:ro"
     command: [-B, /workspace/tools/rdkit_runtime_tests.py, --release, /workspace/requirements/provider-core-release.json, --pool, /wheelhouse, --pattern, "${TEST_PATTERN:?}", --workers, "${TEST_WORKERS:?}"]
   imports:

@@ -9,9 +9,6 @@
 
 from __future__ import annotations
 
-from acquisition_tool.adapters.public_release import fetch_sized_artifact
-from acquisition_tool.context import publish_directory
-
 from acquisition_tool.installer.tools.container_guard import require_container
 
 require_container()
@@ -167,6 +164,8 @@ def fsync_directory(path: Path) -> None:
 def download(declaration: dict, directory: Path, *, opener=None) -> None:
     """Acquire the Zenodo archive using its declared publisher size and MD5."""
 
+    from acquisition_tool.adapters.public_release import fetch_sized_artifact
+
     fetch_sized_artifact(
         directory,
         url=declaration["url"],
@@ -312,6 +311,8 @@ def inspect_archive(path: Path, declaration: dict) -> list:
 
 def extract(path: Path, declaration: dict, selection: dict, output: Path) -> None:
     """Extract exact regular members offline, publishing one complete provenance set."""
+
+    from acquisition_tool.context import publish_directory
 
     if output.exists() or output.is_symlink():
         raise FileExistsError(f"Cannot prepare artifacts: output {str(output)!r} already exists")

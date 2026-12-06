@@ -2,7 +2,7 @@
 set -euo pipefail
 
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-source "$root/make/bootstrap/acquisition/tools/deployment.sh"
+source "${HUB_RELEASE_ROOT:?Run through make}/tools/deployment.sh"
 
 deployment_compose_argv() {
     deployment_plan python3 -B -m make.deployment compose-argv "$1" "$2" "$3"
@@ -14,7 +14,7 @@ deployment_admit() {
 
     # The existing image owner selects one successful build for this exact
     # engine/profile before any live container inventory is observed.
-    deployment_plan python3 -I -S -B "$root/make/bootstrap/acquisition/tools/image_build.py" \
+    deployment_plan python3 -I -S -B "${HUB_RELEASE_ROOT:?Run through make}/hub/image_build.py" \
         selected-image "$root" provider "$endpoint" > "$run/inputs/provider-selected.id"
     deployment_plan python3 -B -m make.deployment image-refs "$rendered" \
         "$run/inputs/image-refs.argv"

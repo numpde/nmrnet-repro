@@ -6,6 +6,8 @@ x-build-targets: &build-targets
       dockerfile: containers/provider/Dockerfile
       network: none
       platforms: [linux/amd64]
+      additional_contexts:
+        hub: "${HUB_RELEASE_ROOT:?Run through make}"
     x-package:
       project: ../requirements/provider.pyproject.toml
       lock: ../requirements/provider.wheelhouse.lock
@@ -19,6 +21,8 @@ x-build-targets: &build-targets
       dockerfile: containers/geometry/Dockerfile
       network: none
       platforms: [linux/amd64]
+      additional_contexts:
+        hub: "${HUB_RELEASE_ROOT:?Run through make}"
     x-package:
       project: ../requirements/preparation.pyproject.toml
       lock: ../requirements/preparation.wheelhouse.lock
@@ -33,6 +37,7 @@ x-build-targets: &build-targets
       network: none
       platforms: [linux/amd64]
       additional_contexts:
+        hub: "${HUB_RELEASE_ROOT:?Run through make}"
         upstream: ./NMRNetplusplus
     x-package:
       project: ../requirements/inference.pyproject.toml
@@ -52,6 +57,8 @@ x-build-targets: &build-targets
       dockerfile: containers/checker/Dockerfile
       network: none
       platforms: [linux/amd64]
+      additional_contexts:
+        hub: "${HUB_RELEASE_ROOT:?Run through make}"
     x-package:
       project: ../requirements/checker.pyproject.toml
       lock: ../requirements/checker.wheelhouse.lock

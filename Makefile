@@ -1,9 +1,9 @@
 override REPOSITORY_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 override .DEFAULT_GOAL := help
-include $(REPOSITORY_ROOT)/make/bootstrap/acquisition/tools/provider.mk
+include $(REPOSITORY_ROOT)/hub/bootstrap/tools/hub.mk
 
 # Scientific choices are literal command-line inputs. Shared inputs and their
-# discovery remain owned by provider.mk; these values do not select an engine.
+# discovery remain owned by hub.mk; these values do not select an engine.
 override export NMRNET_ARCHIVE_INPUT := $(if $(filter command line,$(origin ARCHIVE)),$(value ARCHIVE))
 override export NMRNET_RUN_ID_INPUT := $(if $(filter command line,$(origin RUN_ID)),$(value RUN_ID))
 override export NMRNET_LABEL_ATOL_INPUT := $(if $(filter command line,$(origin LABEL_ATOL)),$(value LABEL_ATOL))
@@ -14,7 +14,7 @@ unexport ARCHIVE RUN_ID LABEL_ATOL ATOL RTOL RESUME_STAGE
 
 .PHONY: help
 help: ## List common operations and scientific preparation/qualification recipes.
-	@awk -F ':.*## ' '/^[a-z][a-z0-9_./-]*:.*## / { printf "  make %-30s %s\n", $$1, $$2 }' "$(provider_tools)/provider.mk" "$(REPOSITORY_ROOT)/Makefile"
+	@awk -F ':.*## ' '/^[a-z][a-z0-9_./-]*:.*## / { printf "  make %-30s %s\n", $$1, $$2 }' "$(hub_bootstrap)/tools/hub.mk" "$(REPOSITORY_ROOT)/Makefile"
 
 .PHONY: weights/download weights/check weights/inspect weights/extract
 weights/download: ## Acquire the declared ARCHIVE through the selected WLAN, preserving resumable bytes.
@@ -55,17 +55,6 @@ packages/unicore/prepare packages/unicore/prepare/offline:
 provider/prepare: ## Run the fixed package/image/scientific-asset preparation sequence.
 	@$(provider_inputs); pool=$$(choose WHEELHOUSE); route=$$(choose_network_interface "$$NETWORK_INTERFACE_INPUT" "$$NETWORK_INTERFACE_INPUT_ORIGIN"); \
 	exec bash "$(REPOSITORY_ROOT)/tools/provider_prepare.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$pool" "$$route"
-
-.PHONY: provider-tools/verify-checked-in-source-hashes provider-tools/update-checked-in-source-from-pinned-release provider-tools/import-checked-in-source
-provider-tools/verify-checked-in-source-hashes:
-	python3 -I -S -B make/bootstrap/acquisition/acquisition_tool/source_update.py verify --source-dir make/bootstrap/acquisition
-provider-tools/update-checked-in-source-from-pinned-release:
-	bash make/bootstrap/acquisition/acquisition_tool/maintain_source.sh update --source-dir make/bootstrap/acquisition --pin-file make/bootstrap/release.json
-override export NMRNET_SOURCE_ARCHIVE_INPUT := $(if $(filter command line,$(origin INPUT_RELEASE_ARCHIVE)),$(value INPUT_RELEASE_ARCHIVE))
-unexport INPUT_RELEASE_ARCHIVE
-provider-tools/import-checked-in-source:
-	@test -n "$${NMRNET_SOURCE_ARCHIVE_INPUT}" || { printf '%s\n' 'Set INPUT_RELEASE_ARCHIVE=<archive path> on the Make command line.' >&2; exit 2; }
-	python3 -I -S -B make/bootstrap/acquisition/acquisition_tool/source_update.py import --source-dir make/bootstrap/acquisition --pin-file make/bootstrap/release.json --archive "$${NMRNET_SOURCE_ARCHIVE_INPUT}"
 
 .PHONY: test/support/acquire
 test/support/acquire: ## Acquire the installed SDK's exact source fakes for consumer protocol tests.

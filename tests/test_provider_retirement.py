@@ -56,7 +56,7 @@ class WorkerRetirementTests(unittest.TestCase):
             [
                 "bash",
                 "-euc",
-                "source make/bootstrap/acquisition/tools/inference_native.sh; source tools/worker_retirement.sh; "
+                "source /bootstrap/tools/inference_native.sh; source tools/worker_retirement.sh; "
                 "export OWNER_PID=$BASHPID; "
                 "inference_retirement_confirmed=$1; "
                 'if worker_container_retire "$2" "$3" bash "$4"; then status=0; else status=$?; fi; '

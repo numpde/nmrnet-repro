@@ -15,6 +15,7 @@ from contextlib import contextmanager, redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
+from acquisition_tool import context
 from tools import artifacts
 
 
@@ -398,7 +399,7 @@ class ArtifactTests(unittest.TestCase):
 
     def test_interrupted_publication_has_no_complete_output(self):
         with (
-            patch.object(artifacts, "publish_directory", side_effect=OSError("interrupted")),
+            patch.object(context, "publish_directory", side_effect=OSError("interrupted")),
             self.assertRaises(OSError),
         ):
             artifacts.extract(self.archive, self.declaration, self.selection, self.output)
@@ -425,7 +426,7 @@ class ArtifactTests(unittest.TestCase):
         self.output.mkdir()
 
         with self.assertRaises(FileExistsError):
-            artifacts.publish_directory(staged, self.output)
+            context.publish_directory(staged, self.output)
 
         self.assertEqual([], list(self.output.iterdir()))
         self.assertEqual(b"verified", (staged / "ready").read_bytes())
@@ -436,7 +437,7 @@ class ArtifactTests(unittest.TestCase):
         self.assertEqual({"model/weights.pt": 10, "other": 5}, {entry["name"]: entry["size"] for entry in entries})
 
     def test_download_delegates_the_exact_scientific_archive_authority(self):
-        with patch.object(artifacts, "fetch_sized_artifact") as transfer:
+        with patch("acquisition_tool.adapters.public_release.fetch_sized_artifact") as transfer:
             artifacts.download(self.declaration, self.root)
 
         transfer.assert_called_once_with(

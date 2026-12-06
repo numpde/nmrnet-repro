@@ -98,13 +98,13 @@ class SharedScannerTest(unittest.TestCase):
     def test_repo_files_excludes_only_issuer_listed_sdk_sources(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            snapshot = root / "make/bootstrap/acquisition"
+            snapshot = root / "hub/bootstrap"
             snapshot.mkdir(parents=True)
             generated = snapshot / "generated.py"
             generated.write_text('value = config.get("mode", "generated")\n')
             unlisted = snapshot / "unlisted.py"
             unlisted.write_text('value = config.get("mode", "unreviewed")\n')
-            manifest = root / "make/bootstrap/acquisition/acquisition-manifest.json"
+            manifest = root / "hub/bootstrap/acquisition-manifest.json"
             manifest.write_text(
                 json.dumps(
                     {
@@ -116,10 +116,10 @@ class SharedScannerTest(unittest.TestCase):
                 )
             )
             with patch(__name__ + ".ROOT", root), patch.object(sources, "ROOT", root):
-                scanned = repo_files(("host/**/*.py",))
+                scanned = repo_files(("hub/bootstrap/**/*.py",))
                 self.assertEqual([unlisted], scanned)
                 self.assertEqual(
-                    ["make/bootstrap/acquisition/unlisted.py:1: default: config.get"],
+                    ["hub/bootstrap/unlisted.py:1: default: config.get"],
                     line_findings(scanned, re.compile(r"config\.get"), "default"),
                 )
 

@@ -7,17 +7,16 @@ require_container()
 import contextlib
 import importlib.util
 import io
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from repository_checks.quality.sources import ROOT
-
 spec = importlib.util.spec_from_file_location(
     "acquisition_dns",
-    ROOT / "make/bootstrap/acquisition/acquisition_tool/dns.py"
+    Path(os.environ["TEST_HUB"]) / "acquisition_tool/dns.py"
 )
 
 dns = importlib.util.module_from_spec(spec)

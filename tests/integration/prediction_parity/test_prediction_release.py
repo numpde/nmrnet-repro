@@ -217,17 +217,23 @@ class ReleasedPredictionTests(unittest.TestCase):
             "tests/integration/prediction_parity/test_prediction_model.py",
             "tests/integration/prediction_parity/test_prediction_release.py",
             "tools/baseline.sh",
-            "make/bootstrap/acquisition/tools/inference_native.sh",
-            "make/bootstrap/acquisition/tools/container_operation.sh",
-            "make/bootstrap/acquisition/tools/image_build.py",
+            "hub/tools/inference_native.sh",
+            "hub/tools/container_operation.sh",
+            "hub/image_build.py",
         )
 
         execution = baseline_prepare.execution_identity(
             image_id=os.environ["NMRNET_QUALIFICATION_IMAGE_ID"],
             repository_revision=os.environ["NMRNET_QUALIFICATION_REPOSITORY_REVISION"],
             tool_sources=[
-                (name, Path("/workspace") / name)
-                for name in sources
+                *(
+                    (name, Path("/workspace") / name)
+                    for name in sources
+                    if not name.startswith("hub/")
+                ),
+                ("hub/tools/inference_native.sh", Path("/bootstrap/tools/inference_native.sh")),
+                ("hub/tools/container_operation.sh", Path("/bootstrap/tools/container_operation.sh")),
+                ("hub/image_build.py", Path("/bootstrap/hub/image_build.py")),
             ],
         )
 
@@ -395,17 +401,23 @@ class ReleasedPredictionTests(unittest.TestCase):
             "tests/integration/prediction_parity/test_prediction_model.py",
             "tests/integration/prediction_parity/test_prediction_release.py",
             "tools/baseline.sh",
-            "make/bootstrap/acquisition/tools/inference_native.sh",
-            "make/bootstrap/acquisition/tools/container_operation.sh",
-            "make/bootstrap/acquisition/tools/image_build.py",
+            "hub/tools/inference_native.sh",
+            "hub/tools/container_operation.sh",
+            "hub/image_build.py",
         )
 
         execution = baseline_prepare.execution_identity(
             image_id=os.environ["NMRNET_QUALIFICATION_IMAGE_ID"],
             repository_revision=os.environ["NMRNET_QUALIFICATION_REPOSITORY_REVISION"],
             tool_sources=[
-                (name, Path("/workspace") / name)
-                for name in sources
+                *(
+                    (name, Path("/workspace") / name)
+                    for name in sources
+                    if not name.startswith("hub/")
+                ),
+                ("hub/tools/inference_native.sh", Path("/bootstrap/tools/inference_native.sh")),
+                ("hub/tools/container_operation.sh", Path("/bootstrap/tools/container_operation.sh")),
+                ("hub/image_build.py", Path("/bootstrap/hub/image_build.py")),
             ],
         )
 

@@ -5,7 +5,7 @@ set -euo pipefail
 umask 077
 [[ $# == 5 ]] || { printf '%s\n' 'Usage: artifacts.sh ROOT ENDPOINT ACTION ROUTE ARCHIVE' >&2; exit 2; }
 root=$1 endpoint=$2 action=$3 route=$4 archive=$5
-tools=$root/make/bootstrap/acquisition/tools
+tools=${HUB_RELEASE_ROOT:?Run through make}/tools
 case $action in download|check|inspect|extract) ;; *) exit 2 ;; esac
 [[ $archive =~ ^[A-Za-z0-9_.-]+\.zip$ ]] || { printf '%s\n' 'Supply the exact declared ARCHIVE filename.' >&2; exit 2; }
 if [[ $action == extract && ( -e $root/data/prepared/${archive%.zip} || -L $root/data/prepared/${archive%.zip} ) ]]; then
@@ -16,7 +16,7 @@ source "$tools/container_operation.sh"
 operation_begin "$root" "archive-$action" "$archive" artifacts.json
 run=$operation_record_run
 operation_call --controller 'capture scientific archive declarations' untimed stdio \
-    bash -c 'trap "" HUP INT TERM; exec "$@"' bash python3 -I -S -B "$tools/image_build.py" source "$root" "$run"
+    bash -c 'trap "" HUP INT TERM; exec "$@"' bash python3 -I -S -B "$HUB_RELEASE_ROOT/hub/image_build.py" source "$root" "$run"
 checkout=$run/inputs/repository
 operation_call 'render archive interpreter declaration' 30 stdio "${engine[@]}" compose --project-directory "$checkout" \
     --env-file /dev/null -f "$checkout/compose/images.yaml" config --no-path-resolution --format json > "$run/inputs/profiles.json"
@@ -24,13 +24,13 @@ operation_call 'read archive interpreter' 30 stdio python3 -I -S -B -c \
     'import json,sys; print(json.load(open(sys.argv[1]))["services"]["worker-cpu"]["x-package"]["base"])' \
     "$run/inputs/profiles.json" > "$run/inputs/base.txt"
 read -r base < "$run/inputs/base.txt"
-operation_call 'select acquired archive interpreter' 30 stdio python3 -I -S -B "$tools/image_build.py" \
+operation_call 'select acquired archive interpreter' 30 stdio python3 -I -S -B "$HUB_RELEASE_ROOT/hub/image_build.py" \
     acquired-image "$root" "$endpoint" "$base" > "$run/inputs/image.id"
 read -r image < "$run/inputs/image.id"
-operation_host_identity "$(dirname -- "$tools")" "$image" /usr/local/bin/python "$(id -u)" "$(id -g)"
+operation_host_identity "$run/inputs/hub" "$image" /usr/local/bin/python "$(id -u)" "$(id -g)"
 mkdir "$run/outputs" "$run/outputs/download"
 if [[ $action == download && -n ${NMRNET_RESUME_STAGE_INPUT:-} ]]; then
-    operation_call 'retain explicit retired archive partial' 30 stdio python3 -I -S -B "$tools/image_build.py" snapshot-run \
+    operation_call 'retain explicit retired archive partial' 30 stdio python3 -I -S -B "$HUB_RELEASE_ROOT/hub/image_build.py" snapshot-run \
         "$root" "$run" "$NMRNET_RESUME_STAGE_INPUT" archive-download "$archive" "$endpoint" logs/acquisition.retired \
         outputs/download partial --all-files
     rmdir "$run/outputs/download"
@@ -40,7 +40,7 @@ grants=(--read-only --cap-drop ALL --security-opt no-new-privileges --cpus 2 --m
     --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m --env PYTHONDONTWRITEBYTECODE=1
     --env NMR_PROVIDER_TOOLS_IN_CONTAINER=1 --env PYTHONPATH=/workspace:/bootstrap --workdir /workspace
     --mount "type=bind,src=$checkout,dst=/workspace,readonly"
-    --mount "type=bind,src=$(dirname -- "$tools"),dst=/bootstrap,readonly"
+    --mount "type=bind,src=$run/inputs/hub/acquisition_tool,dst=/bootstrap/acquisition_tool,readonly"
     --mount "type=bind,src=$run/outputs,dst=/output" --entrypoint python)
 application=(-B -m tools.artifacts "$action" --declaration /workspace/artifacts/release.json --name "$archive")
 if [[ $action == download ]]; then

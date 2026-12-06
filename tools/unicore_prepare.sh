@@ -5,14 +5,14 @@ set -euo pipefail
 umask 077
 [[ $# == 4 ]] || { printf '%s\n' 'Usage: unicore_prepare.sh ROOT ENDPOINT POOL ROUTE' >&2; exit 2; }
 root=$1 endpoint=$2 pool=$3 route=$4
-tools=$root/make/bootstrap/acquisition/tools
+tools=${HUB_RELEASE_ROOT:?Run through make}/tools
 export NMR_SELECTED_DOCKER_ENDPOINT=$endpoint
 source "$tools/container_operation.sh"
 source "$tools/image_build.sh"
 operation_begin --exclusive "$root" unicore-prepare unicore result.json
 run=$operation_record_run
 operation_call --controller 'capture scientific source recipe' untimed stdio \
-    bash -c 'trap "" HUP INT TERM; exec "$@"' bash python3 -I -S -B "$tools/image_build.py" source "$root" "$run"
+    bash -c 'trap "" HUP INT TERM; exec "$@"' bash python3 -I -S -B "$HUB_RELEASE_ROOT/hub/image_build.py" source "$root" "$run"
 checkout=$run/inputs/repository
 operation_call 'render backend interpreter declaration' 30 stdio "${engine[@]}" compose --project-directory "$checkout" \
     --env-file /dev/null -f "$checkout/compose/images.yaml" config --no-path-resolution --format json > "$run/inputs/profiles.json"
@@ -30,7 +30,7 @@ grants=(--read-only --cap-drop ALL --security-opt no-new-privileges --cpus 2 --m
     --tmpfs /tmp:rw,nosuid,nodev,exec,size=2g --env PYTHONDONTWRITEBYTECODE=1
     --env NMR_PROVIDER_TOOLS_IN_CONTAINER=1 --env PYTHONPATH=/workspace:/bootstrap --workdir /workspace
     --mount "type=bind,src=$checkout,dst=/workspace,readonly"
-    --mount "type=bind,src=$(dirname -- "$tools"),dst=/bootstrap,readonly" --entrypoint python)
+    --mount "type=bind,src=$run/inputs/hub/acquisition_tool,dst=/bootstrap/acquisition_tool,readonly" --entrypoint python)
 if [[ $route != none ]]; then
     operation_call --controller --acquisition-receipt "$run/logs/acquisition.retired" \
         'acquire pinned Uni-Core source' untimed stdio bash "$tools/acquire.sh" "$endpoint" "$image" "$route" \

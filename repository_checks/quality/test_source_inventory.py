@@ -128,8 +128,8 @@ class SourceInventoryUnitTests(unittest.TestCase):
 
             for name in (
                 "host/bootstrap.py",
-                "make/bootstrap/acquisition/generated.py",
-                "make/bootstrap/acquisition/unlisted.py",
+                "hub/bootstrap/generated.py",
+                "hub/bootstrap/unlisted.py",
                 "host/bootstrap/other.py",
                 "tools/z.py",
                 "tools/nested/a.py",
@@ -145,7 +145,7 @@ class SourceInventoryUnitTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("pass\n")
 
-            manifest = root / "make/bootstrap/acquisition/acquisition-manifest.json"
+            manifest = root / "hub/bootstrap/acquisition-manifest.json"
 
             manifest.write_text(
                 json.dumps(
@@ -163,7 +163,7 @@ class SourceInventoryUnitTests(unittest.TestCase):
                     [
                         root / "host/bootstrap/other.py",
                         root / "host/bootstrap.py",
-                        root / "make/bootstrap/acquisition/unlisted.py",
+                        root / "hub/bootstrap/unlisted.py",
                         root / "nmrnet_inference/nested/future.py",
                         root / "nmrnet_provider/nested/future.py",
                         root / "tools/nested/a.py",
@@ -176,7 +176,7 @@ class SourceInventoryUnitTests(unittest.TestCase):
                     [
                         root / "host/bootstrap/other.py",
                         root / "host/bootstrap.py",
-                        root / "make/bootstrap/acquisition/unlisted.py",
+                        root / "hub/bootstrap/unlisted.py",
                         root / "nmrnet_inference/nested/future.py",
                         root / "nmrnet_provider/nested/future.py",
                         root / "repository_checks/check.py",
@@ -193,7 +193,7 @@ class SourceInventoryUnitTests(unittest.TestCase):
     def test_generated_classification_keeps_text_and_symlink_visibility(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            snapshot = root / "make/bootstrap/acquisition"
+            snapshot = root / "hub/bootstrap"
 
             snapshot.mkdir(parents=True)
             generated = snapshot / "generated.py"
@@ -205,7 +205,7 @@ class SourceInventoryUnitTests(unittest.TestCase):
             link = snapshot / "linked.py"
 
             link.symlink_to(generated)
-            manifest = root / "make/bootstrap/acquisition/acquisition-manifest.json"
+            manifest = root / "hub/bootstrap/acquisition-manifest.json"
 
             manifest.write_text(
                 json.dumps(

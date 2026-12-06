@@ -10,10 +10,3 @@
 !requirements/
 !requirements/*.json
 !requirements/*.wheelhouse.lock
-!make/
-!make/bootstrap/
-!make/bootstrap/acquisition/
-!make/bootstrap/acquisition/acquisition_tool/
-!make/bootstrap/acquisition/acquisition_tool/installer/
-!make/bootstrap/acquisition/acquisition_tool/installer/tools/
-!make/bootstrap/acquisition/acquisition_tool/installer/tools/container_guard.py

@@ -40,8 +40,9 @@ common front doors; it contains no second build-profile registry.
 Builds, tests, preparation and deployment retain captured inputs, logs and results
 under dated `tmp/` operations. Common capture, selection, leases, worker joins,
 publication and retirement have no local controller copies. Source distribution
-is authenticated by `make/bootstrap/release.json`; runtime SDK identity remains
-separate. `make tmp/clean` and `make images/retire` preserve current borrowers and
+is authenticated by `hub/release.json`; runtime SDK identity remains
+separate. Run `make hub/setup` to install the pinned host release and
+`make hub/verify` to verify it. `make tmp/clean` and `make images/retire` preserve current borrowers and
 unfinished work. Scientific payloads remain durable under `data/`.
 
 ### Named deployment workflow

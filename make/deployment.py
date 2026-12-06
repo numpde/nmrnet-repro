@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 
-from make.bootstrap.acquisition.tools.deployment import service_probe, write_argv
+from hub.deployment import service_probe, write_argv
 
 
 ROLES = ("provider", "prediction", "reader", "smiles")

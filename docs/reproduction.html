@@ -5,7 +5,7 @@
 <p>The shared host owner captures inputs, selects immutable images, runs and retires workers, and retains ordinary results under dated <code>tmp/</code> records. Net owns scientific source, model selection, numerical comparisons and their receipts. This source cutover requires ordinary Tool/SDK distribution adoption, complete lock issuance and installed scientific qualification before deployment; it does not establish those execution results.</p>
 <h2 id="prerequisites">Prerequisites</h2>
 <p>Use Linux x86-64, Bash, Make, Git and local Docker with BuildKit named contexts. Initialize the pinned source with <code>git submodule update --init --recursive</code>. Run <code>make help</code> for current commands. Select <code>DOCKER_CONTEXT</code> on the Make command line, or choose a local Unix-socket context at the terminal. No ambient context, wheel pool or acquisition route selects an operation.</p>
-<p>The source pin in <code>make/bootstrap/release.json</code> authenticates the shared distribution. Acquire it normally through the source updater. Cold OCI acquisition uses the selected WLAN and imports the declared content into the selected Docker store:</p>
+<p>The three-field pin in <code>hub/release.json</code> authenticates the shared host release. Install it with <code>make hub/setup</code> and verify it with <code>make hub/verify</code>. Cold OCI acquisition uses the selected WLAN and imports the declared content into the selected Docker store:</p>
 <pre><code>make images/acquire DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
 make packages/tool PROFILE=checker WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
 </code></pre>

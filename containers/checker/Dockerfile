@@ -1,7 +1,7 @@
 # The shared builder supplies the single checked complete environment.
 FROM environment
 ENV NMRNET_IN_CONTAINER=1 PROVIDER_CORE_IN_CONTAINER=1 NMR_PROVIDER_TOOLS_IN_CONTAINER=1 PYTHONDONTWRITEBYTECODE=1
-COPY make/bootstrap/acquisition/acquisition_tool/installer/tools/container_guard.py /usr/local/lib/python3.14/site-packages/acquisition_tool/installer/tools/container_guard.py
+COPY --from=hub /acquisition_tool/installer/tools/container_guard.py /usr/local/lib/python3.14/site-packages/acquisition_tool/installer/tools/container_guard.py
 COPY nmrnet_provider/ /usr/local/lib/python3.14/site-packages/nmrnet_provider/
 COPY nmrnet_inference/ /usr/local/lib/python3.14/site-packages/nmrnet_inference/
 COPY tools/ /usr/local/lib/python3.14/site-packages/tools/
