@@ -9,7 +9,7 @@ x-tests: &tests
   cpus: 2
   mem_limit: 4g
   pids_limit: 128
-  tmpfs: [/tmp:rw,nosuid,nodev,exec,size=2g]
+  tmpfs: ["/tmp:rw,nosuid,nodev,exec,size=2g"]
   volumes: ["${TEST_CHECKOUT:?}:/workspace:ro"]
   working_dir: /workspace
   environment:
@@ -54,7 +54,7 @@ x-test-suites: &test-suites
     <<: *tests
     mem_limit: 512m
     pids_limit: 64
-    tmpfs: [/tmp:rw,nosuid,nodev,noexec,size=64m, /output:rw,nosuid,nodev,noexec,size=1m]
+    tmpfs: ["/tmp:rw,nosuid,nodev,noexec,size=64m", "/output:rw,nosuid,nodev,noexec,size=1m"]
     command: [-B, /workspace/tools/probe.py, "${TEST_UID:?}", "${TEST_GID:?}"]
 
 # Normalize runtime grants from the same suites while retaining their metadata.
