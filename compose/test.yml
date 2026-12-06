@@ -19,7 +19,7 @@ x-tests: &tests
     PYTHONDONTWRITEBYTECODE: '1'
     PYTHONPATH: /workspace:/workspace/make/bootstrap/acquisition
   entrypoint: [python]
-services:
+x-test-suites: &test-suites
   unit:
     <<: *tests
     command: [-B, /shared-test-suite.py, tests, --top-level, ., --pattern, "${TEST_PATTERN:?}", --workers, "${TEST_WORKERS:?}"]
@@ -56,3 +56,6 @@ services:
     pids_limit: 64
     tmpfs: [/tmp:rw,nosuid,nodev,noexec,size=64m, /output:rw,nosuid,nodev,noexec,size=1m]
     command: [-B, /workspace/tools/probe.py, "${TEST_UID:?}", "${TEST_GID:?}"]
+
+# Normalize runtime grants from the same suites while retaining their metadata.
+services: *test-suites
