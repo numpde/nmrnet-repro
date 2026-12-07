@@ -63,6 +63,8 @@ def build(pool: Path, declaration: Path, project: Path, output: Path, image: str
     output.mkdir()
 
     with source_tree(pool, declaration) as source_root:
+        # The wheel ZIP epoch and fixed hash seed keep independent host builds
+        # on the same artifact pin instead of encoding build time or hash order.
         subprocess.run(
             [
                 sys.executable,
@@ -79,6 +81,7 @@ def build(pool: Path, declaration: Path, project: Path, output: Path, image: str
                 str(source_root),
             ],
             check=True,
+            env=os.environ | {"SOURCE_DATE_EPOCH": "315532800", "PYTHONHASHSEED": "0"},
         )
 
     wheels = list(output.glob("*.whl"))

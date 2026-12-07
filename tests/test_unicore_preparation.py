@@ -90,6 +90,8 @@ class PreparationTests(unittest.TestCase):
 
         def backend(command, **options):
             commands.append(command)
+            self.assertEqual("315532800", options["env"]["SOURCE_DATE_EPOCH"])
+            self.assertEqual("0", options["env"]["PYTHONHASHSEED"])
             wheel = output / "unicore-0.0.1-py3-none-any.whl"
 
             with zipfile.ZipFile(wheel, "w") as archive:

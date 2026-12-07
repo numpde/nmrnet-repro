@@ -17,7 +17,7 @@ checkout=$run/inputs/repository
 operation_call 'render backend interpreter declaration' 30 stdio "${engine[@]}" compose --project-directory "$checkout" \
     --env-file /dev/null -f "$checkout/compose/images.yaml" config --no-path-resolution --format json > "$run/inputs/profiles.json"
 operation_call 'read backend interpreter' 30 stdio python3 -I -S -B -c \
-    'import json,sys; print(json.load(open(sys.argv[1]))["services"]["worker-cpu"]["x-package"]["base"])' \
+    'import json,sys; print(json.load(open(sys.argv[1]))["x-build-targets"]["worker-cpu"]["x-package"]["base"])' \
     "$run/inputs/profiles.json" > "$run/inputs/backend-base.txt"
 read -r base < "$run/inputs/backend-base.txt"
 package_capture check "$root" "$pool" --project requirements/build.pyproject.toml \
