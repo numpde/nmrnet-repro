@@ -23,6 +23,7 @@ if [[ $action == run ]]; then
 fi
 export NMR_SELECTED_DOCKER_ENDPOINT=$endpoint
 source "$tools/container_operation.sh"
+source "$tools/image_build.sh"
 operation_begin "$root" "baseline-$action" worker-cpu baseline.json
 run=$operation_record_run
 operation_call --controller 'capture baseline inputs' untimed stdio \
@@ -32,6 +33,7 @@ checkout=$run/inputs/repository
 operation_call 'render scientific image declaration' 30 stdio "${engine[@]}" compose \
     --project-directory "$checkout" --env-file /dev/null -f "$checkout/compose/images.yaml" \
     config --no-path-resolution --format json > "$run/inputs/test-profiles.json"
+image_current_inputs worker-cpu
 operation_call 'select scientific image' 30 stdio python3 -I -S -B \
     "$HUB_RELEASE_ROOT/hub/image_build.py" test-selection "$root" "$run" worker-cpu "$endpoint"
 read -r image < "$run/inputs/test-image.id"
@@ -46,12 +48,6 @@ fi
 operation_call 'read captured scientific Gitlink' 30 stdio env PYTHONPATH="$run/inputs/hub" python3 -P -S -B -c \
     'from pathlib import Path; import sys; from acquisition_tool.context import source_git; sys.stdout.buffer.write(source_git(Path(sys.argv[1]), "ls-tree", "HEAD", "--", "NMRNetplusplus"))' \
     "$checkout" > "$run/inputs/upstream.txt"
-if [[ $action != prepare ]]; then
-    operation_call 'admit built scientific Gitlink' 30 stdio env PYTHONPATH="$run/inputs/hub" python3 -P -S -B -c \
-        'import json,sys; from pathlib import Path; from acquisition_tool.context import source_git; selected=json.loads(Path(sys.argv[2]).read_text()); sys.stdout.buffer.write(source_git(Path(sys.argv[1]), "ls-tree", selected["revision"], "--", "NMRNetplusplus"))' \
-        "$root" "$run/inputs/test-image.source.json" > "$run/inputs/built-upstream.txt"
-    cmp -s "$run/inputs/upstream.txt" "$run/inputs/built-upstream.txt" || { printf '%s\n' 'Cannot run baseline: build the current scientific Gitlink first.' >&2; exit 2; }
-fi
 read -r mode kind revision path < "$run/inputs/upstream.txt"
 [[ $mode == 160000 && $kind == commit && $revision =~ ^[0-9a-f]{40}$ ]] || exit 2
 memory=4g
