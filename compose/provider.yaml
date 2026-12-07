@@ -5,7 +5,6 @@ services:
   provider:
     extends: {file: compose/base.yaml, service: isolated}
     image: nmrnet-repro/provider:local
-    entrypoint: [/opt/provider/environment/bin/python, -I, -B, -m, nmrnet_provider.process]
     command: [--config, /config/provider.toml, --models, /input/prediction-models.json, --proxy-socket, /run/nmr-api-proxy/proxy.sock]
     network_mode: none
     stop_grace_period: 600s
