@@ -55,8 +55,8 @@ assert not forbidden.intersection(sys.modules), forbidden.intersection(sys.modul
                 require_download_credentials(target + headers + b"\r\n", b"")
 
     def test_connected_checker_keeps_exact_original_population_and_rejects_one_ulp_change(self):
-        _, manifest = load_scientific_inputs(Path("/fixture/scientific_inputs"), "references")
-        production = pinned_packet("/fixture/prediction-cpu-float32.json", PRODUCTION_SHA256)
+        _, manifest = load_scientific_inputs(Path("/workspace/tests/fixtures/scientific_inputs"), "references")
+        production = pinned_packet("/workspace/artifacts/prediction-cpu-float32.json", PRODUCTION_SHA256)
         fixtures = production["qualification"]["real_model_callable"]["fixture_observations"]
 
         def public_rows(rows):
@@ -89,7 +89,7 @@ assert not forbidden.intersection(sys.modules), forbidden.intersection(sys.modul
     def test_retained_inputs_match_original_reference_population_and_capacity_recipe(self):
         for case, counts in (("references", [42, 38, 40, 27]), ("capacity", [128, 128])):
             with self.subTest(case=case):
-                source, manifest = load_scientific_inputs(Path("/fixture/scientific_inputs"), case)
+                source, manifest = load_scientific_inputs(Path("/workspace/tests/fixtures/scientific_inputs"), case)
                 self.assertEqual([len(item["original_request"]["atoms"]) for item in manifest["records"]], counts)
                 self.assertEqual(manifest["source"]["size"], len(source))
                 self.assertEqual(

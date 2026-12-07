@@ -45,6 +45,7 @@ x-test-suites: &test-suites
     command: [-I, -B, /shared-test-suite.py, /workspace/tests/integration/provider_runtime/normative, --top-level, /workspace/tests/integration/provider_runtime, --pattern, "${TEST_PATTERN:?}", --workers, "${TEST_WORKERS:?}"]
   provider-core:
     <<: *tests
+    user: "65532:65532"
     volumes:
       - "${TEST_CHECKOUT:?}:/workspace:ro"
       - "${TEST_HUB:?}/acquisition_tool:/bootstrap/acquisition_tool:ro"

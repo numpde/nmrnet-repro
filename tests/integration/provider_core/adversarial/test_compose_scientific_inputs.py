@@ -13,7 +13,7 @@ class ScientificInputRefusalTests(unittest.TestCase):
         for suffix in (".xyz", ".manifest.json"):
             with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory) / "scientific_inputs"
-                shutil.copytree("/fixture/scientific_inputs", root)
+                shutil.copytree("/workspace/tests/fixtures/scientific_inputs", root)
                 path = root / ("references" + suffix)
                 path.write_bytes(path.read_bytes() + b" ")
                 with self.assertRaisesRegex(AssertionError, "retained original export|pinned packet"):

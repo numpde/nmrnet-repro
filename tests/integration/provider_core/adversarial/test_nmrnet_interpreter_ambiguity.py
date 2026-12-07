@@ -20,7 +20,7 @@ class InterpreterAmbiguityProbeRefusalTests(unittest.IsolatedAsyncioTestCase):
             path = Path(directory) / "cases.json"
 
             for probe in ("ambiguity", "formats"):
-                authored = json.loads(Path(f"/fixture/interpreter_{probe}.json").read_text())["cases"]
+                authored = json.loads(Path(f"/workspace/tests/fixtures/preparation/interpreter_{probe}.json").read_text())["cases"]
 
                 malformed = (
                     None,
@@ -50,7 +50,7 @@ class InterpreterAmbiguityProbeRefusalTests(unittest.IsolatedAsyncioTestCase):
                             load_cases(path, probe=probe)
 
     async def test_malformed_preparation_stops_before_argument_feedback_or_a_later_correct_report(self):
-        cases = load_cases(Path("/fixture/interpreter_ambiguity.json"), probe="ambiguity")
+        cases = load_cases(Path("/workspace/tests/fixtures/preparation/interpreter_ambiguity.json"), probe="ambiguity")
 
         for (name, arguments) in (
             ("prepare_smiles", {"smiles": "CCl"}),
@@ -86,7 +86,7 @@ class InterpreterAmbiguityProbeRefusalTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse((output / (cases[1]["id"] + ".json")).exists())
 
     async def test_malformed_json_then_expected_report_cannot_qualify(self):
-        cases = load_cases(Path("/fixture/interpreter_ambiguity.json"), probe="ambiguity")
+        cases = load_cases(Path("/workspace/tests/fixtures/preparation/interpreter_ambiguity.json"), probe="ambiguity")
         carrier = scripted_carrier(cases[0], prepare=True)
         replies = list(carrier.complete.side_effect)
         replies[0]["tool_calls"][0]["function"]["arguments"] = '{"PRIVATE_PROBE_KEY":"DISTINCT_ARGUMENT_CANARY"'
@@ -129,7 +129,7 @@ class InterpreterAmbiguityProbeRefusalTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse((output / (cases[1]["id"] + ".json")).exists())
 
     async def test_cancellation_keeps_the_original_retirement_until_it_finishes(self):
-        cases = load_cases(Path("/fixture/interpreter_ambiguity.json"), probe="ambiguity")
+        cases = load_cases(Path("/workspace/tests/fixtures/preparation/interpreter_ambiguity.json"), probe="ambiguity")
         (started, release) = (asyncio.Event(), asyncio.Event())
         carrier = scripted_carrier(cases[0])
 
@@ -192,7 +192,7 @@ class InterpreterAmbiguityProbeRefusalTests(unittest.IsolatedAsyncioTestCase):
                     read_file.assert_not_called()
 
     async def test_wrong_category_or_attempted_preparation_stops_before_the_next_case(self):
-        cases = load_cases(Path("/fixture/interpreter_ambiguity.json"), probe="ambiguity")
+        cases = load_cases(Path("/workspace/tests/fixtures/preparation/interpreter_ambiguity.json"), probe="ambiguity")
 
         for (prepare, expected_attempts) in ((False, []), (True, ["prepare_smiles"])):
             with self.subTest(prepare=prepare), tempfile.TemporaryDirectory() as directory:
@@ -221,7 +221,7 @@ class InterpreterAmbiguityProbeRefusalTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(json.loads((output / "result.json").read_bytes())["passed"])
 
     async def test_operational_failure_is_not_an_input_problem_or_retry(self):
-        cases = load_cases(Path("/fixture/interpreter_ambiguity.json"), probe="ambiguity")
+        cases = load_cases(Path("/workspace/tests/fixtures/preparation/interpreter_ambiguity.json"), probe="ambiguity")
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -252,7 +252,7 @@ class InterpreterAmbiguityProbeRefusalTests(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("PRIVATE_PROBE_KEY", json.dumps(observed))
 
     async def test_exhausted_conversation_without_report_stops_and_redacts(self):
-        cases = load_cases(Path("/fixture/interpreter_ambiguity.json"), probe="ambiguity")
+        cases = load_cases(Path("/workspace/tests/fixtures/preparation/interpreter_ambiguity.json"), probe="ambiguity")
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -286,7 +286,7 @@ class InterpreterAmbiguityProbeRefusalTests(unittest.IsolatedAsyncioTestCase):
 
 class InterpreterFormatChoiceRefusalTests(unittest.IsolatedAsyncioTestCase):
     async def test_wrong_choice_stops_without_coaching_or_next_case_and_redacts_captured_text(self):
-        cases = load_cases(Path("/fixture/interpreter_formats.json"), probe="formats")
+        cases = load_cases(Path("/workspace/tests/fixtures/preparation/interpreter_formats.json"), probe="formats")
 
         for changes in (
             {"source_format": "PRIVATE_PROBE_KEY"},
@@ -325,7 +325,7 @@ class InterpreterFormatChoiceRefusalTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse((output / (cases[1]["id"] + ".json")).exists())
 
     async def test_valid_reader_selection_in_the_wrong_order_does_not_qualify(self):
-        cases = load_cases(Path("/fixture/interpreter_formats.json"), probe="formats")
+        cases = load_cases(Path("/workspace/tests/fixtures/preparation/interpreter_formats.json"), probe="formats")
 
         for case in cases[1:]:
             with self.subTest(case=case["id"]), tempfile.TemporaryDirectory() as directory:
@@ -352,7 +352,7 @@ class InterpreterFormatChoiceRefusalTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(3, carrier.complete.await_count)
 
     async def test_wrong_preparation_tool_and_model_problem_are_not_format_choice_success(self):
-        cases = load_cases(Path("/fixture/interpreter_formats.json"), probe="formats")
+        cases = load_cases(Path("/workspace/tests/fixtures/preparation/interpreter_formats.json"), probe="formats")
 
         for problem in (False, True):
             with self.subTest(problem=problem), tempfile.TemporaryDirectory() as directory:

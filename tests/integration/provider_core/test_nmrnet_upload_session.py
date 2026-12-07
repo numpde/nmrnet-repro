@@ -218,10 +218,10 @@ class ScientificWorker:
 
 class UploadSessionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.source = Path("/fixtures/mixed_records.xyz").read_bytes()
+        self.source = Path("/workspace/tests/fixtures/preparation/normative/mixed_records.xyz").read_bytes()
         self.digest = hashlib.sha256(self.source).hexdigest()
 
-        geometries = json.loads(Path("/fixtures/expected.json").read_bytes())["geometries"]
+        geometries = json.loads(Path("/workspace/tests/fixtures/preparation/expected.json").read_bytes())["geometries"]
 
         self.expected = [
             {

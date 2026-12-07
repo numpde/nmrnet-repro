@@ -71,7 +71,7 @@ class InterpreterAmbiguityProbeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual({"process_seconds": 260, "host_seconds": 280}, batch_budget(selected, probe="ambiguity"))
 
     async def test_fixed_batch_records_attributed_categories_without_preparation_or_transcripts(self):
-        cases = load_cases(Path("/fixture/interpreter_ambiguity.json"), probe="ambiguity")
+        cases = load_cases(Path("/workspace/tests/fixtures/preparation/interpreter_ambiguity.json"), probe="ambiguity")
         carriers = [scripted_carrier(case) for case in cases]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -121,7 +121,7 @@ class InterpreterAmbiguityProbeTests(unittest.IsolatedAsyncioTestCase):
 
 class InterpreterFormatChoiceProbeTests(unittest.IsolatedAsyncioTestCase):
     async def test_three_choices_use_production_tools_and_capture_arguments_without_preparation(self):
-        cases = load_cases(Path("/fixture/interpreter_formats.json"), probe="formats")
+        cases = load_cases(Path("/workspace/tests/fixtures/preparation/interpreter_formats.json"), probe="formats")
         changes = {"mol": {}, "pdb": {"alternate_location": "A", "member": None}, "mol2": {}}
         carriers = [format_carrier(case, changes=changes[case["id"]]) for case in cases]
         with tempfile.TemporaryDirectory() as directory:

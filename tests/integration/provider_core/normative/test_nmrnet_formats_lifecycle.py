@@ -31,7 +31,7 @@ class FormatPreparationBudgetTests(unittest.IsolatedAsyncioTestCase):
             pass
 
         fixture = Fixture()
-        fixture.fixture_root = Path("/fixtures/preparation")
+        fixture.fixture_root = Path("/workspace/tests/fixtures/preparation")
         fixture.format_case = "sdf-correction"
         fixture.load_case()
         fixture.model_calls, fixture.source_clients = 0, []
@@ -100,7 +100,7 @@ class FormatPreparationBudgetTests(unittest.IsolatedAsyncioTestCase):
         for name, expected in (("json", 1), ("sdf-correction", 2), ("pdb-alternate", 2)):
             with self.subTest(case=name):
                 fixture = FormatFixture()
-                fixture.fixture_root = Path("/fixtures/preparation")
+                fixture.fixture_root = Path("/workspace/tests/fixtures/preparation")
                 fixture.format_case = name
                 fixture.load_case()
                 with tempfile.TemporaryDirectory() as directory:
@@ -156,7 +156,7 @@ class FormatPreparationBudgetTests(unittest.IsolatedAsyncioTestCase):
 class SuppliedFormatFixtureTests(unittest.TestCase):
     def test_supplied_sdf_keeps_both_distinct_carbon_only_geometries_without_hydrogen_expansion(self):
         fixture = FormatFixture()
-        fixture.fixture_root = Path("/fixtures/preparation")
+        fixture.fixture_root = Path("/workspace/tests/fixtures/preparation")
         fixture.format_case = "sdf-carbon-only"
         fixture.load_case()
         self.assertEqual("normative/butane_conformers.sdf", fixture.relative_source)
@@ -187,7 +187,7 @@ class SuppliedFormatFixtureTests(unittest.TestCase):
         for name in FORMAT_CASES:
             with self.subTest(case=name):
                 fixture = FormatFixture()
-                fixture.fixture_root = Path("/fixtures/preparation")
+                fixture.fixture_root = Path("/workspace/tests/fixtures/preparation")
                 fixture.format_case = name
                 fixture.load_case()
                 counts.append(len(fixture.expected))

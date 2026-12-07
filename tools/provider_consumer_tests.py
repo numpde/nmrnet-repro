@@ -144,6 +144,10 @@ def run_suite(release, pool, patterns, workers):
         suite = run / "tests/integration/nmrnet"
 
         shutil.copytree("/workspace/tests/integration/provider_core", suite)
+        shutil.copyfile(
+            "/workspace/tests/integration/provider_runtime/interpreter_ambiguity.py",
+            run / "interpreter_ambiguity.py",
+        )
 
         command = [
             sys.executable,

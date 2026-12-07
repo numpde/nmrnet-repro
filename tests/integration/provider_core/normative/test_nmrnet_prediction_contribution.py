@@ -505,7 +505,7 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
         for directory in ("input", "opt/inference"):
             target = self.root / directory
             target.mkdir(parents=True)
-            for name in ("inference.lock", "unicore-source.json"):
+            for name in ("inference.wheelhouse.lock", "unicore-source.json"):
                 (target / name).write_bytes(b"admitted " + name.encode())
         weight = self.root / "weight"
         weight.mkdir()
@@ -537,12 +537,12 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([], list(runner.scratch.iterdir()))
 
     async def test_production_startup_refusal_keeps_cleanup_and_never_enters_models(self):
-        for fault in ("inference.lock", "unicore-source.json", "dictionary", "declaration"):
+        for fault in ("inference.wheelhouse.lock", "unicore-source.json", "dictionary", "declaration"):
             with self.subTest(fault=fault), tempfile.TemporaryDirectory() as directory:
                 self.root = Path(directory)
                 (self.root / "events.jsonl").touch()
                 declaration_sha256, _ = self.admitted_files()
-                if fault in ("inference.lock", "unicore-source.json"):
+                if fault in ("inference.wheelhouse.lock", "unicore-source.json"):
                     (self.root / "opt/inference" / fault).write_bytes(b"different embedded bytes")
                 elif fault == "dictionary":
                     (self.root / "weight/dict.txt").write_bytes(b"C 1\nH 1\nO 1\n")
@@ -556,7 +556,7 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
                 # silent-defaults: allow-contract -- Each injected admission fault has a distinct scientific diagnostic; this chooses the assertion for that explicit case.
                 expected = (
                     "embedded " + fault
-                    if fault in ("inference.lock", "unicore-source.json")
+                    if fault in ("inference.wheelhouse.lock", "unicore-source.json")
                     else ("sha256" if fault == "dictionary" else "admitted prediction declaration")
                 )
                 with self.assertRaisesRegex(ValueError, expected):

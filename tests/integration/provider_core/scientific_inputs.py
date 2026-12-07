@@ -45,8 +45,8 @@ def load_scientific_inputs(root, case):
     if manifest["case"] != case:
         raise AssertionError("Scientific input manifest names a different case")
     if case == "references":
-        reference = pinned_packet(root.parent / "reference-cpu-float32.json", REFERENCE_SHA256)
-        production = pinned_packet(root.parent / "prediction-cpu-float32.json", PRODUCTION_SHA256)
+        reference = pinned_packet(Path("/workspace/artifacts/reference-cpu-float32.json"), REFERENCE_SHA256)
+        production = pinned_packet(Path("/workspace/artifacts/prediction-cpu-float32.json"), PRODUCTION_SHA256)
         require_reference_inputs(manifest, reference, production)
     else:
         require_capacity_inputs(manifest)
@@ -67,8 +67,8 @@ def require_exported_result(result, case, manifest):
         if geometry["source"]["sha256"] != manifest["source"]["sha256"]:
             raise AssertionError("Connected science did not consume the pinned original Upload bytes")
     if case == "references":
-        reference = pinned_packet("/fixture/reference-cpu-float32.json", REFERENCE_SHA256)
-        production = pinned_packet("/fixture/prediction-cpu-float32.json", PRODUCTION_SHA256)
+        reference = pinned_packet("/workspace/artifacts/reference-cpu-float32.json", REFERENCE_SHA256)
+        production = pinned_packet("/workspace/artifacts/prediction-cpu-float32.json", PRODUCTION_SHA256)
         return require_reference_predictions(
             manifest["records"],
             [item["predictions"] for item in geometries],

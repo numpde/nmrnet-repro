@@ -50,7 +50,7 @@ class PreparationTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(observation, return_exceptions=True)
 
     def setUp(self):
-        self.source = Path("/fixtures/mixed_records.xyz").read_bytes()
+        self.source = Path("/workspace/tests/fixtures/preparation/normative/mixed_records.xyz").read_bytes()
 
         self.verified = VerifiedUpload(
             "job:example",
