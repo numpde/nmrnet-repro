@@ -53,7 +53,7 @@ read -r mode kind revision path < "$run/inputs/upstream.txt"
 memory=4g
 if [[ $action == prepare ]]; then memory=2g; fi
 grants=(--pull never --network none --init --read-only --user "$operation_host_uid:$operation_host_gid"
-    --cap-drop ALL --security-opt no-new-privileges --cpus 2 --memory "$memory" --pids-limit 64
+    --cap-drop ALL --security-opt no-new-privileges --cpus 2 --memory "$memory" --memory-swap "$memory" --pids-limit 64
     --tmpfs /tmp:rw,nosuid,nodev,noexec,size=256m --workdir /workspace
     --env PROVIDER_CORE_IN_CONTAINER=1 --env NMR_PROVIDER_TOOLS_IN_CONTAINER=1 --env NMRNET_IN_CONTAINER=1
     --env PYTHONDONTWRITEBYTECODE=1 --env PYTHONPATH=/workspace:/bootstrap
