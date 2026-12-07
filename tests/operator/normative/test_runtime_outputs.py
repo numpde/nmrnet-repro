@@ -37,10 +37,6 @@ class RuntimeOutputTests(unittest.TestCase):
             for letter in "abcc"
         ]
 
-        self.selected = self.root / "selected"
-
-        self.selected.write_text(self.facts[0]["id"] + "\n")
-
     def admit(self):
         rendered = self.root / "rendered.json"
 
@@ -48,9 +44,9 @@ class RuntimeOutputTests(unittest.TestCase):
         facts = self.root / "facts.jsonl"
 
         facts.write_text("".join((json.dumps(image) + "\n") for image in self.facts))
-        deployment.admit(rendered, self.selected, facts, self.inputs)
+        deployment.admit(rendered, facts, self.inputs)
 
-    def test_selected_provider_and_same_geometry_admit_all_four_probes(self):
+    def test_current_role_images_and_same_geometry_admit_all_four_probes(self):
         self.admit()
 
         self.assertEqual(
@@ -71,17 +67,13 @@ class RuntimeOutputTests(unittest.TestCase):
                 (self.inputs / ("config-" + role + ".image")).read_bytes().decode().strip("\0"),
             )
 
-    def test_changed_provider_or_geometry_refuses_before_any_probe(self):
-        for role in (0, 3):
-            with self.subTest(role=role):
-                original = self.facts[role]["id"]
-                self.facts[role]["id"] = "sha256:" + "d" * 64
+    def test_distinct_geometry_images_refuse_before_any_probe(self):
+        self.facts[3]["id"] = "sha256:" + "d" * 64
 
-                with self.assertRaises(ValueError):
-                    self.admit()
+        with self.assertRaisesRegex(ValueError, "reader and SMILES"):
+            self.admit()
 
-                self.assertEqual([], list(self.inputs.iterdir()))
-                self.facts[role]["id"] = original
+        self.assertEqual([], list(self.inputs.iterdir()))
 
     def test_only_readonly_assets_survive_runtime_volume_projection(self):
         asset = {"type": "bind", "source": "/checkpoints", "target": "/checkpoints", "read_only": True}

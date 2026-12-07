@@ -91,17 +91,13 @@ def _probe_mounts(rendered, role):
     return selected
 
 
-def admit(rendered_path, selected_path, image_facts_path, inputs):
+def admit(rendered_path, image_facts_path, inputs):
     rendered = json.loads(Path(rendered_path).read_text())
-    selected = Path(selected_path).read_text().strip()
 
     facts = [json.loads(line) for line in Path(image_facts_path).read_text().splitlines() if line]
 
     if len(facts) != len(ROLES):
         raise ValueError(f"Cannot admit NMRNet deployment: inspected {len(facts)} images for {len(ROLES)} roles")
-
-    if facts[0]["id"] != selected:
-        raise ValueError("Cannot start NMRNet: the Compose provider image differs from the latest successful build for this engine")
 
     if facts[2]["id"] != facts[3]["id"]:
         raise ValueError("Cannot start NMRNet: reader and SMILES must use the same declared geometry image")
@@ -144,7 +140,6 @@ def main():
     admission = commands.add_parser("admit")
 
     admission.add_argument("rendered")
-    admission.add_argument("selected")
     admission.add_argument("image_facts")
     admission.add_argument("inputs")
     options = parser.parse_args()
@@ -156,7 +151,6 @@ def main():
     else:
         admit(
             options.rendered,
-            options.selected,
             options.image_facts,
             options.inputs,
         )

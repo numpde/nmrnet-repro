@@ -45,6 +45,20 @@ baseline/prepare baseline/run prediction/tensor-parity prediction/model-parity p
 	exec bash "$(REPOSITORY_ROOT)/tools/baseline.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" '$@'
 prediction/qualify: prediction/tensor-parity prediction/model-parity ## Run both actual numerical gates.
 
+.PHONY: packages/unicore/backend/tool packages/unicore/backend/prepare packages/unicore/backend/lock packages/unicore/backend/acquire packages/unicore/backend/check
+packages/unicore/backend/tool: ## Acquire the pinned Wheelhouse tool for the independent Uni-Core build environment.
+packages/unicore/backend/prepare: ## Acquire declared source wheels for the Uni-Core build environment.
+packages/unicore/backend/lock: ## Resolve the complete independent Uni-Core build environment.
+packages/unicore/backend/acquire: ## Acquire the locked Uni-Core backend wheels through the selected WLAN.
+packages/unicore/backend/check: ## Verify the locked Uni-Core backend environment offline.
+packages/unicore/backend/tool packages/unicore/backend/prepare packages/unicore/backend/lock packages/unicore/backend/acquire packages/unicore/backend/check:
+	@$(provider_inputs); pool=$$(choose WHEELHOUSE); route=none; \
+	if [[ '$(@F)' != check ]]; then route=$$(choose_network_interface "$$NETWORK_INTERFACE_INPUT" "$$NETWORK_INTERFACE_INPUT_ORIGIN"); fi; \
+	backend=$$($(provider_declaration) | python3 -I -S -B -c 'import json,sys; environment=json.load(sys.stdin)["x-build-targets"]["worker-cpu"]["x-package"]; print(environment["base"], environment["resolver"])'); \
+	read -r base resolver <<< "$$backend"; \
+	exec bash "$(provider_tools)/package.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" '$(@F)' "$$pool" "$$route" \
+	    --project requirements/build.pyproject.toml --lock requirements/build.wheelhouse.lock --base "$$base" --resolver "$$resolver"
+
 .PHONY: packages/unicore/prepare packages/unicore/prepare/offline provider/prepare
 packages/unicore/prepare: ## Acquire the pinned source, then prepare its wheel in the checked build environment.
 packages/unicore/prepare/offline: ## Prepare the pinned source wheel from already acquired bytes.
@@ -52,7 +66,7 @@ packages/unicore/prepare packages/unicore/prepare/offline:
 	@$(provider_inputs); pool=$$(choose WHEELHOUSE); route=none; \
 	if [[ '$@' == packages/unicore/prepare ]]; then route=$$(choose_network_interface "$$NETWORK_INTERFACE_INPUT" "$$NETWORK_INTERFACE_INPUT_ORIGIN"); fi; \
 	exec bash "$(REPOSITORY_ROOT)/tools/unicore_prepare.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$pool" "$$route"
-provider/prepare: ## Run the fixed package/image/scientific-asset preparation sequence.
+provider/prepare: ## Prepare the scientific Uni-Core wheel and durable model assets; package locks and image builds remain separate.
 	@$(provider_inputs); pool=$$(choose WHEELHOUSE); route=$$(choose_network_interface "$$NETWORK_INTERFACE_INPUT" "$$NETWORK_INTERFACE_INPUT_ORIGIN"); \
 	exec bash "$(REPOSITORY_ROOT)/tools/provider_prepare.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$pool" "$$route"
 

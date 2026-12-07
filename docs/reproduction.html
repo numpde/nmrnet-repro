@@ -11,8 +11,13 @@ make packages/tool PROFILE=checker WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=scie
 </code></pre>
 <p><code>compose/images.yaml</code> is the single image-target declaration. Each Python installation has one project and one complete <code>*.wheelhouse.lock</code>. Existing issued SDK/input requirements constrain resolution; they are never installed as another graph. BuildKit supplies the checked installed environment to each scientific Dockerfile. Missing inputs fail instead of pulling images, compiling a private lock or installing additional dependencies implicitly.</p>
 <h2 id="acquire-and-prepare">Acquire and prepare</h2>
-<p>Before resolving inference, prepare the genuine Uni-Core wheel in the separately checked build environment at <code>requirements/build.pyproject.toml</code>. Its build lock is issued through the common standalone <code>package.sh --project/--base</code> contract. The recipe does not resolve or install another graph:</p>
-<pre><code>make packages/unicore/prepare WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+<p>Before resolving inference, issue and check the independent Uni-Core build environment at <code>requirements/build.pyproject.toml</code>. Its Make targets call the shared standalone package owner and use the declared inference base and resolver:</p>
+<pre><code>make packages/unicore/backend/tool WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+make packages/unicore/backend/prepare WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+make packages/unicore/backend/lock WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+make packages/unicore/backend/acquire WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+make packages/unicore/backend/check WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
+make packages/unicore/prepare WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
 # Or, after all source/build inputs have been acquired:
 make packages/unicore/prepare/offline WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
 </code></pre>

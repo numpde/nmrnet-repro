@@ -3,21 +3,22 @@ name = "nmrnet-inference"
 version = "0"
 requires-python = ">=3.14,<3.15"
 dependencies = [
-  "joblib==1.4.2",
-  "lmdb==1.7.5",
-  "filelock==4.3.2",
-  "opentelemetry-api==1.45.3",
-  "numpy==2.4.1",
-  "pandas==2.3.3",
-  "scikit-learn==1.8.0",
-  "scipy==1.16.3",
-  "torch==2.13.0+cpu",
-  "ml-collections==1.1.0",
-  "tensorboardX==2.6.5",
-  "tokenizers==0.23.3",
-  "tqdm==4.67.1",
-  "wandb==0.30.0",
-  "provider-core==0.15.10"
+    "joblib==1.4.2",
+    "lmdb==1.7.5",
+    "filelock==4.3.2",
+    "opentelemetry-api==1.45.3",
+    "numpy==2.4.1",
+    "pandas==2.3.3",
+    "scikit-learn==1.8.0",
+    "scipy==1.16.3",
+    "torch==2.13.0+cpu",
+    "ml-collections==1.1.0",
+    "tensorboardX==2.6.5",
+    "tokenizers==0.23.3",
+    "tqdm==4.67.1",
+    "wandb==0.30.0",
+    "provider-core==0.15.10",
+    "unicore==0.0.1",
 ]
 
 [tool.wheelhouse]
@@ -34,3 +35,7 @@ sha256 = "b8fb792ecc5f22f5324192a6ba30bacaeaa4ebdffbc27e777914ae3fe23035be"
 [tool.wheelhouse.sources.torch]
 wheel = "https://download-r2.pytorch.org/whl/cpu/torch-2.13.0%2Bcpu-cp314-cp314-manylinux_2_28_x86_64.whl"
 sha256 = "d20fa53ee744502fa4c69818a720b05ca0d37abd055d4f6e66cae155114bc691"
+
+[tool.wheelhouse.sources.unicore]
+path = "../data/artifacts/unicore/3916c2545c019e75794714248807d7295aaee285c93948e2f63e2c7f7b4fc18b/unicore-0.0.1-py3-none-any.whl"
+sha256 = "3916c2545c019e75794714248807d7295aaee285c93948e2f63e2c7f7b4fc18b"
