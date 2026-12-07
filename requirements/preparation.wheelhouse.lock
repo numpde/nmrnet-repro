@@ -1,15 +1,15 @@
 {
   "inputs": {
-    "requirements/preparation.pyproject.toml": "57a3040c1adc17e627973502d330350c5968c393f64032cd1dec199b5a217e1c",
-    "requirements/provider-core-native-install.lock": "f3c73e5c0bb25145bb61a8286a46a6cf83cce9ca1af8e95dfde21e63ead166d3"
+    "requirements/preparation.pyproject.toml": "e4f928f32883ce6347720774b602103704360bb6b7ec0937c5329a922a69e0c0",
+    "requirements/provider-core-native-install.lock": "680eebd2ed834d6033e1be81f5a1c0f3657ca293bb8d1fb96cfea53c3a78fd4f"
   },
   "metadata": {
+    "1fdf86b6242f02afe310c1e092c9a480c60f594efeddf76c0f527eaa88e33e1d": "310db35f4193785b90ffd89bdce15378ce62abf237fb65512926d5f7eb28cb0d",
     "3f7b347782ab7e4cf4c798496ae3a82787d9f21ec12676a9c564355eeef8daa8": "c3eb8984172bedc8e056655e1419351f4497374a91b7b709dbc4a1340f50e1e9",
     "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8": "b05084ca1d50879865178d9fff9fabeab61bdfb1f361bfbde95421ffc8f9be46",
     "56d7ba98ad9fd98777fe071e76544dd77da86f9e66c1ccf9de9d5b1682bcdfb3": "328974756749faed60830c27ae37ffc5549a2a173a77560d24fdd2d571232dea",
     "b8fb792ecc5f22f5324192a6ba30bacaeaa4ebdffbc27e777914ae3fe23035be": "d67769c6119c766605659f67ee3c74bff8c7c01cc2dfc8f1a7a3fc46caa14249",
     "bc210535442b39e1bf2805e0c7a17dfd6a4ace760c84c7f7d16245d23a6b1c39": "7306933907768b0098784e56dfd678242f52383ff3e35c10a4c150539393d6ec",
-    "c5522592ff24f450b713dbf787eb9b51c2c4b479631ec036e84eb921f019d847": "35327c56031f0b6a95fd38778acdb76433e400e4f1930b2c50f835df4fbe8b25",
     "d549420b8858885cea8838a727842249218b9c1da24dd517e25c9c7a948310a3": "e2b909d6a37d76c2bc130f528d7fed0c517322bce16dc7846b6a6df30e200403",
     "dc66f51773c52a057fc19c12b7931dbb8f5dc64c5e59caf789e4872b43c0c56a": "5a08b726b76c68953e6ac7fca7186a6434b557259c2007bf316cadb10527d73c",
     "e91c2b1cbeae768c98752e67e717e283d68dae45717b41f2d91eaee648e37b7d": "dba7fdfe24e302f46bae562f55d66cc367c0618abae9894a1ebec93dc8f0e511",
@@ -92,16 +92,16 @@
         ]
       },
       {
-        "index": "https://github.com/numpde/nmr-provider-tools/releases/download/v0.15.10/provider_core-0.15.10-py3-none-any.whl",
+        "index": "https://github.com/numpde/nmr-provider-tools/releases/download/v0.17.8/provider_core-0.17.8-py3-none-any.whl",
         "name": "provider-core",
-        "version": "0.15.10",
+        "version": "0.17.8",
         "wheels": [
           {
             "hashes": {
-              "sha256": "c5522592ff24f450b713dbf787eb9b51c2c4b479631ec036e84eb921f019d847"
+              "sha256": "1fdf86b6242f02afe310c1e092c9a480c60f594efeddf76c0f527eaa88e33e1d"
             },
-            "name": "provider_core-0.15.10-py3-none-any.whl",
-            "url": "https://github.com/numpde/nmr-provider-tools/releases/download/v0.15.10/provider_core-0.15.10-py3-none-any.whl"
+            "name": "provider_core-0.17.8-py3-none-any.whl",
+            "url": "https://github.com/numpde/nmr-provider-tools/releases/download/v0.17.8/provider_core-0.17.8-py3-none-any.whl"
           }
         ]
       },
