@@ -59,8 +59,6 @@ grants=(--pull never --network none --init --read-only --user "$operation_host_u
     --env PYTHONDONTWRITEBYTECODE=1 --env PYTHONPATH=/workspace:/bootstrap
     --mount "type=bind,src=$checkout,dst=/workspace,readonly"
     --mount "type=bind,src=$checkout/artifacts,dst=/input,readonly"
-    --mount "type=bind,src=$checkout/requirements/inference.wheelhouse.lock,dst=/input/inference.wheelhouse.lock,readonly"
-    --mount "type=bind,src=$checkout/requirements/unicore-source.json,dst=/input/unicore-source.json,readonly"
     --mount "type=bind,src=$run/inputs/hub/acquisition_tool,dst=/bootstrap/acquisition_tool,readonly"
     --mount "type=bind,src=$run/inputs/hub/hub/image_build.py,dst=/bootstrap/hub/image_build.py,readonly"
     --mount "type=bind,src=$run/inputs/hub/tools/inference_native.sh,dst=/bootstrap/tools/inference_native.sh,readonly"

@@ -248,8 +248,13 @@ class ReleasedPredictionTests(unittest.TestCase):
             "reference_packet": self.reference_identity,
             "dictionary": specification["dictionary"],
             "configuration_files_after_execution": {
-                name: baseline_prepare.file_identity(Path("/input") / name)
-                for name in ("prediction-models.json", "inference.wheelhouse.lock", "unicore-source.json")
+                "prediction-models.json": baseline_prepare.file_identity(Path("/input/prediction-models.json")),
+                "inference.wheelhouse.lock": baseline_prepare.file_identity(
+                    Path("/workspace/requirements/inference.wheelhouse.lock")
+                ),
+                "unicore-source.json": baseline_prepare.file_identity(
+                    Path("/workspace/requirements/unicore-source.json")
+                ),
             },
             "runtime": {
                 "python": platform.python_version(),
@@ -450,8 +455,13 @@ class ReleasedPredictionTests(unittest.TestCase):
             "effective_model_selection": effective_selection,
             "prepared_receipt": baseline_prepare.file_identity(Path("/prepared/provenance.json")),
             "configuration_files_after_execution": {
-                name: baseline_prepare.file_identity(Path("/input") / name)
-                for name in ("prediction-models.json", "inference.wheelhouse.lock", "unicore-source.json")
+                "prediction-models.json": baseline_prepare.file_identity(Path("/input/prediction-models.json")),
+                "inference.wheelhouse.lock": baseline_prepare.file_identity(
+                    Path("/workspace/requirements/inference.wheelhouse.lock")
+                ),
+                "unicore-source.json": baseline_prepare.file_identity(
+                    Path("/workspace/requirements/unicore-source.json")
+                ),
             },
             "numerical_policy": {"atol": 0, "rtol": 0, "historical_overlap_positions": 64},
             "repeat_order": "four source fixtures followed by their reverse order; each repeated result is equal",
