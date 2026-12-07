@@ -21,7 +21,7 @@ checkout=$run/inputs/repository
 operation_call 'render archive interpreter declaration' 30 stdio "${engine[@]}" compose --project-directory "$checkout" \
     --env-file /dev/null -f "$checkout/compose/images.yaml" config --no-path-resolution --format json > "$run/inputs/profiles.json"
 operation_call 'read archive interpreter' 30 stdio python3 -I -S -B -c \
-    'import json,sys; print(json.load(open(sys.argv[1]))["services"]["worker-cpu"]["x-package"]["base"])' \
+    'import json,sys; print(json.load(open(sys.argv[1]))["x-build-targets"]["worker-cpu"]["x-package"]["base"])' \
     "$run/inputs/profiles.json" > "$run/inputs/base.txt"
 read -r base < "$run/inputs/base.txt"
 operation_call 'select acquired archive interpreter' 30 stdio python3 -I -S -B "$HUB_RELEASE_ROOT/hub/image_build.py" \
