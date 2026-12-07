@@ -449,16 +449,6 @@ def main() -> None:
                 verify(durable, item)
             else:
                 download(item, args.directory)
-
-                if durable is not None:
-                    args.durable_directory.mkdir(parents=True, exist_ok=True)
-
-                    try:
-                        os.link(args.directory / item["name"], durable, follow_symlinks=False)
-                    except FileExistsError:
-                        verify(durable, item)
-
-                    fsync_directory(args.durable_directory)
         elif args.command == "inspect":
             sys.stdout.write(json.dumps(inspect_archive(args.directory / item["name"], item), indent=2) + "\n")
         elif args.command == "extract":

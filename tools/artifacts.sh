@@ -45,11 +45,24 @@ grants=(--read-only --cap-drop ALL --security-opt no-new-privileges --cpus 2 --m
 application=(-B -m tools.artifacts "$action" --declaration /workspace/artifacts/release.json --name "$archive")
 if [[ $action == download ]]; then
     mkdir -p "$root/data/archives"
-    grants+=(--mount "type=bind,src=$root/data/archives,dst=/archives")
+    grants+=(--mount "type=bind,src=$root/data/archives,dst=/archives,readonly")
     application+=(--directory /output/download --durable-directory /archives)
     operation_call --controller --acquisition-receipt "$run/logs/acquisition.retired" \
         'acquire declared scientific archive' untimed stdio bash "$tools/acquire.sh" "$endpoint" "$image" "$route" \
         --retired-receipt "$run/logs/acquisition.retired" "${grants[@]}" -- "${application[@]}" > "$run/logs/acquisition.log" 2>&1
+    if [[ -f $run/outputs/download/$archive ]]; then
+        # Separate worker binds cannot hard-link. Publish verified bytes on the
+        # host after the acquisition owner has confirmed worker retirement.
+        operation_call --effect 'install verified scientific archive' untimed stdio python3 -I -S -B -c \
+            'import os,sys
+os.link(sys.argv[1], sys.argv[2], follow_symlinks=False)
+descriptor = os.open(os.path.dirname(sys.argv[2]), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+try:
+    os.fsync(descriptor)
+finally:
+    os.close(descriptor)' "$run/outputs/download/$archive" "$root/data/archives/$archive"
+        operation_effect_pending=false
+    fi
 else
     grants+=(--mount "type=bind,src=$root/data/archives,dst=/archives,readonly")
     application+=(--directory /archives)
