@@ -376,6 +376,8 @@ def prepare(
 ):
     """Publish both reference subsets only after every copy and identity check."""
 
+    from acquisition_tool.context import publish_directory
+
     if output.exists() or output.is_symlink():
         raise FileExistsError(f"Cannot prepare baseline: output {str(output)!r} already exists")
 
@@ -480,7 +482,7 @@ def prepare(
 
         artifacts.fsync_directory(Path(root))
 
-    artifacts.publish_directory(staged, output)
+    publish_directory(staged, output)
     artifacts.fsync_directory(output.parent)
 
     return receipt
