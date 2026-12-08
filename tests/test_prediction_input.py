@@ -235,10 +235,11 @@ class PredictionInputTests(unittest.TestCase):
         self.assertIsNone(error.__context__)
         self.assertNotIn(private_value.decode(), rendered)
 
-    def test_excessive_json_nesting_has_an_input_diagnostic(self):
-        raw = b"[" * 10000 + b"0" + b"]" * 10000
+    def test_deeply_nested_unit_is_rejected_before_coordinate_work(self):
+        nested = b"[" * 10000 + b"0" + b"]" * 10000
+        raw = b'{"coordinate_unit":' + nested + b',"atoms":["C"],"coordinates":[[0,0,0]]}'
 
-        with self.assertRaisesRegex(ValueError, "JSON nesting exceeds the supported depth"):
+        with self.assertRaisesRegex(ValueError, "coordinate_unit"):
             self.parse(raw)
 
     def test_integer_digit_limit_has_an_input_diagnostic(self):
