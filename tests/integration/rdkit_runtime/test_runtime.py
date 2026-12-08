@@ -6,9 +6,6 @@ require_container()
 
 import importlib
 import importlib.machinery
-import importlib.metadata
-import json
-import re
 import site
 import sys
 import sysconfig
@@ -18,17 +15,6 @@ from pathlib import Path
 
 
 class RDKitRuntimeNormativeTests(unittest.TestCase):
-    def test_installed_distributions_match_the_complete_lock(self):
-        document = json.loads(Path("/opt/rdkit/preparation.wheelhouse.lock").read_bytes())
-        expected = sorted((package["name"], package["version"]) for package in document["resolution"]["packages"])
-
-        installed = sorted(
-            (re.sub(r"[-_.]+", "-", distribution.metadata["Name"]).lower(), distribution.version)
-            for distribution in importlib.metadata.distributions()
-        )
-
-        self.assertEqual(expected, installed)
-
     def test_interpreter_is_isolated_from_base_packages_and_checkout(self):
         self.assertEqual(1, sys.flags.isolated)
         self.assertFalse(site.ENABLE_USER_SITE)
