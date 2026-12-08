@@ -147,11 +147,11 @@ class ProviderInputTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, msg=result.stderr)
 
         guarded = subprocess.run(
-            [sys.executable, "-B", "-c", "import os; os.environ.pop('NMRNET_IN_CONTAINER'); " + code],
+            [sys.executable, "-B", "-c", "import os; os.environ.pop('PROVIDER_CORE_IN_CONTAINER'); " + code],
             capture_output=True,
             text=True,
             check=False,
         )
 
         self.assertNotEqual(0, guarded.returncode)
-        self.assertIn("maintained Make", guarded.stderr)
+        self.assertIn("contained launcher", guarded.stderr)

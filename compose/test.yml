@@ -19,7 +19,6 @@ x-tests: &tests
     - "${TEST_HUB:?}/tools/container_operation.sh:/bootstrap/tools/container_operation.sh:ro"
   working_dir: /workspace
   environment:
-    NMRNET_IN_CONTAINER: '1'
     PROVIDER_CORE_IN_CONTAINER: '1'
     NMR_PROVIDER_TOOLS_IN_CONTAINER: '1'
     PYTHONDONTWRITEBYTECODE: '1'

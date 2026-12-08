@@ -302,7 +302,7 @@ parse_request(b'{"coordinate_unit":"angstrom","atoms":["C"],"coordinates":[[0,0,
         environment = os.environ.copy()
 
         # silent-defaults: allow-pop-default -- Remove an inherited container marker so the child import exercises rejection outside the maintained launcher.
-        environment.pop("NMRNET_IN_CONTAINER", None)
+        environment.pop("PROVIDER_CORE_IN_CONTAINER", None)
 
         result = subprocess.run(
             [sys.executable, "-c", script],
@@ -314,9 +314,9 @@ parse_request(b'{"coordinate_unit":"angstrom","atoms":["C"],"coordinates":[[0,0,
         )
 
         self.assertNotEqual(0, result.returncode)
-        self.assertIn("maintained Make target", result.stderr)
+        self.assertIn("contained launcher", result.stderr)
 
-        environment["NMRNET_IN_CONTAINER"] = "1"
+        environment["PROVIDER_CORE_IN_CONTAINER"] = "1"
 
         result = subprocess.run(
             [sys.executable, "-c", script],

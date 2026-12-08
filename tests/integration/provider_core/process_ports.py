@@ -139,7 +139,6 @@ class ProcessPeers:
             env={
                 "PATH": os.environ["PATH"],
                 "PYTHONPATH": str(Path.cwd()),
-                "NMRNET_IN_CONTAINER": "1",
                 "NMR_PROVIDER_TOOLS_IN_CONTAINER": "1",
                 "PROVIDER_CORE_IN_CONTAINER": "1",
                 "PYTHONSAFEPATH": "1",

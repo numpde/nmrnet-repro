@@ -42,19 +42,15 @@ ALLOWED_MAKE_DEFAULTS = {}
 # each use the recorded two-thread setting for the two-CPU lane. These are image runtime
 # contracts, not operator input choices; changes require a new inventory review.
 ALLOWED_DOCKER_DEFAULTS = {
-    ("ENV", "containers/checker/Dockerfile", "NMRNET_IN_CONTAINER", "1"),
     ("ENV", "containers/checker/Dockerfile", "PROVIDER_CORE_IN_CONTAINER", "1"),
     ("ENV", "containers/checker/Dockerfile", "NMR_PROVIDER_TOOLS_IN_CONTAINER", "1"),
     ("ENV", "containers/checker/Dockerfile", "PYTHONDONTWRITEBYTECODE", "1"),
-    ("ENV", "containers/inference/Dockerfile", "NMRNET_IN_CONTAINER", "1"),
     ("ENV", "containers/inference/Dockerfile", "PROVIDER_CORE_IN_CONTAINER", "1"),
     ("ENV", "containers/inference/Dockerfile", "NMR_PROVIDER_TOOLS_IN_CONTAINER", "1"),
     ("ENV", "containers/inference/Dockerfile", "PYTHONDONTWRITEBYTECODE", "1"),
-    ("ENV", "containers/geometry/Dockerfile", "NMRNET_IN_CONTAINER", "1"),
     ("ENV", "containers/geometry/Dockerfile", "PROVIDER_CORE_IN_CONTAINER", "1"),
     ("ENV", "containers/geometry/Dockerfile", "NMR_PROVIDER_TOOLS_IN_CONTAINER", "1"),
     ("ENV", "containers/geometry/Dockerfile", "PYTHONDONTWRITEBYTECODE", "1"),
-    ("ENV", "containers/provider/Dockerfile", "NMRNET_IN_CONTAINER", "1"),
     ("ENV", "containers/provider/Dockerfile", "PROVIDER_CORE_IN_CONTAINER", "1"),
     ("ENV", "containers/provider/Dockerfile", "NMR_PROVIDER_TOOLS_IN_CONTAINER", "1"),
     ("ENV", "containers/provider/Dockerfile", "PYTHONDONTWRITEBYTECODE", "1"),
