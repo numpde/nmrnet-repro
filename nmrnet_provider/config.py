@@ -15,7 +15,6 @@ from provider_core.container_guard import require_container
 require_container()
 
 import hashlib
-import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -37,7 +36,8 @@ from provider_core.attempt_record import RecoveryScope
 from provider_core.chat import ChatEndpointFactory
 from provider_core.delivery_client import DeliveryEndpoint
 from provider_core.diagnostic_reporting import ReportingSettings
-from provider_core.ownership import LiveAttemptLimits
+from provider_core.configuration import ConfigurationSnapshot
+from provider_core.service_admission import ServiceAdmissionSettings
 from provider_core.interpreter_settings import capture_interpreter_endpoint, read_interpreter_endpoints
 from provider_core.job_service import JobServicePolicy
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
@@ -99,7 +99,6 @@ class PreparationSettings:
 class LifecycleSettings:
     scope: RecoveryScope
     lifetime_root: Path
-    live_limits: LiveAttemptLimits
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -129,6 +128,7 @@ class ProviderConfig:
     delivery: DeliverySettings
     service: ServiceSettings
     source_sha256: str
+    admission: ServiceAdmissionSettings
 
 
 def load_provider_config(path: Path) -> ProviderConfig:
@@ -162,6 +162,7 @@ def _read_provider_config(
             _delivery(document["delivery"], api.identity.origin, provider_ref),
             _service(document["service"]),
             digest.hexdigest(),
+            ServiceAdmissionSettings.from_config(document["service"]),
         )
     except ConfigurationRejected:
         raise
@@ -176,12 +177,14 @@ def _read_provider_config(
 
 def _configuration_document(path: Path, read_file: Callable[..., bytes]) -> tuple[bytes, dict[str, object]]:
     """Decode the one existing configuration envelope for every explicit purpose."""
-    raw = read_file(path, maximum_bytes=65536)
-
     try:
-        document = tomllib.loads(raw.decode("utf-8"))
+        captured = ConfigurationSnapshot.load(path, read_file=read_file)
+    except ConfigurationRejected:
+        raise
     except (UnicodeError, ValueError) as cause:
         raise ConfigurationRejected("configuration must be UTF-8 TOML within 65536 bytes.", cause=cause) from None
+
+    document = captured.document
 
     _fields(
         document,
@@ -197,7 +200,7 @@ def _configuration_document(path: Path, read_file: Callable[..., bytes]) -> tupl
             cause=cause
         ) from None
 
-    return (raw, document)
+    return (captured.revision_bytes, document)
 
 
 # silent-defaults: allow-contract -- Closed tables admit no optional keys unless this schema owner supplies them.
@@ -326,16 +329,13 @@ def _preparation(table):
 def _lifecycle(table, api_origin, provider_ref):
     _fields(
         table,
-        {"consumer_id", "generation_id", "lifetime_root", "maximum_control_bytes", "maximum_pending_terminal_bytes"},
+        {"consumer_id", "generation_id", "lifetime_root"},
         "lifecycle",
     )
 
     return LifecycleSettings(
         RecoveryScope(api_origin, provider_ref, table["consumer_id"], table["generation_id"]),
         _path(table["lifetime_root"], "Provider lifetime directory"),
-        # One complete Attempt owns the serial reader/generator pipeline until
-        # its cleanup settles. The SDK owns capacity admission, not a local loop.
-        LiveAttemptLimits(1, table["maximum_control_bytes"], table["maximum_pending_terminal_bytes"]),
     )
 
 
@@ -358,7 +358,7 @@ def _service(table):
 
     _fields(
         table,
-        {"display_name", "description", "policy", "allocation_seconds", "prediction_seconds", "source_seconds"},
+        {"display_name", "description", "policy", "allocation_seconds", "prediction_seconds", "source_seconds", "limits", "maximum_preparations"},
         "service",
     )
 

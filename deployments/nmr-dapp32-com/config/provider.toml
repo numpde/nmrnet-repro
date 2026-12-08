@@ -48,10 +48,9 @@ seconds = 240
 consumer_id = "lane:nmrnet-pa-a"
 generation_id = "generation:nmrnet-pa-a-run"
 lifetime_root = "/srv/nmrnet/attempts"
-maximum_control_bytes = 262144
-maximum_pending_terminal_bytes = 4194304
 
 [service]
+maximum_preparations = 1
 display_name = "NMRNet++"
 description = "NMRNet++ predicts per-atom ¹H and ¹³C chemical shifts (ppm) from 3D molecular coordinates using released models. Supply coordinates or generate conformers from SMILES. [Scientific guide](https://numpde.github.io/nmrnet-repro/)"
 allocation_seconds = 30
@@ -61,6 +60,12 @@ source_seconds = 10
 [delivery]
 socket_path = "/run/nmr-api-outbox/http.sock"
 socket_group_id = 1000
+
+[service.limits]
+maximum_attempts = 1
+maximum_control_bytes = 262144
+maximum_pending_terminal_bytes = 4194304
+maximum_input_bytes = 16777216
 
 [service.policy]
 feed_seconds = 2

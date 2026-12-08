@@ -87,12 +87,13 @@ class ProviderConfigurationTests(unittest.IsolatedAsyncioTestCase):
     def test_live_configuration_reserves_capacity_before_runtime_resources(self):
         with tempfile.TemporaryDirectory() as directory:
             files = ConfigFiles(directory)
-            lifecycle = load_provider_config(files.path).lifecycle
+            config = load_provider_config(files.path)
+            lifecycle = config.lifecycle
 
             self.assertEqual(lifecycle.lifetime_root, files.state)
-            self.assertEqual(1, lifecycle.live_limits.maximum_attempts)
-            self.assertEqual(262144, lifecycle.live_limits.maximum_control_bytes)
-            self.assertEqual(4194304, lifecycle.live_limits.maximum_pending_terminal_bytes)
+            self.assertEqual(1, config.admission.limits.maximum_attempts)
+            self.assertEqual(262144, config.admission.limits.maximum_control_bytes)
+            self.assertEqual(4194304, config.admission.limits.maximum_pending_terminal_bytes)
             self.assertFalse(files.state.exists())
 
     def test_service_presentation_and_policies_are_admitted_by_the_existing_owners(self):
@@ -165,8 +166,8 @@ class ProviderConfigurationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual("credential:example", config.api.identity.credential_ref)
                 self.assertEqual("provider:example", config.lifecycle.scope.provider_ref)
                 self.assertEqual("generation:stable-fixture", config.lifecycle.scope.generation_id)
-                self.assertIs(type(config.lifecycle.live_limits), LiveAttemptLimits)
-                self.assertEqual(config.lifecycle.live_limits, LiveAttemptLimits(1, 262144, 4194304))
+                self.assertIs(type(config.admission.limits), LiveAttemptLimits)
+                self.assertEqual(config.admission.limits, LiveAttemptLimits(1, 262144, 4194304))
                 self.assertIsInstance(config.uploads.limits, UploadLimits)
                 self.assertEqual(17, config.preparation.generation_settings.seed)
                 digest = hashlib.sha256(files.raw)

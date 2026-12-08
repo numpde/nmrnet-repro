@@ -108,19 +108,24 @@ seconds = 45
 consumer_id = "lane:fixture"
 generation_id = "generation:stable-fixture"
 lifetime_root = {json.dumps(str(self.state))}
-maximum_control_bytes = 262144
-maximum_pending_terminal_bytes = 4194304
 
 [delivery]
 socket_path = {json.dumps(str(self.root / "delivery/http.sock"))}
 socket_group_id = {socket_group_id}
 
 [service]
+maximum_preparations = 1
 display_name = "NMRNet local fixture"
 description = "NMRNet coordinate shifts"
 allocation_seconds = 30
 prediction_seconds = 90
 source_seconds = 10
+
+[service.limits]
+maximum_attempts = 1
+maximum_control_bytes = 262144
+maximum_pending_terminal_bytes = 4194304
+maximum_input_bytes = 16777216
 
 [service.policy]
 feed_seconds = 0.2
