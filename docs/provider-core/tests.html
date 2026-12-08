@@ -20,27 +20,23 @@
 queue and host delivery tests belong to
 <a href="https://github.com/numpde/nmr-provider-tools">nmr-provider-tools</a>.</p>
 <h2 id="consumer">Installed consumer</h2>
-<pre><code>make test/integration/provider-core WHEELHOUSE=/path/to/shared-wheelhouse
-make test/integration/provider-core/config WHEELHOUSE=/path/to/shared-wheelhouse
-make test/integration/provider-core/compose WHEELHOUSE=/path/to/shared-wheelhouse
-make test/integration/provider-core/runtime WHEELHOUSE=/path/to/shared-wheelhouse
-make test/integration/provider-core/delivery WHEELHOUSE=/path/to/shared-wheelhouse</code></pre>
-<p>These offline lanes install the pinned wheel into an ephemeral environment and
-load NMRNet's scientific bindings. Reusable fake peers come from selected regular
+<p>Build the checker profile using the <a href="../reproduction.html">reproduction
+guide</a>, then acquire the SDK test witnesses and run the offline suite:</p>
+<pre><code>make test/support/acquire WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+make test PROFILE=checker TEST_SUITE=provider-core WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science</code></pre>
+<p>The suite uses the SDK installed in the checker image and loads NMRNet's
+scientific bindings. Reusable fake peers come from selected regular
 files in the hash-pinned source archive. Core source and generic test cases do not
 enter consumer discovery. The selected wheelhouse is mounted read-only.</p>
 <h2 id="images">Image and scientific proof</h2>
-<p><code>make test/integration/provider-runtime</code> checks the built controller's
-distribution inventory, signing support, isolated imports and dependency evidence.
-Geometry, prediction and numerical reference qualification have their own
-<a href="../reproduction.html">reproduction commands</a>. A passing controller test
+<p>Geometry, prediction and numerical reference qualification have their own
+<a href="../reproduction.html">reproduction commands</a>. A passing consumer test
 does not establish model accuracy or successful delivery on a deployed API.</p>
 <h2 id="live">API qualification</h2>
-<p>The <a href="../provider.html#checking-api-delivery">opt-in API targets</a> exercise
-the normal deployment owners. They require explicit API credentials, routes and
-private output. A target that creates a Job produces a persistent API record;
-it is excluded from offline aggregates. GUI behavior is outside this repository's
-test boundary.</p>
+<p>Offline fake peers establish protocol behavior within the test environment.
+They do not establish successful delivery on a deployed API. A live test that
+creates a Job leaves a persistent API record and requires explicit credentials,
+routes and private output. GUI behavior is outside this repository's test boundary.</p>
 </main>
   <footer><p><a href="index.html">Provider-core reference</a> ·
     <a href="https://github.com/numpde/nmrnet-repro">Source code</a></p></footer>

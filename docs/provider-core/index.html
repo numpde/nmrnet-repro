@@ -7,12 +7,12 @@ the reusable provider package, result delivery service, network proxies and host
 delivery deployment. NMRNet installs its released <code>provider-core</code> wheel;
 it owns molecular input preparation, NMRNet++ execution and scientific results.</p>
 <h2 id="requirements">Release and installation</h2>
-<p>The shared owner publishes the wheel, source archive, installation lock and
-provenance record. NMRNet pins the
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/requirements/provider-core-assets.in">GitHub artifact URLs and hashes</a>
-and consumes the
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/requirements/provider-core-install.lock">released installation lock</a>
-offline. The source archive supplies reusable test fakes; consumers do not rebuild
+<p>The shared owner publishes the wheel, source archive, dependency constraints and
+provenance record. NMRNet's role projects pin release URLs and hashes; each role's
+complete <code>*.wheelhouse.lock</code> selects its installed environment. The
+<a href="https://github.com/numpde/nmrnet-repro/blob/main/requirements/provider-core-install.lock">SDK constraints</a>
+are an input to that resolution. Builds install the locked wheels offline.
+The source archive supplies reusable test fakes; consumers do not rebuild
 the package or import another checkout. See <a href="../requirements/provider-core.html">dependency inputs</a>.</p>
 <h2 id="delivery">Delivery ownership</h2>
 <p>A provider retains a selected terminal request in memory until the shared service

@@ -2,35 +2,30 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Provider-core dependencies — NMRNet++</title><meta name="original-source-path" content="requirements/provider-core.md"><meta name="original-source-revision" content="0f748fc4a3dfaba11976f0d02803febf9e8a3c2b"><meta name="original-source-sha256" content="863b0d863089466a024ff42a9665a6193d9a61be57444e88efbd7c2ddbaa474d"><link rel="stylesheet" href="../site.css"></head>
 <body><a class="skip" href="#main">Skip to content</a><nav aria-label="Documentation"><a href="../index.html">Scientific guide</a> · <a href="../provider.html">Run the provider</a> · <a href="../reproduction.html">Reproduce calculations</a> · <a href="../reference.html" aria-current="location">Technical reference</a> · <a href="../notes/index.html">Design records</a></nav><main id="main">
 <h1>Shared runtime dependencies</h1>
-<p>NMRNet consumes <code>provider-core</code> from the
-<a href="https://github.com/numpde/nmr-provider-tools/releases">shared owner's GitHub releases</a>.
-The <a href="https://github.com/numpde/nmrnet-repro/blob/main/requirements/provider-core-install.lock">installation lock</a>
-pins its wheel and complete runtime dependency closure. The
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/requirements/provider-core-release.json">release record</a>
-identifies source revision, consumed dependency bytes and artifact hashes.</p>
-<p>The shared owner maintains dependency selection, advisory review and package
-builds. NMRNet acquires the private wheel directly from the
-<a href="https://github.com/numpde/nmrnet-repro/blob/main/requirements/provider-core-assets.in">pinned GitHub URLs</a>.
-Only third-party requirements go through PyPI. The wheelhouse is one operator-selected
-flat cache, shared with the scientific images.</p>
-<p>NMRNet separately owns <code>requirements/nmr-input-install.lock</code> and
-<code>requirements/nmr-input-assets.in</code> for the shared ZIP reader. The
-existing installer adds that lightweight dependency to the complete provider
-binding in controller, geometry and prediction images, and in their test
-environments. Its wheel identity is recorded separately from the unchanged SDK
-release lock. No scientific extras or replacement model dependencies are installed.</p>
-<pre><code>make packages/provider-core/wheelhouse WHEELHOUSE=/path/to/shared-wheelhouse NETWORK_INTERFACE=YOUR_SETUP_INTERFACE SHARED_RUNTIME_IMAGE=sha256:YOUR_SHARED_IMAGE
-make packages/provider-core/wheelhouse/check WHEELHOUSE=/path/to/shared-wheelhouse</code></pre>
-<p>The installed consumer tests also use the released source archive. Acquire it
-when needed with <code>make packages/provider-core/test-support WHEELHOUSE=/path/to/shared-wheelhouse NETWORK_INTERFACE=YOUR_SETUP_INTERFACE SHARED_RUNTIME_IMAGE=sha256:YOUR_SHARED_IMAGE</code>.</p>
-<p>Build or load the shared runtime image through
-<a href="https://github.com/numpde/nmr-provider-tools#readme">nmr-provider-tools</a>
-before acquisition. Setup traffic uses the selected interface; deployment routes
-are separate explicit inputs.</p>
-<p>Controller, geometry and inference images install the released closure offline,
-without rebuilding core or resolving replacement scientific dependencies.
-An existing scientific package with a different version blocks that installation.
-The image records the lock and actual consumed wheel hashes. See
-<a href="../provider-core/tests.html">installed consumer checks</a> and the
-<a href="index.html">inference dependency record</a>.</p>
+<p>Each NMRNet image installs one complete dependency environment. The profiles in
+<a href="https://github.com/numpde/nmrnet-repro/blob/main/compose/images.yaml"><code>compose/images.yaml</code></a>
+select a project declaration and its <code>*.wheelhouse.lock</code> under
+<code>requirements/</code>. Those locks include the SDK and scientific dependencies
+required by that role.</p>
+<p>The project declarations pin release URLs and hashes for <code>provider-core</code>.
+The geometry and checker projects also declare <code>nmr-input</code>, the shared
+ZIP reader. Its wheel is part of both complete locks. The
+<a href="https://github.com/numpde/nmrnet-repro/blob/main/requirements/provider-core-release.json">SDK release record</a>
+identifies the matching source archive used by consumer protocol tests.</p>
+<p>After acquiring the pinned Wheelhouse tool, acquire and check the selected
+profile's locked wheels in an existing shared pool. Replace the pool path,
+Docker context and interface with your local selections:</p>
+<pre><code>make packages/acquire PROFILE=provider WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+make packages/check PROFILE=provider WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
+make build PROFILE=provider WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science</code></pre>
+<p>Acquisition uses the selected network interface. Builds install the locked
+wheels offline. The shared host tools retain source, dependency and image
+evidence for each operation. See the <a href="../reproduction.html">reproduction
+guide</a> for tool setup, scientific preparation and the other image profiles.</p>
+<p>After building the checker profile, acquire the SDK test witnesses when needed:</p>
+<pre><code>make test/support/acquire WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+make test PROFILE=checker TEST_SUITE=provider-core WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science</code></pre>
+<p>The consumer suite runs NMRNet's tests against the installed SDK, using fakes
+from that release's source archive. See <a href="../provider-core/tests.html">installed
+consumer checks</a> and the <a href="index.html">inference dependency record</a>.</p>
 </main><footer><p><a href="https://github.com/numpde/nmrnet-repro">Source code</a></p></footer></body></html>
