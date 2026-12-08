@@ -29,7 +29,7 @@ operation_call 'select acquired archive interpreter' 30 stdio python3 -I -S -B "
 read -r image < "$run/inputs/image.id"
 operation_host_identity "$run/inputs/hub" "$image" /usr/local/bin/python "$(id -u)" "$(id -g)"
 mkdir "$run/outputs" "$run/outputs/download"
-if [[ $action == download && -n ${NMRNET_RESUME_STAGE_INPUT:-} ]]; then
+if [[ $action == download && -n $NMRNET_RESUME_STAGE_INPUT ]]; then
     operation_call 'retain explicit retired archive partial' 30 stdio python3 -I -S -B "$HUB_RELEASE_ROOT/hub/image_build.py" snapshot-run \
         "$root" "$run" "$NMRNET_RESUME_STAGE_INPUT" archive-download "$archive" "$endpoint" logs/acquisition.retired \
         outputs/download partial --all-files
