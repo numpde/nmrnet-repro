@@ -20,6 +20,7 @@ from nmrnet_provider.smiles import ConformerShortfall, GenerationSettings
 from nmrnet_provider.smiles_client import SmilesClient
 from nmrnet_provider.source_call import NativePolicy
 from provider_core.process_wire import decoded_error_evidence
+from provider_core.conversation_errors import ToolRejected
 
 SETTINGS = GenerationSettings(seed=20261019, max_iterations=1280, timeout_seconds=1)
 
@@ -92,12 +93,16 @@ class NativeSmilesWorkerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(5, len(request["coordinates"]))
 
     async def test_invalid_smiles_delivers_native_feedback_without_echoing_private_source(self):
-        with self.assertRaises(InputRejected) as caught:
+        with self.assertRaises(ToolRejected) as caught:
             await self.generate(b"C(", 1)
 
-        self.assertIn("SMILES", str(caught.exception))
+        diagnostic = caught.exception.retained_diagnostic()
+
+        self.assertEqual("DiagnosticError", diagnostic.error_type)
+        self.assertIsNotNone(diagnostic.cause)
+        self.assertEqual("InputRejected", diagnostic.cause.error_type)
         self.assertNotIn("C(", str(caught.exception))
-        self.assertTrue(caught.exception.diagnostic)
+        self.assertEqual(frozenset(), caught.exception.input_origins)
 
     async def test_injected_post_embedding_shortfall_keeps_actual_noncontiguous_ids(self):
         with self.assertRaises(ConformerShortfall) as caught:
