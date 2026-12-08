@@ -990,7 +990,7 @@ class PythonSilentDefaultsTest(unittest.TestCase):
         scanned = {path.relative_to(ROOT).as_posix() for path in python_files()}
 
         self.assertIn("tools/artifacts.py", scanned)
-        self.assertIn("host/git_stream_sources.py", scanned)
+        self.assertIn("make/deployment.py", scanned)
         self.assertNotIn("hub/bootstrap/acquisition_tool/source_update.py", scanned)
         self.assertIn("repository_checks/test_conventions.py", scanned)
 
