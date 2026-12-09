@@ -18,6 +18,7 @@ import re
 import signal
 
 from provider_core.failure_collection import FailureCollector
+from provider_core.configuration import ConfigurationSnapshot  # ruffer: ignore[ruff-E402] -- Container admission.
 from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.diagnostic_text import configure_logging as configure_sdk_logging
 from provider_core.execution import ConditionRecovery, ObservationRecovery
@@ -28,7 +29,13 @@ from provider_core.provider_clients import ProviderClients
 from provider_core.response_json import ResponseRejected, read_document
 from provider_core.transport import require_unix_socket_path
 
-from nmrnet_provider.config import ConfigurationRejected, ProviderConfig, load_provider_config, read_startup_file
+from nmrnet_provider.config import (  # ruffer: ignore[ruff-E402] -- Container admission.
+    ConfigurationRejected,
+    ProviderConfig,
+    provider_config_from_snapshot,
+    read_startup_file,
+)
+
 from nmrnet_provider.process_reports import failure_evidence
 from nmrnet_provider.runtime import capture_interpreter_settings, new_input_preparation, open_prediction
 from nmrnet_provider.session import NMRNetSession
@@ -356,7 +363,8 @@ def main(arguments: Sequence[str] | None = None) -> int:
     secrets = ()
 
     try:
-        reporting = load_reporting()
+        startup_configuration = ConfigurationSnapshot.load(options.config)
+        reporting = ReportingSettings.from_config(startup_configuration.document)
         routine_level = os.environ.get("NMRNET_LOG_LEVEL")
 
         if routine_level is None:
@@ -365,7 +373,11 @@ def main(arguments: Sequence[str] | None = None) -> int:
             configure_routine_logging(routine_level)
 
         config = route_provider_config(
-            load_provider_config(options.config),
+            provider_config_from_snapshot(
+                startup_configuration,
+                read_material_file=read_startup_file,
+                read_api_file=read_startup_file,
+            ),
             proxy_socket=options.proxy_socket,
         )
 

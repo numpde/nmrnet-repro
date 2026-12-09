@@ -144,8 +144,27 @@ def _read_provider_config(
     read_api_file: Callable[..., bytes],
 ) -> ProviderConfig:
     """Use the same admission path for runtime and exact-byte offline capture."""
-    (raw, document) = _configuration_document(path, read_file)
-    digest = hashlib.sha256(raw)
+
+    try:
+        configuration_snapshot = ConfigurationSnapshot.load(path, read_file=read_file)
+    except ConfigurationRejected:
+        raise
+    except (UnicodeError, ValueError) as cause:
+        raise ConfigurationRejected("configuration must be UTF-8 TOML within 65536 bytes.", cause=cause) from None
+
+    return provider_config_from_snapshot(configuration_snapshot, read_material_file=read_file, read_api_file=read_api_file)
+
+
+def provider_config_from_snapshot(
+    configuration_snapshot: ConfigurationSnapshot,
+    *,
+    read_material_file: Callable[..., bytes],
+    read_api_file: Callable[..., bytes],
+) -> ProviderConfig:
+    """Admit provider settings and material from the already-captured root TOML."""
+
+    document = _configuration_document(configuration_snapshot)
+    digest = hashlib.sha256(configuration_snapshot.revision_bytes)
 
     # Only known owner messages may cross this disclosure boundary. Raw TOML,
     # filesystem and SSL errors remain private causes instead of public text.
@@ -155,8 +174,8 @@ def _read_provider_config(
         return ProviderConfig(
             api,
             publication,
-            _interpreter(document["interpreter"], read_file, digest),
-            _uploads(document["uploads"], read_file),
+            _interpreter(document["interpreter"], read_material_file, digest),
+            _uploads(document["uploads"], read_material_file),
             _preparation(document["preparation"]),
             _lifecycle(document["lifecycle"], api.identity.origin, provider_ref),
             _delivery(document["delivery"], api.identity.origin, provider_ref),
@@ -175,16 +194,9 @@ def _read_provider_config(
         raise ConfigurationRejected(str(cause), cause=cause) from None
 
 
-def _configuration_document(path: Path, read_file: Callable[..., bytes]) -> tuple[bytes, dict[str, object]]:
+def _configuration_document(configuration_snapshot: ConfigurationSnapshot) -> dict[str, object]:
     """Decode the one existing configuration envelope for every explicit purpose."""
-    try:
-        captured = ConfigurationSnapshot.load(path, read_file=read_file)
-    except ConfigurationRejected:
-        raise
-    except (UnicodeError, ValueError) as cause:
-        raise ConfigurationRejected("configuration must be UTF-8 TOML within 65536 bytes.", cause=cause) from None
-
-    document = captured.document
+    document = configuration_snapshot.document
 
     _fields(
         document,
@@ -200,7 +212,7 @@ def _configuration_document(path: Path, read_file: Callable[..., bytes]) -> tupl
             cause=cause
         ) from None
 
-    return (captured.revision_bytes, document)
+    return document
 
 
 # silent-defaults: allow-contract -- Closed tables admit no optional keys unless this schema owner supplies them.
