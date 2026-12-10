@@ -10,10 +10,6 @@ coverage without reference shift values. These cases do not qualify GUI behavior
 or experimental accuracy.
 """
 
-from provider_core.container_guard import require_container
-
-require_container()
-
 import argparse
 import hashlib
 import http.client
@@ -186,7 +182,7 @@ class Client:
             "The API did not identify the selected topology",
         )
 
-    # silent-defaults: allow-contract -- This API helper expects ordinary success 200; Job and Upload creation explicitly request 201 and _api_accepted checks the selected status; proof=tests/integration/provider_runtime/normative/test_api_prediction.py::ApiReadSigningTests.test_retention_window_refusal_refreshes_only_the_get_signature_and_keeps_both_replies and ApiPredictionTests.test_sdf_zip_publishes_one_pinned_member_then_attaches_and_opens_one_job.
+    # silent-defaults: allow-contract -- This API helper expects ordinary success 200; Job and Upload creation explicitly request 201 and _api_accepted checks the selected status; proof=tests/integration/api_client/normative/test_api_prediction.py::ApiReadSigningTests.test_retention_window_refusal_refreshes_only_the_get_signature_and_keeps_both_replies and ApiPredictionTests.test_sdf_zip_publishes_one_pinned_member_then_attaches_and_opens_one_job.
     def request(self, label, method, path, query="", body=None, status=200):
         for signature_attempt in range(3):
             (prefix, response, content) = self._signed_response(label, method, path, query, body, 1048576)
@@ -396,7 +392,7 @@ class Client:
 
 
 def submit(client, case, *, case_kind, upload_receipt=None):
-    # silent-defaults: allow-contract -- Only the selected XYZ or SDF ZIP profile owns source bytes; other explicit case kinds submit without an Upload; source=main case-kind choices and submit; proof=tests/integration/provider_runtime/normative/test_api_prediction.py::ApiPredictionTests.test_upload_publishes_once_finalizes_attaches_closed_job_then_opens_without_retaining_bearer, test_sdf_zip_publishes_one_pinned_member_then_attaches_and_opens_one_job and test_delayed_result_crosses_old_reader_and_process_limits_without_another_job.
+    # silent-defaults: allow-contract -- Only the selected XYZ or SDF ZIP profile owns source bytes; other explicit case kinds submit without an Upload; source=main case-kind choices and submit; proof=tests/integration/api_client/normative/test_api_prediction.py::ApiPredictionTests.test_upload_publishes_once_finalizes_attaches_closed_job_then_opens_without_retaining_bearer, test_sdf_zip_publishes_one_pinned_member_then_attaches_and_opens_one_job and test_delayed_result_crosses_old_reader_and_process_limits_without_another_job.
     source = preflight_upload() if case_kind == "upload" else None
 
     if case_kind == "sdf-zip":
@@ -417,7 +413,7 @@ def submit(client, case, *, case_kind, upload_receipt=None):
         "The dedicated NMRNet offering was not discoverable",
     )
 
-    # silent-defaults: allow-contract -- Publish one Upload only for a profile with prepared source bytes; profiles without source proceed directly to Job submission and skip attachment; source=submit; proof=tests/integration/provider_runtime/normative/test_api_prediction.py::ApiPredictionTests.test_upload_publishes_once_finalizes_attaches_closed_job_then_opens_without_retaining_bearer, test_sdf_zip_publishes_one_pinned_member_then_attaches_and_opens_one_job and test_delayed_result_crosses_old_reader_and_process_limits_without_another_job.
+    # silent-defaults: allow-contract -- Publish one Upload only for a profile with prepared source bytes; profiles without source proceed directly to Job submission and skip attachment; source=submit; proof=tests/integration/api_client/normative/test_api_prediction.py::ApiPredictionTests.test_upload_publishes_once_finalizes_attaches_closed_job_then_opens_without_retaining_bearer, test_sdf_zip_publishes_one_pinned_member_then_attaches_and_opens_one_job and test_delayed_result_crosses_old_reader_and_process_limits_without_another_job.
     upload = (
         publish_upload(client, source, case_kind=case_kind, reservation=upload_receipt) if source is not None else None
     )
@@ -538,11 +534,11 @@ def publish_upload(client, source, *, case_kind, reservation=None):
                 "operation_ref": "nmrnet-upload:" + uuid.uuid4().hex,
                 "project_ref": client.project_ref,
                 "byte_length": len(source),
-                # silent-defaults: allow-contract -- The selected XYZ or SDF ZIP profile names its pinned source file; source=preflight_upload and preflight_sdf_zip; proof=tests/integration/provider_runtime/normative/test_api_prediction.py::ApiPredictionTests.test_sdf_zip_publishes_one_pinned_member_then_attaches_and_opens_one_job and test_upload_publishes_once_finalizes_attaches_closed_job_then_opens_without_retaining_bearer.
+                # silent-defaults: allow-contract -- The selected XYZ or SDF ZIP profile names its pinned source file; source=preflight_upload and preflight_sdf_zip; proof=tests/integration/api_client/normative/test_api_prediction.py::ApiPredictionTests.test_sdf_zip_publishes_one_pinned_member_then_attaches_and_opens_one_job and test_upload_publishes_once_finalizes_attaches_closed_job_then_opens_without_retaining_bearer.
                 "filename": "butane_conformers.sdf.zip" if sdf else "atom_order.xyz",
-                # silent-defaults: allow-contract -- The selected XYZ or SDF ZIP profile declares its source media type before API request admission; source=preflight_upload, preflight_sdf_zip and parse_upload_create_request; proof=tests/integration/provider_runtime/normative/test_api_prediction.py::ApiPredictionTests.test_sdf_zip_publishes_one_pinned_member_then_attaches_and_opens_one_job and test_upload_publishes_once_finalizes_attaches_closed_job_then_opens_without_retaining_bearer.
+                # silent-defaults: allow-contract -- The selected XYZ or SDF ZIP profile declares its source media type before API request admission; source=preflight_upload, preflight_sdf_zip and parse_upload_create_request; proof=tests/integration/api_client/normative/test_api_prediction.py::ApiPredictionTests.test_sdf_zip_publishes_one_pinned_member_then_attaches_and_opens_one_job and test_upload_publishes_once_finalizes_attaches_closed_job_then_opens_without_retaining_bearer.
                 "media_type": "application/zip" if sdf else "chemical/x-xyz",
-                # silent-defaults: allow-contract -- These authored descriptions identify the pinned XYZ or two-record SDF source, units and population; source=preflight_upload and preflight_sdf_zip; publication-path proof=tests/integration/provider_runtime/normative/test_api_prediction.py::ApiPredictionTests.test_sdf_zip_publishes_one_pinned_member_then_attaches_and_opens_one_job and test_upload_publishes_once_finalizes_attaches_closed_job_then_opens_without_retaining_bearer.
+                # silent-defaults: allow-contract -- These authored descriptions identify the pinned XYZ or two-record SDF source, units and population; source=preflight_upload and preflight_sdf_zip; publication-path proof=tests/integration/api_client/normative/test_api_prediction.py::ApiPredictionTests.test_sdf_zip_publishes_one_pinned_member_then_attaches_and_opens_one_job and test_upload_publishes_once_finalizes_attaches_closed_job_then_opens_without_retaining_bearer.
                 "description": "butane_conformers.sdf; SDF, angstrom, both carbon-only records"
                 if sdf
                 else "atom_order.xyz; XYZ, angstrom, one record; supplied chloromethane",
@@ -820,7 +816,7 @@ def compare_science(content, receipt, metadata, *, interpreter, case_kind, predi
             upload=json.loads((Path("/output") / "upload.json").read_bytes()),
         )
     elif case_kind in ("smiles", "smiles-multiple"):
-        # silent-defaults: allow-contract -- These two explicit SMILES profiles select the authored CCl one-conformer or CCCC three-conformer fixture; source=tests/fixtures/preparation/smiles.json and compare_smiles_scientific_documents; multiple-profile selection proof=tests/integration/provider_runtime/normative/test_api_prediction.py::ApiPredictionTests.test_multiple_mode_selects_the_authored_three_conformer_case_and_describes_butane.
+        # silent-defaults: allow-contract -- These two explicit SMILES profiles select the authored CCl one-conformer or CCCC three-conformer fixture; source=tests/fixtures/preparation/smiles.json and compare_smiles_scientific_documents; multiple-profile selection proof=tests/integration/api_client/normative/test_api_prediction.py::ApiPredictionTests.test_multiple_mode_selects_the_authored_three_conformer_case_and_describes_butane.
         fixture_name = "implicit_hydrogens" if case_kind == "smiles" else "flexible_multiple"
 
         expected = next(

@@ -1,9 +1,5 @@
 """Corrupted science, foreign interpreter routes and exceeded budgets fail qualification."""
 
-from provider_core.container_guard import require_container
-
-require_container()
-
 import hashlib
 import json
 import math

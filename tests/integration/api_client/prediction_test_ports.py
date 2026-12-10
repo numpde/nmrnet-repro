@@ -1,9 +1,5 @@
 """Synthetic documents for causal qualification comparison tests; no science runs."""
 
-from provider_core.container_guard import require_container
-
-require_container()
-
 import copy
 import hashlib
 import json

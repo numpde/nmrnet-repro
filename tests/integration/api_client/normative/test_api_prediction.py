@@ -1,9 +1,5 @@
 """Received source spelling may differ while the scientific oracle stays exact."""
 
-from provider_core.container_guard import require_container
-
-require_container()
-
 import copy
 import hashlib
 import io
@@ -52,7 +48,7 @@ class ApiReadSigningTests(unittest.TestCase):
 
         return client
 
-    # silent-defaults: allow-contract -- The scripted baseline is a retryable same-topology window refusal; explicit cases exercise nonretryable codes and topologies; proof=tests/integration/provider_runtime/normative/test_api_prediction.py::ApiReadSigningTests.test_repeated_window_refusal_is_bounded_and_other_refusals_or_mutations_are_not_retried.
+    # silent-defaults: allow-contract -- The scripted baseline is a retryable same-topology window refusal; explicit cases exercise nonretryable codes and topologies; proof=tests/integration/api_client/normative/test_api_prediction.py::ApiReadSigningTests.test_repeated_window_refusal_is_bounded_and_other_refusals_or_mutations_are_not_retried.
     def refusal(self, *, code="authentication_window_closed", topology="dev-local"):
         return (
             UploadResponse(401, topology=topology),

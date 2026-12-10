@@ -45,6 +45,12 @@ separate. Run `make hub/setup` to install the pinned host release and
 `make hub/verify` to verify it. `make tmp/clean` and `make images/retire` preserve current borrowers and
 unfinished work. Scientific payloads remain durable under `data/`.
 
+Run provider runtime checks with `make test PROFILE=provider TEST_SUITE=provider-runtime DOCKER_CONTEXT=science`.
+Run user-client contracts with `make test/api-client API_REPOSITORY=/path/to/nmr-api-v1 DOCKER_CONTEXT=science`.
+The API's existing networkless Python runner owns the client lane and reads only
+its test subtree and four scientific fixtures. Provider runtime dependencies stay
+independent of the API application.
+
 ### Named deployment workflow
 
 The current source port uses the same checked-in Compose and operator workflow

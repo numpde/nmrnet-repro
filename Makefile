@@ -11,6 +11,14 @@ override export NMRNET_ATOL_INPUT := $(if $(filter command line,$(origin ATOL)),
 override export NMRNET_RTOL_INPUT := $(if $(filter command line,$(origin RTOL)),$(value RTOL))
 override export NMRNET_RESUME_STAGE_INPUT := $(if $(filter command line,$(origin RESUME_STAGE)),$(value RESUME_STAGE))
 unexport ARCHIVE RUN_ID LABEL_ATOL ATOL RTOL RESUME_STAGE
+override export API_REPOSITORY_INPUT := $(if $(filter command line,$(origin API_REPOSITORY)),$(value API_REPOSITORY))
+unexport API_REPOSITORY
+
+.PHONY: test/api-client
+test/api-client: ## Qualify the user client in API_REPOSITORY's API-owned test environment.
+	@[[ -n $$API_REPOSITORY_INPUT && -f $$API_REPOSITORY_INPUT/Makefile ]] || { printf '%s\n' 'Supply API_REPOSITORY=<nmr-api-v1 checkout> on the make command line.' >&2; exit 2; }; \
+	exec env -u MAKEFLAGS -u MFLAGS -u MAKEOVERRIDES -u GNUMAKEFLAGS -u MAKEFILES make --no-print-directory -C "$$API_REPOSITORY_INPUT" \
+		test/nmrnet-client-contract "NMRNET_REPOSITORY=$(REPOSITORY_ROOT)" "DOCKER_CONTEXT=$$DOCKER_CONTEXT_INPUT"
 
 .PHONY: help
 help: ## List common operations and scientific preparation/qualification recipes.
