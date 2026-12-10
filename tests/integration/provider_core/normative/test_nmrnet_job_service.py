@@ -31,7 +31,7 @@ from tests.integration.nmrnet.session_ports import CoordinateJsonPreparation
 
 from nmrnet_provider.input_preparation import InputPreparation, PreparationRetirementFailed
 from nmrnet_provider.interpreter import InterpreterEvidence
-from nmrnet_provider.process import hello_retry_policy
+from provider_core.hello_publisher import fixed_hello_retry_policy
 from nmrnet_provider.session import NMRNetSession
 from nmrnet_provider.smiles import GenerationSettings
 from provider_core.api import ProviderAPI
@@ -195,6 +195,7 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
 
             async def report_input_refusal(_headers, raw):
                 request = json.loads(raw)
+
                 model_requests.append(request)
 
                 if len(model_requests) == 1:
@@ -430,7 +431,7 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                     delivery_retry_max_seconds=5,
                     observation_recovery=ObservationRecovery(5, 5, JobService.retry_notice, JobService.recovery_notice),
                     condition_recovery=ConditionRecovery(5, 5, JobService.retry_notice, JobService.recovery_notice),
-                    new_hello_retry_policy=partial(hello_retry_policy, retry_seconds=0.01),
+                    new_hello_retry_policy=partial(fixed_hello_retry_policy, retry_seconds=0.01),
                     on_hello_accepted=None,
                     pre_start_delay_seconds=None,
                 )
@@ -473,6 +474,7 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
 
                             if actual_refusal:
                                 diagnostic_text = json.dumps(failure["failure_diagnostic"])
+
                                 self.assertNotIn("Structured diagnostic projection unavailable", diagnostic_text)
                                 self.assertIn("InterpretationFailed", diagnostic_text)
 

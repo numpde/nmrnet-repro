@@ -22,7 +22,7 @@ from provider_core.configuration import ConfigurationSnapshot  # ruffer: ignore[
 from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.diagnostic_text import configure_logging as configure_sdk_logging
 from provider_core.execution import ConditionRecovery, ObservationRecovery
-from provider_core.api_errors import ApiFailure
+from provider_core.hello_publisher import fixed_hello_retry_policy
 from provider_core.job_service import HostFailurePolicy, JobOffering, JobService
 from provider_core.lifetime import ProviderLifetime
 from provider_core.provider_clients import ProviderClients
@@ -45,18 +45,6 @@ from tools.artifacts import safe_member_name
 # This module's logger holds no runtime policy or startup input.
 # repo-check: allow-module-constant
 _LOG = logging.getLogger(__name__)
-
-
-def hello_retry_policy(api, *, retry_seconds):
-    """Let the API authorize recovery; use the configured recovery pacing."""
-
-    def retry(failure: ApiFailure) -> float:
-        if api.can_refresh_hello(failure):
-            return retry_seconds
-
-        raise failure
-
-    return retry
 
 
 def route_provider_config(config: ProviderConfig, *, proxy_socket: str | None) -> ProviderConfig:
@@ -317,7 +305,10 @@ async def run_provider(
                         on_retry=JobService.retry_notice,
                         on_recovered=JobService.recovery_notice,
                     ),
-                    new_hello_retry_policy=partial(hello_retry_policy, retry_seconds=config.service.retry_max_seconds),
+                    new_hello_retry_policy=partial(
+                        fixed_hello_retry_policy,
+                        retry_seconds=config.service.retry_max_seconds
+                    ),
                     on_hello_accepted=None,
                     pre_start_delay_seconds=lambda: min(
                         service.retry_seconds
