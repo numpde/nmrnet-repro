@@ -3,6 +3,8 @@
 # receive only their own read-only client IPC grants.
 services:
   provider:
+    labels:
+      io.nmr-provider-tools.status: '{"provider":{"config":"/config/provider.toml","clients_factory":"nmrnet_provider.process:deployment_clients","proxy_socket":"/run/nmr-api-proxy/proxy.sock"}}'
     extends: {file: compose/base.yaml, service: isolated}
     image: nmrnet-repro/provider:local
     command: [--config, /config/provider.toml, --models, /input/prediction-models.json, --proxy-socket, /run/nmr-api-proxy/proxy.sock]

@@ -2,6 +2,8 @@
 # own IPC volume and private scratch; no worker receives provider credentials.
 services:
   prediction:
+    labels:
+      io.nmr-provider-tools.status: '{"worker":{"path":"/run/status.json","role":"prediction"}}'
     extends: {file: compose/base.yaml, service: worker}
     image: nmrnet-repro/inference:local
     entrypoint: [/usr/local/bin/python, -I, -B, -m, nmrnet_provider.worker_main]
@@ -27,12 +29,16 @@ services:
     healthcheck:
       test: [CMD, /usr/local/bin/python, -I, -B, -m, provider_core.process_status, /run/status.json, prediction]
   reader:
+    labels:
+      io.nmr-provider-tools.status: '{"worker":{"path":"/run/status.json","role":"reader"}}'
     extends: {file: compose/base.yaml, service: worker}
     command: [reader, --socket, /native/reader/runner.sock, --scratch, /scratch, --operation-seconds, '40', --startup-seconds, '6', --terminate-seconds, '6', --kill-seconds, '6', --cleanup-seconds, '6']
     volumes: [reader:/native/reader]
     healthcheck:
       test: [CMD, /usr/local/bin/python, -I, -B, -m, provider_core.process_status, /run/status.json, reader]
   smiles:
+    labels:
+      io.nmr-provider-tools.status: '{"worker":{"path":"/run/status.json","role":"smiles"}}'
     extends: {file: compose/base.yaml, service: worker}
     command: [smiles, --socket, /native/smiles/runner.sock, --scratch, /scratch, --operation-seconds, '35', --startup-seconds, '6', --terminate-seconds, '6', --kill-seconds, '6', --cleanup-seconds, '6']
     volumes: [smiles:/native/smiles]

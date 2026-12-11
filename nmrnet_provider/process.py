@@ -32,6 +32,7 @@ from provider_core.transport import require_unix_socket_path
 from nmrnet_provider.config import (  # ruffer: ignore[ruff-E402] -- Container admission.
     ConfigurationRejected,
     ProviderConfig,
+    load_provider_config,
     provider_config_from_snapshot,
     read_startup_file,
 )
@@ -45,6 +46,24 @@ from tools.artifacts import safe_member_name
 # This module's logger holds no runtime policy or startup input.
 # repo-check: allow-module-constant
 _LOG = logging.getLogger(__name__)
+
+
+def provider_clients(config: ProviderConfig) -> ProviderClients:
+    """Construct API/delivery clients from the same admitted product settings."""
+
+    return ProviderClients(
+        config.api,
+        config.publication,
+        config.delivery.endpoint,
+        delivery_exchange_seconds=config.api.http.exchange_seconds,
+        delivery_retirement_seconds=config.api.http.retirement_seconds,
+    )
+
+
+def deployment_clients(path: Path, *, proxy_socket: str) -> ProviderClients:
+    """Expose configured read-only monitoring without entering scientific owners."""
+
+    return provider_clients(route_provider_config(load_provider_config(path), proxy_socket=proxy_socket))
 
 
 def route_provider_config(config: ProviderConfig, *, proxy_socket: str | None) -> ProviderConfig:
@@ -212,13 +231,7 @@ async def run_provider(
     """Retain the resident model until SDK Attempts and their input scopes settle."""
     stopping = asyncio.Event()
 
-    clients = ProviderClients(
-        config.api,
-        config.publication,
-        config.delivery.endpoint,
-        delivery_exchange_seconds=config.api.http.exchange_seconds,
-        delivery_retirement_seconds=config.api.http.retirement_seconds,
-    )
+    clients = provider_clients(config)
 
     interpreter_settings = capture_interpreter_settings(config)
     secrets = interpreter_settings.diagnostic_secrets
@@ -396,7 +409,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
                     load_reporting=load_reporting,
                 )
             )
-    except BaseException as cause:
+    except BaseException as cause:  # ruffer: ignore[ruff-BLE001] -- CLI boundary emits redacted failure evidence.
         _LOG.error(
             "NMRNet stopped: %s",
             json.dumps(failure_evidence(cause, secrets=secrets, reporting=reporting), ensure_ascii=True),
