@@ -115,6 +115,7 @@ socket_group_id = {socket_group_id}
 
 [service]
 maximum_preparations = 1
+maximum_terminal_bytes = 131072
 display_name = "NMRNet local fixture"
 description = "NMRNet coordinate shifts"
 allocation_seconds = 30
@@ -134,6 +135,12 @@ observation_seconds = 0.2
 recovery_seconds = 30
 retry_max_seconds = 30
 settle_seconds = 5
+start_window_seconds = 90
+start_maximum_replays = 1
+discovery_page_size = 50
+
+[execution.host]
+control_exchange_seconds = 2.0
 """.encode()
 
         self.write(self.raw)

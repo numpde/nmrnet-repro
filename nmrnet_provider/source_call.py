@@ -10,6 +10,8 @@ from nmr_diagnostics import DiagnosticSnapshot
 
 from provider_core.conversation_errors import ToolRejected
 from provider_core.execution_setup import ExecutionSettings
+from provider_core.policy_defaults import policy_default
+from provider_core.time_limits import require_positive_seconds
 
 from nmrnet_provider.worker_protocol import MAX_PAYLOAD_BYTES, require_seconds
 
@@ -19,10 +21,17 @@ class NativePolicy:
     allocation_seconds: float
     prediction_seconds: float
     source_seconds: float
+    control_exchange_seconds: float = policy_default("process_host", "control_exchange_seconds")
 
     def __post_init__(self):
-        for seconds in (self.allocation_seconds, self.prediction_seconds, self.source_seconds):
+        for seconds in (
+            self.allocation_seconds,
+            self.prediction_seconds,
+            self.source_seconds,
+        ):
             require_seconds(seconds)
+
+        require_positive_seconds(self.control_exchange_seconds)
 
     @property
     def phase_seconds(self):
@@ -42,6 +51,7 @@ def execution_settings(policy, seconds):
                 "progress_records": 1,
                 "initialization_seconds": policy.allocation_seconds,
                 "retirement_seconds": policy.allocation_seconds,
+                "control_exchange_seconds": policy.control_exchange_seconds,
             },
             "operation_policy": {
                 "queue_stop_request_seconds": policy.phase_seconds,

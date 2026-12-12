@@ -13,35 +13,68 @@ from tests.integration.nmrnet.config_ports import ConfigFiles
 
 from nmrnet_provider import config as config_module
 from nmrnet_provider.config import load_provider_config
-from nmrnet_provider.source_call import NativePolicy
+from nmrnet_provider.source_call import NativePolicy, execution_settings
 from provider_core.job_service import JobServicePolicy
 from provider_core.adapters.nmr.v1.hello import hello_body
 from provider_core.chat import ChatEndpoint
+from provider_core.configuration import ConfigurationSnapshot
 from provider_core.ownership import LiveAttemptLimits
+from provider_core.service_admission import ServiceAdmissionSettings
 from provider_core.transport import HttpTransport
 from provider_core.uploads import UploadLimits
 
 
 class ProviderConfigurationTests(unittest.IsolatedAsyncioTestCase):
+    def test_public_config_example_admits_sdk_policy_and_execution_values(self):
+        example_path = Path("/workspace/config/provider.toml.example")
+        configuration_snapshot = ConfigurationSnapshot.from_toml(example_path.read_bytes())
+        document = config_module._configuration_document(configuration_snapshot)
+        service = config_module._service(document["service"], document["execution"])
+        admission = ServiceAdmissionSettings.from_config(document["service"])
+        execution = execution_settings(service.native, service.native.prediction_seconds)
+
+        self.assertEqual(131072, admission.maximum_terminal_bytes)
+
+        self.assertEqual(
+            (90, 1, 50),
+            (
+                service.policy.start_window_seconds,
+                service.policy.start_maximum_replays,
+                service.policy.discovery_page_size,
+            ),
+        )
+
+        self.assertEqual(2.0, execution.host["control_exchange_seconds"])
+
     def test_shared_reader_preserves_order_single_reads_and_digest_framing(self):
         with tempfile.TemporaryDirectory() as directory:
             files = ConfigFiles(directory)
             hidden = files.endpoint_directory / ".00-hidden.toml"
+
             hidden.write_bytes(files.endpoint.read_bytes().replace(b"fixture-model", b"hidden-model"))
             hidden.chmod(0o600)
             original_reader = config_module.read_startup_file
+
             with patch.object(config_module, "read_startup_file", wraps=original_reader) as reader:
                 configured = load_provider_config(files.path)
+
             self.assertEqual(
-                [endpoint.spec.configuration_id for endpoint in configured.interpreter.endpoints],
+                [
+                    endpoint.spec.configuration_id
+                    for endpoint in configured.interpreter.endpoints
+                ],
                 [".00-hidden", "00-primary"],
             )
+
             expected = hashlib.sha256(files.raw)
+
             for path in (hidden, files.endpoint):
                 raw = path.read_bytes()
                 name = path.name.encode("utf-8")
+
                 expected.update(len(name).to_bytes(4, "big") + name + len(raw).to_bytes(8, "big") + raw)
-                self.assertEqual(sum(Path(call.args[0]) == path for call in reader.call_args_list), 1)
+                self.assertEqual(sum((Path(call.args[0]) == path) for call in reader.call_args_list), 1)
+
             self.assertEqual(configured.source_sha256, expected.hexdigest())
             self.assertFalse(files.state.exists())
 
@@ -49,8 +82,10 @@ class ProviderConfigurationTests(unittest.IsolatedAsyncioTestCase):
         with tempfile.TemporaryDirectory() as directory:
             files = ConfigFiles(directory)
             definition = files.endpoint.read_bytes() + b"#" + b"x" * 40000 + b"\n"
+
             files.endpoint.write_bytes(definition)
             second = files.endpoint_directory / "10-second.toml"
+
             second.write_bytes(definition)
             second.chmod(0o600)
             self.assertEqual(len(load_provider_config(files.path).interpreter.endpoints), 2)
@@ -94,6 +129,7 @@ class ProviderConfigurationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(1, config.admission.limits.maximum_attempts)
             self.assertEqual(262144, config.admission.limits.maximum_control_bytes)
             self.assertEqual(4194304, config.admission.limits.maximum_pending_terminal_bytes)
+            self.assertEqual(131072, config.admission.maximum_terminal_bytes)
             self.assertFalse(files.state.exists())
 
     def test_service_presentation_and_policies_are_admitted_by_the_existing_owners(self):
@@ -118,6 +154,16 @@ class ProviderConfigurationTests(unittest.IsolatedAsyncioTestCase):
             )
 
             self.assertEqual(configured.policy.drain_retry_seconds, configured.retry_max_seconds)
+
+            self.assertEqual(
+                (
+                    configured.policy.start_window_seconds,
+                    configured.policy.start_maximum_replays,
+                    configured.policy.discovery_page_size,
+                    configured.native.control_exchange_seconds,
+                ),
+                (90, 1, 50, 2.0),
+            )
 
             self.assertEqual(
                 configured.native,

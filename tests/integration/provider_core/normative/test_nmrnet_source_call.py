@@ -21,7 +21,7 @@ from tests.integration.nmrnet.smiles_ports import InputPorts, SessionPorts
 
 from nmrnet_provider.geometry_client import GeometryClient
 from nmrnet_provider.input_geometry import InputRejected
-from nmrnet_provider.source_call import NativePolicy
+from nmrnet_provider.source_call import NativePolicy, execution_settings
 from provider_core.conversation_errors import ToolRejected
 from provider_core.analysis import AnalysisFailure
 from provider_core.diagnostic_reporting import AttemptDiagnostic, ReportingSettings
@@ -31,6 +31,11 @@ from provider_core.uploads import VerifiedUpload
 
 
 class SourceCallTests(unittest.IsolatedAsyncioTestCase):
+    def test_policy_host_timeout_reaches_the_sdk_execution_settings(self):
+        policy = NativePolicy(5, 5, 5, control_exchange_seconds=3.5)
+
+        self.assertEqual(3.5, execution_settings(policy, 5).host["control_exchange_seconds"])
+
     def runner(self, *, fail_read=False):
         bootstrap = "from provider_core.process_worker import main\n"
 

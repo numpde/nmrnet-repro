@@ -291,6 +291,7 @@ async def run_provider(
                             consumer_id=config.lifecycle.scope.consumer_id,
                             generation=config.lifecycle.scope.generation_id,
                             new_session=new_session,
+                            maximum_terminal_bytes=config.admission.maximum_terminal_bytes,
                         ),
                     ),
                     host_failure_policy=HostFailurePolicy.STOP,

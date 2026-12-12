@@ -152,7 +152,11 @@ def _read_provider_config(
     except (UnicodeError, ValueError) as cause:
         raise ConfigurationRejected("configuration must be UTF-8 TOML within 65536 bytes.", cause=cause) from None
 
-    return provider_config_from_snapshot(configuration_snapshot, read_material_file=read_file, read_api_file=read_api_file)
+    return provider_config_from_snapshot(
+        configuration_snapshot,
+        read_material_file=read_file,
+        read_api_file=read_api_file
+    )
 
 
 def provider_config_from_snapshot(
@@ -179,7 +183,7 @@ def provider_config_from_snapshot(
             _preparation(document["preparation"]),
             _lifecycle(document["lifecycle"], api.identity.origin, provider_ref),
             _delivery(document["delivery"], api.identity.origin, provider_ref),
-            _service(document["service"]),
+            _service(document["service"], document["execution"]),
             digest.hexdigest(),
             ServiceAdmissionSettings.from_config(document["service"]),
         )
@@ -200,7 +204,18 @@ def _configuration_document(configuration_snapshot: ConfigurationSnapshot) -> di
 
     _fields(
         document,
-        {"api", "interpreter", "uploads", "preparation", "lifecycle", "delivery", "service", "logging", "diagnostics"},
+        {
+            "api",
+            "interpreter",
+            "uploads",
+            "preparation",
+            "lifecycle",
+            "delivery",
+            "service",
+            "execution",
+            "logging",
+            "diagnostics",
+        },
         "configuration",
     )
 
@@ -364,13 +379,26 @@ def _delivery(table, api_origin, provider_ref):
     )
 
 
-def _service(table):
+def _service(table, execution):
     from nmrnet_provider.source_call import NativePolicy
     from provider_core.adapters.nmr.v1.hello import hello_body
 
+    _fields(execution, {"host"}, "execution")
+    _fields(execution["host"], {"control_exchange_seconds"}, "execution.host")
+
     _fields(
         table,
-        {"display_name", "description", "policy", "allocation_seconds", "prediction_seconds", "source_seconds", "limits", "maximum_preparations"},
+        {
+            "display_name",
+            "description",
+            "policy",
+            "allocation_seconds",
+            "prediction_seconds",
+            "source_seconds",
+            "limits",
+            "maximum_preparations",
+            "maximum_terminal_bytes",
+        },
         "service",
     )
 
@@ -392,6 +420,9 @@ def _service(table):
             "recovery_seconds",
             "retry_max_seconds",
             "settle_seconds",
+            "start_window_seconds",
+            "start_maximum_replays",
+            "discovery_page_size",
         },
         "service.policy",
     )
@@ -410,5 +441,10 @@ def _service(table):
         JobServicePolicy(**policy),
         recovery_seconds,
         retry_max_seconds,
-        NativePolicy(table["allocation_seconds"], table["prediction_seconds"], table["source_seconds"]),
+        NativePolicy(
+            table["allocation_seconds"],
+            table["prediction_seconds"],
+            table["source_seconds"],
+            execution["host"]["control_exchange_seconds"],
+        ),
     )

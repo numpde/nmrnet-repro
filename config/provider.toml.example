@@ -1,29 +1,42 @@
-# Copy to deployments/<name>/config/provider.toml. Credentials remain in the common
-# host directory and are mounted directly by that deployment's provider.yaml.
+# Copy to deployments/<name>/config/provider.toml and replace the example
+# identity, origins, absolute container paths and service limits for that run.
+# Keep credentials and private CA material in mounted files, not in this TOML.
+
+[logging]
+level = "WARNING"
+
+[logging.namespaces]
+nmrnet_provider = "INFO"
+nmrnet_inference = "WARNING"
+
+[diagnostics]
+operator = ["public", "input", "operator"]
+job = ["public", "input"]
+model = ["public", "input"]
 
 [api]
-origin = "https://nmr.localhost:10443"
-profile = "dev-local"
-topology = "dev-local"
-provider_ref = "provider:nmrnet-fw-a"
-credential_file = "/srv/nmrnet/input/credential.json"
-ca_file = "/run/config/api-ca.crt"
+origin = "https://api.example.invalid"
+profile = "example-profile"
+topology = "example-topology"
+provider_ref = "provider:example"
+credential_file = "/replace/with/mounted/credential.json"
+ca_file = "/replace/with/mounted/api-ca.crt"
 exchange_seconds = 10
 retirement_seconds = 5
 
 [interpreter]
-directory = "/srv/nmrnet/interpreter"
+directory = "/replace/with/mounted/interpreter-endpoints"
 timeout_seconds = 240
 
 [uploads]
-store_origin = "https://nmr.localhost:10443"
+store_origin = "https://uploads.example.invalid"
 per_source_bytes = 1048576
 total_bytes = 2097152
 requests = 8
 seconds = 300
 exchange_seconds = 10
 retirement_seconds = 5
-ca_file = "/run/config/api-ca.crt"
+ca_file = "/replace/with/mounted/api-ca.crt"
 
 [preparation]
 seed = 17
@@ -34,22 +47,28 @@ max_worker_calls = 2
 seconds = 240
 
 [lifecycle]
-consumer_id = "lane:nmrnet-local"
-generation_id = "generation:local"
-lifetime_root = "/srv/nmrnet/attempts"
-maximum_control_bytes = 262144
-maximum_pending_terminal_bytes = 4194304
-
-[service]
-display_name = "NMRNet++"
-description = "NMRNet++ predicts per-atom ¹H and ¹³C chemical shifts (ppm) from 3D molecular coordinates using released models. Supply coordinates or generate conformers from SMILES. [Scientific guide](https://numpde.github.io/nmrnet-repro/)"
-allocation_seconds = 30
-prediction_seconds = 90
-source_seconds = 10
+consumer_id = "lane:nmrnet-example"
+generation_id = "generation:replace-for-each-run"
+lifetime_root = "/replace/with/provider-lifetime"
 
 [delivery]
 socket_path = "/run/nmr-api-outbox/http.sock"
 socket_group_id = 1000
+
+[service]
+maximum_preparations = 1
+maximum_terminal_bytes = 131072
+display_name = "NMRNet++"
+description = "Predicts per-atom ¹H and ¹³C chemical shifts from molecular coordinates."
+allocation_seconds = 30
+prediction_seconds = 90
+source_seconds = 10
+
+[service.limits]
+maximum_attempts = 1
+maximum_control_bytes = 262144
+maximum_pending_terminal_bytes = 4194304
+maximum_input_bytes = 16777216
 
 [service.policy]
 feed_seconds = 2
@@ -58,3 +77,9 @@ observation_seconds = 2
 recovery_seconds = 60
 retry_max_seconds = 30
 settle_seconds = 10
+start_window_seconds = 90
+start_maximum_replays = 1
+discovery_page_size = 50
+
+[execution.host]
+control_exchange_seconds = 2.0
