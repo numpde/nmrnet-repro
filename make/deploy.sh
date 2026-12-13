@@ -15,9 +15,9 @@ deployment_admit() {
     deployment_plan python3 -B -m make.deployment image-refs "$rendered" \
         "$run/inputs/image-refs.argv"
     mapfile -d '' -t references < "$run/inputs/image-refs.argv"
-    deployment_images "$run/inputs/image-facts.jsonl" "${references[@]}"
+    deployment_images "$run/inputs/image-facts.json" "${references[@]}"
     deployment_plan python3 -B -m make.deployment admit "$rendered" \
-        "$run/inputs/image-facts.jsonl" \
+        "$run/inputs/image-facts.json" \
         "$run/inputs"
 
     mapfile -d '' -t probes < "$run/inputs/config-probes.argv"

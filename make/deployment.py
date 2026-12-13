@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 import re
 
-from hub.deployment import service_probe, write_argv
+from hub.deployment import observed_service_images, service_probe, write_argv
 
 
 ROLES = ("provider", "prediction", "reader", "smiles")
@@ -94,17 +94,14 @@ def _probe_mounts(rendered, role):
 def admit(rendered_path, image_facts_path, inputs):
     rendered = json.loads(Path(rendered_path).read_text())
 
-    facts = [json.loads(line) for line in Path(image_facts_path).read_text().splitlines() if line]
+    facts = observed_service_images(rendered, ROLES, image_facts_path=Path(image_facts_path))
 
-    if len(facts) != len(ROLES):
-        raise ValueError(f"Cannot admit NMRNet deployment: inspected {len(facts)} images for {len(ROLES)} roles")
-
-    if facts[2]["id"] != facts[3]["id"]:
+    if facts['reader']["id"] != facts['smiles']["id"]:
         raise ValueError("Cannot start NMRNet: reader and SMILES must use the same declared geometry image")
 
     probes = []
 
-    for (role, image) in zip(ROLES, facts, strict=True):
+    for (role, image) in facts.items():
         service = rendered["services"][role]
         application = service.get("command")
 

@@ -41,9 +41,17 @@ class RuntimeOutputTests(unittest.TestCase):
         rendered = self.root / "rendered.json"
 
         rendered.write_text(json.dumps(self.rendered))
-        facts = self.root / "facts.jsonl"
+        facts = self.root / "image-facts.json"
 
-        facts.write_text("".join((json.dumps(image) + "\n") for image in self.facts))
+        facts.write_text(
+            json.dumps(
+                {
+                    self.rendered["services"][role]["image"]: image
+                    for (role, image) in zip(deployment.ROLES, self.facts, strict=True)
+                }
+            )
+        )
+
         deployment.admit(rendered, facts, self.inputs)
 
     def test_current_role_images_and_same_geometry_admit_all_four_probes(self):
