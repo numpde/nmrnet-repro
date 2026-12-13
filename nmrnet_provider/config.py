@@ -85,6 +85,8 @@ class PreparationSettings:
     generation_seconds: float
     max_worker_calls: int
     seconds: float
+    max_upload_members: int
+    max_upload_listing_bytes: int
 
     def __post_init__(self):
         require_preparation_settings(
@@ -93,6 +95,12 @@ class PreparationSettings:
             max_worker_calls=self.max_worker_calls,
             seconds=self.seconds,
         )
+
+        for limit_name in ('max_upload_members', 'max_upload_listing_bytes'):
+            configured_limit = getattr(self, limit_name)
+
+            if (type(configured_limit) is not int) or (configured_limit <= 0):
+                raise ConfigurationRejected(f'Cannot configure preparation: {limit_name=} requires a positive integer.')
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -341,7 +349,16 @@ def _uploads(table, read_file):
 def _preparation(table):
     _fields(
         table,
-        {"seed", "max_iterations", "timeout_seconds", "generation_seconds", "max_worker_calls", "seconds"},
+        {
+            "seed",
+            "max_iterations",
+            "timeout_seconds",
+            "generation_seconds",
+            "max_worker_calls",
+            "seconds",
+            "max_upload_members",
+            "max_upload_listing_bytes",
+        },
         "preparation",
     )
 
@@ -350,6 +367,8 @@ def _preparation(table):
         table["generation_seconds"],
         table["max_worker_calls"],
         table["seconds"],
+        table["max_upload_members"],
+        table["max_upload_listing_bytes"],
     )
 
 

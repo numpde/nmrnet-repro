@@ -32,7 +32,7 @@ from nmrnet_provider.mol import prepare_mol
 from nmrnet_provider.mol2 import MAX_ATOM_ID, prepare_mol2
 from nmrnet_provider.pdb import prepare_pdb
 from nmrnet_provider.sdf import prepare_sdf
-from nmrnet_provider.upload_archive import MAX_LISTING_BYTES, MAX_MEMBERS, inspect_upload, is_archive, select_member
+from nmrnet_provider.upload_archive import is_archive
 from nmrnet_provider.worker_protocol import WorkerProtocolError
 from nmrnet_provider.xyz import MAX_RECORDS, prepare_xyz
 
@@ -118,7 +118,7 @@ def encode_source_bytes(source):
     return base64.b64encode(source).decode("ascii")
 
 
-def admit_upload_inventory(inventory):
+def admit_upload_inventory(inventory, *, max_listing_bytes):
     """Admit metadata only; declared sizes never establish decoded byte identity."""
 
     if (type(inventory) is not dict) or (set(inventory) != {"container", "members"}):
@@ -126,8 +126,8 @@ def admit_upload_inventory(inventory):
 
     members = inventory["members"]
 
-    if (inventory["container"] not in ("direct", "zip")) or (type(members) is not list) or (len(members) > MAX_MEMBERS):
-        raise WorkerProtocolError("Upload inspection returned an unsupported container or excessive member count.")
+    if (inventory["container"] not in ("direct", "zip")) or (type(members) is not list):
+        raise WorkerProtocolError("Upload inspection returned an unsupported container or member collection.")
 
     if (inventory["container"] == "direct") and members:
         raise WorkerProtocolError("Direct Upload inspection cannot declare archive members.")
@@ -142,7 +142,7 @@ def admit_upload_inventory(inventory):
         ):
             raise WorkerProtocolError("Upload inspection returned malformed member metadata.")
 
-    if len(json.dumps(inventory, ensure_ascii=True).encode("ascii")) > MAX_LISTING_BYTES:
+    if len(json.dumps(inventory, ensure_ascii=True).encode("ascii")) > max_listing_bytes:
         raise WorkerProtocolError("Upload inspection returned an excessive member listing.")
 
     return inventory

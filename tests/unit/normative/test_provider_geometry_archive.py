@@ -4,7 +4,7 @@ import io
 import unittest
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from nmrnet_provider.upload_archive import inspect_upload, select_member
+from tests.unit.archive_limits import inspect_upload, select_member
 
 
 def archive(entries):

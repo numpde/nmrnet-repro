@@ -56,7 +56,10 @@ class SourceCallTests(unittest.IsolatedAsyncioTestCase):
 
     def client(self, runner):
         permission = Mock()
-        client = GeometryClient(policy=NativePolicy(5, 5, 5), require_execution=permission)
+        client = GeometryClient(
+            policy=NativePolicy(5, 5, 5), require_execution=permission,
+            max_members=4096, max_listing_bytes=16384,
+        )
 
         # These are fixture-owned SDK endpoints, replacing only deployment paths.
         client.runner = {

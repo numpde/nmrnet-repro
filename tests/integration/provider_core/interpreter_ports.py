@@ -2,7 +2,10 @@
 
 import hashlib
 import json
+import tomllib
 from dataclasses import replace
+from functools import partial
+from pathlib import Path
 from unittest.mock import create_autospec
 
 from tests.fakes.attempt_store import admission, record
@@ -11,6 +14,7 @@ from tests.fakes.uploads import UPLOAD_REF
 from tests.integration.nmrnet.smiles_ports import SessionPorts
 
 from nmrnet_provider.interpreter import InputInterpreter
+from nmrnet_provider import upload_archive
 from nmrnet_provider.xyz import prepare_xyz
 from provider_core.attempt_record import acknowledge_start
 from provider_core.chat import ChatEndpoint, ChatEndpointSpec
@@ -19,6 +23,14 @@ from provider_core.interpreter_settings import InterpreterSettings
 from provider_core.transport import HttpTransport
 from provider_core.uploads import VerifiedUpload
 from provider_core.validation.upstream.nmr.v1.job_input import verify_job_input
+
+_preparation = tomllib.loads(Path('/workspace/config/provider.toml.example').read_text())['preparation']
+_archive_limits = {
+    'max_members': _preparation['max_upload_members'],
+    'max_listing_bytes': _preparation['max_upload_listing_bytes'],
+}
+inspect_upload = partial(upload_archive.inspect_upload, **_archive_limits)
+select_member = partial(upload_archive.select_member, max_members=_archive_limits['max_members'])
 
 
 class UploadPorts(SessionPorts):

@@ -16,14 +16,6 @@ from zipfile import is_zipfile
 from nmrnet_inference.predict import MAX_INPUT_BYTES
 from nmrnet_provider.input_geometry import InputRejected
 
-# Received worker metadata is independently admitted at the provider boundary.
-# repo-check: allow-module-constant
-MAX_MEMBERS = 4096
-
-# Leave room for Job input, tool declarations and prior correction turns.
-# repo-check: allow-module-constant
-MAX_LISTING_BYTES = 16384
-
 
 def is_archive(source: bytes) -> bool:
     """Recognize truncated ordinary ZIP headers too, without format fallback."""
@@ -36,7 +28,7 @@ def is_archive(source: bytes) -> bool:
     )
 
 
-def inspect_upload(source: bytes) -> dict[str, object]:
+def inspect_upload(source: bytes, *, max_members: int, max_listing_bytes: int) -> dict[str, object]:
     """List declared sizes without decoding members or spending a read budget."""
 
     if not is_archive(source):
@@ -45,7 +37,12 @@ def inspect_upload(source: bytes) -> dict[str, object]:
     # Protocol schemas are also imported by the API; only the reader decodes archives.
     from nmr_input.access import SnapshotAccess
 
-    entries = SnapshotAccess({"input": source}, max_member_bytes=MAX_INPUT_BYTES).members("input")
+    entries = SnapshotAccess(
+        {"input": source},
+        max_member_bytes=MAX_INPUT_BYTES,
+        max_members=max_members,
+        max_listing_bytes=max_listing_bytes,
+    ).members("input")
 
     inventory = {
         "container": "zip",
@@ -55,16 +52,18 @@ def inspect_upload(source: bytes) -> dict[str, object]:
         ],
     }
 
-    if len(json.dumps(inventory, ensure_ascii=True).encode("ascii")) > MAX_LISTING_BYTES:
+    listing_bytes = len(json.dumps(inventory, ensure_ascii=True).encode("ascii"))
+
+    if listing_bytes > max_listing_bytes:
         raise InputRejected(
-            "Cannot inspect this ZIP: its member listing exceeds 16384 bytes; "
-            "select an exact known member name or attach a smaller archive."
+            f"Cannot inspect this ZIP: {listing_bytes=} exceeds {max_listing_bytes=}. "
+            f"Select an exact known member name or attach a smaller archive."
         )
 
     return inventory
 
 
-def select_member(source: bytes, member: str) -> bytes:
+def select_member(source: bytes, member: str, *, max_members: int) -> bytes:
     """Return one exact member; shared admission owns integrity and read limits."""
 
     if (type(member) is not str) or (not member):
@@ -73,4 +72,8 @@ def select_member(source: bytes, member: str) -> bytes:
     from nmr_input.access import SnapshotAccess
     from nmr_input.refs import SourceRef
 
-    return SnapshotAccess({"input": source}, max_member_bytes=MAX_INPUT_BYTES).read(SourceRef("input", member)).contents
+    return (
+        SnapshotAccess({"input": source}, max_member_bytes=MAX_INPUT_BYTES, max_members=max_members)
+        .read(SourceRef("input", member))
+        .contents
+    )

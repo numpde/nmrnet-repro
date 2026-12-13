@@ -32,7 +32,10 @@ class NativeGeometryWorkerTests(unittest.IsolatedAsyncioTestCase):
     # silent-defaults: allow-contract -- Ordinary fixtures use angstroms; the nanometre case exercises conversion.
     async def read(self, source, *, source_format, source_unit="angstrom", selection=None, member=None):
         permission = Mock()
-        client = GeometryClient(policy=NativePolicy(5, 5, 5), require_execution=permission)
+        client = GeometryClient(
+            policy=NativePolicy(5, 5, 5), require_execution=permission,
+            max_members=4096, max_listing_bytes=16384,
+        )
 
         async with native_call(
             client,

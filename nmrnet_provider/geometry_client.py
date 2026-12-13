@@ -25,13 +25,13 @@ from nmrnet_provider.source_contribution import (
 
 
 class GeometryClient(SourceCall):
-    def __init__(self, *, policy, require_execution, reporting=None):
+    def __init__(self, *, policy, max_members, max_listing_bytes, require_execution, reporting=None):
         super().__init__(
             policy=policy,
             role="reader",
             contribution_type=GeometryContribution,
             constructor=construct_geometry,
-            startup={},
+            startup={'max_members': max_members, 'max_listing_bytes': max_listing_bytes},
             seconds=policy.source_seconds,
             require_execution=require_execution,
             reporting=reporting,
@@ -55,7 +55,7 @@ class GeometryClient(SourceCall):
             SourceBytes(source_base64=encode_source_bytes(source))
         )
 
-        return admit_upload_inventory(result.inventory)
+        return admit_upload_inventory(result.inventory, max_listing_bytes=self.startup['max_listing_bytes'])
 
     async def read_member(self, source, *, member, source_format, source_unit, selection, alternate_location=None):
         if (type(member) is not str) or (not member):

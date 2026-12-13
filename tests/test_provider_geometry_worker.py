@@ -20,22 +20,23 @@ from nmr_diagnostics import DiagnosticCodec, DiagnosticSnapshot, Sensitive, Sens
 from nmr_input.errors import InputReadError
 from provider_core.payload import JsonDataclassCodec
 
-from nmrnet_provider.geometry_protocol import encode_source_bytes, prepared_reply
+from nmrnet_provider.geometry_protocol import admit_upload_inventory, encode_source_bytes, prepared_reply
 from nmrnet_provider.input_geometry import InputRejected
 
 from nmrnet_provider.source_contribution import (
-    GeometryContribution,
     GeometryInput,
     MemberInput,
     SourceBytes,
     SmilesContribution,
     SmilesInput,
     _encoded_result,
+    construct_geometry,
 )
 
 from nmrnet_provider.worker_protocol import MAX_PAYLOAD_BYTES, WorkerProtocolError
 from tests.unit.normative.test_provider_geometry_archive import archive
 from tests.unit.smiles_fakes import SETTINGS, collection
+from tests.unit.archive_limits import UPLOAD_LIMITS
 
 
 def decoded(value):
@@ -49,7 +50,56 @@ def decoded(value):
 
 class GeometryContributionTests(unittest.TestCase):
     def setUp(self):
-        self.reader = GeometryContribution()
+        self.reader = construct_geometry(startup=UPLOAD_LIMITS)
+
+    def test_reader_startup_controls_archive_budgets_and_keeps_exact_reads_independent(self):
+        source = Path('tests/fixtures/preparation/normative/mixed_records.xyz').read_bytes()
+
+        zipped = archive((('first.xyz', source), ('second.xyz', source)))
+        scientific_input = SourceBytes(source_base64=encode_source_bytes(zipped))
+
+        for limits in (
+            {'max_members': 1, 'max_listing_bytes': 4096},
+            {'max_members': 2, 'max_listing_bytes': 1},
+        ):
+            reader = construct_geometry(startup=limits)
+            inspection = decoded(reader.inspect_upload(scientific_input=scientific_input))
+
+            self.assertIsInstance(inspection.outcome, DiagnosticSnapshot)
+            evidence = render(inspection.outcome, allowed=frozenset({Sensitivity.INPUT}))
+            expected_fact = 'max_members=1' if limits['max_members'] == 1 else 'max_listing_bytes=1'
+
+            self.assertIn(expected_fact, evidence)
+
+            selected = decoded(
+                reader.read_upload_member(
+                    scientific_input=MemberInput(
+                        source_base64=scientific_input.source_base64,
+                        source_format='xyz',
+                        source_unit='angstrom',
+                        selection=(1,),
+                        alternate_location=None,
+                        member='first.xyz',
+                    )
+                )
+            )
+
+            if limits['max_members'] == 1:
+                self.assertIsInstance(selected.outcome, DiagnosticSnapshot)
+            else:
+                if isinstance(selected.outcome, DiagnosticSnapshot):
+                    self.fail(render(selected.outcome, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT})))
+
+                self.assertEqual(source, base64.b64decode(selected.outcome.source_base64))
+
+    def test_receiver_uses_the_configured_full_wire_listing_budget(self):
+        inventory = {'container': 'zip', 'members': [{'name': 'λ.xyz', 'byte_length': 1}]}
+        size = len(json.dumps(inventory, ensure_ascii=True).encode('ascii'))
+
+        self.assertIs(inventory, admit_upload_inventory(inventory, max_listing_bytes=size))
+
+        with self.assertRaises(WorkerProtocolError):
+            admit_upload_inventory(inventory, max_listing_bytes=size - 1)
 
     def test_typed_member_result_keeps_exact_bytes_selection_and_source_identity(self):
         source = (Path("tests/fixtures/preparation/normative/mixed_records.xyz")).read_bytes()

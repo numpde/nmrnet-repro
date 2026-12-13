@@ -102,6 +102,8 @@ max_iterations = 200
 timeout_seconds = 1
 generation_seconds = 5
 max_worker_calls = 2
+max_upload_members = 4096
+max_upload_listing_bytes = 16384
 seconds = 45
 
 [lifecycle]

@@ -9,13 +9,12 @@ from unittest.mock import AsyncMock, Mock
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from tests.fakes.uploads import UPLOAD_REF
-from tests.integration.nmrnet.interpreter_ports import UploadPorts
+from tests.integration.nmrnet.interpreter_ports import UploadPorts, inspect_upload, select_member
 
 from nmr_input.errors import InputReadError
 
 from nmrnet_provider.input_geometry import PreparedUploadMember
 from nmrnet_provider.input_preparation import _Phase
-from nmrnet_provider.upload_archive import inspect_upload, select_member
 from nmrnet_provider.xyz import prepare_xyz
 from provider_core.uploads import VerifiedUpload
 

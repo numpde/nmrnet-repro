@@ -45,6 +45,37 @@ class ProviderConfigurationTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(2.0, execution.host["control_exchange_seconds"])
+        preparation = config_module._preparation(document['preparation'])
+
+        self.assertEqual(4096, preparation.max_upload_members)
+        self.assertEqual(16384, preparation.max_upload_listing_bytes)
+
+    def test_archive_budgets_come_from_the_captured_configuration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            files = ConfigFiles(directory)
+
+            configured_toml = (
+                files.raw
+                .replace(b'max_upload_members = 4096', b'max_upload_members = 7')
+                .replace(
+                    b'max_upload_listing_bytes = 16384',
+                    b'max_upload_listing_bytes = 2048',
+                )
+            )
+
+            files.write(configured_toml)
+            configured = load_provider_config(files.path)
+
+            self.assertEqual(7, configured.preparation.max_upload_members)
+            self.assertEqual(2048, configured.preparation.max_upload_listing_bytes)
+
+            for invalid in (b'true', b'0', b'"PRIVATE_LIMIT"'):
+                files.write(configured_toml.replace(b'max_upload_members = 7', b'max_upload_members = ' + invalid))
+
+                with self.assertRaises(config_module.ConfigurationRejected) as refused:
+                    load_provider_config(files.path)
+
+                self.assertNotIn('PRIVATE_LIMIT', str(refused.exception))
 
     def test_shared_reader_preserves_order_single_reads_and_digest_framing(self):
         with tempfile.TemporaryDirectory() as directory:

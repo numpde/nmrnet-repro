@@ -161,12 +161,21 @@ def _bounded_geometry(result):
 
 
 class GeometryContribution(Contribution):
+    def __init__(self, *, max_members, max_listing_bytes):
+        super().__init__()
+        self.max_members = max_members
+        self.max_listing_bytes = max_listing_bytes
+
     @operation()
     def inspect_upload(self, *, scientific_input: SourceBytes) -> InventoryResult:
         from nmr_input.errors import InputReadError
 
         try:
-            inventory = inspect_upload(decode_source_bytes(scientific_input.source_base64))
+            inventory = inspect_upload(
+                decode_source_bytes(scientific_input.source_base64),
+                max_members=self.max_members,
+                max_listing_bytes=self.max_listing_bytes,
+            )
         except (InputRejected, InputReadError) as cause:
             return InventoryResult(outcome=_rejection(cause))
 
@@ -188,7 +197,12 @@ class GeometryContribution(Contribution):
         from nmr_input.errors import InputReadError
 
         try:
-            source = select_member(decode_source_bytes(scientific_input.source_base64), scientific_input.member)
+            source = select_member(
+                decode_source_bytes(scientific_input.source_base64),
+                scientific_input.member,
+                max_members=self.max_members,
+            )
+
             records = _records(source, scientific_input)
 
             return _bounded_geometry(
@@ -235,7 +249,7 @@ class SmilesContribution(Contribution):
 
 
 def construct_geometry(*, startup):
-    return GeometryContribution()
+    return GeometryContribution(**startup)
 
 
 def construct_smiles(*, startup):

@@ -17,6 +17,8 @@ from tests.integration.nmrnet.interpreter_ports import (
     UploadPorts,
     chat_endpoint,
     fixture_interpreter,
+    inspect_upload,
+    select_member,
     tool_reply,
 )
 
@@ -32,7 +34,6 @@ from nmrnet_provider.prepared_input import (
     MIN_SHIFT_SIGNIFICANT_DIGITS,
 )
 
-from nmrnet_provider.upload_archive import inspect_upload, select_member
 from nmrnet_provider.xyz import prepare_xyz
 from provider_core.chat_errors import ChatFailed
 from provider_core.analysis import AnalysisFailure

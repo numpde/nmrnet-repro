@@ -14,7 +14,7 @@ from nmr_input.errors import InputReadError
 
 from nmrnet_inference.predict import MAX_INPUT_BYTES
 from nmrnet_provider.input_geometry import InputRejected
-from nmrnet_provider.upload_archive import inspect_upload, select_member
+from tests.unit.archive_limits import inspect_upload, select_member
 
 
 def archive(entries):
@@ -95,14 +95,16 @@ class UploadArchiveRefusalTests(unittest.TestCase):
 
         with (
             patch("nmr_input.access.ZipFile", side_effect=AssertionError("Index was allocated.")),
-            self.assertRaisesRegex(InputReadError, "4096"),
+            self.assertRaisesRegex(InputReadError, "inspection limit") as refused,
         ):
             inspect_upload(bytes(source))
+
+        self.assertIn('max_members=4096', render(snapshot(refused.exception), allowed=frozenset({Sensitivity.INPUT})))
 
     def test_member_listing_has_its_own_finite_model_handoff_bound(self):
         source = archive((str(n) + "x" * 200, b"x") for n in range(100))
 
-        with self.assertRaisesRegex(InputRejected, "listing"):
+        with self.assertRaisesRegex((InputReadError, InputRejected), "listing"):
             inspect_upload(source)
 
     def test_encrypted_member_is_refused_before_decoder_open(self):
@@ -147,10 +149,7 @@ class UploadArchiveRefusalTests(unittest.TestCase):
                     self.assertIs(caught.exception, error)
 
     def test_zip64_count_is_refused_before_index_allocation(self):
-        record = bytearray(56)
-        record[:4] = b"PK\x06\x06"
-
-        struct.pack_into("<Q", record, 32, 4097)
+        record = struct.pack('<4sQ2H2I4Q', b'PK\x06\x06', 44, 45, 45, 0, 0, 4097, 4097, 0, 0)
         locator = b"PK\x06\x07" + struct.pack("<IQI", 0, 0, 1)
         eocd = bytearray(archive(()))
 
@@ -158,6 +157,8 @@ class UploadArchiveRefusalTests(unittest.TestCase):
 
         with (
             patch("nmr_input.access.ZipFile", side_effect=AssertionError("Index was allocated.")),
-            self.assertRaisesRegex(InputReadError, "4096"),
+            self.assertRaisesRegex(InputReadError, "inspection limit") as refused,
         ):
-            inspect_upload(bytes(record) + locator + bytes(eocd))
+            inspect_upload(record + locator + bytes(eocd))
+
+        self.assertIn('max_members=4096', render(snapshot(refused.exception), allowed=frozenset({Sensitivity.INPUT})))
