@@ -119,3 +119,46 @@ class PreparationTests(unittest.TestCase):
         self.assertIn("../data/artifacts/unicore/" + digest + "/" + wheel.name, patch_text)
         self.assertIn(digest, patch_text)
         self.assertNotIn("unicore", project.read_text())
+
+    def test_reuse_requires_the_fresh_artifact_bytes_and_a_regular_wheel(self):
+        fresh = self.root / "fresh"
+        durable = self.root / "durable"
+
+        fresh.mkdir()
+        durable.mkdir()
+        wheel = durable / "unicore-0.0.1-py3-none-any.whl"
+
+        with zipfile.ZipFile(wheel, "w") as archive:
+            archive.writestr("unicore-0.0.1.dist-info/METADATA",
+                "Name: unicore\n"
+                "Version: 0.0.1\n")
+
+        original = wheel.read_bytes()
+
+        (fresh / "receipt.json").write_text(
+            json.dumps(
+                {
+                    "source": {"version": "0.0.1"},
+                    "wheel": {"filename": wheel.name, "sha256": hashlib.sha256(original).hexdigest()},
+                }
+            )
+        )
+
+        prepare_unicore.verify_reuse(fresh, durable)
+
+        with zipfile.ZipFile(wheel, "a") as archive:
+            archive.writestr("unexpected.py", "changed artifact")
+
+        with self.assertRaises(ValueError) as refusal:
+            prepare_unicore.verify_reuse(fresh, durable)
+
+        self.assertIn("wheel_digest=", str(refusal.exception))
+        self.assertIn("expected_digest=", str(refusal.exception))
+        wheel.unlink()
+        original_wheel = fresh / wheel.name
+
+        original_wheel.write_bytes(original)
+        wheel.symlink_to(original_wheel)
+
+        with self.assertRaises((OSError, ValueError)):
+            prepare_unicore.verify_reuse(fresh, durable)

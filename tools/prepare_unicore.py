@@ -56,6 +56,25 @@ def acquire_source(pool: Path, declaration: Path) -> None:
     )
 
 
+def verify_reuse(fresh: Path, durable: Path) -> None:
+    """Check an existing wheel against the artifact admitted by this build."""
+    receipt = json.loads((fresh / "receipt.json").read_bytes())
+    wheel = durable / receipt["wheel"]["filename"]
+
+    validate_wheel(wheel, receipt["source"]["version"])
+
+    with open_regular_file(wheel) as stream:
+        wheel_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+
+    expected_digest = receipt["wheel"]["sha256"]
+
+    if wheel_digest != expected_digest:
+        raise ValueError(
+            f"Cannot reuse durable Uni-Core wheel with {wheel_digest=} and {expected_digest=}: "
+            f"existing bytes differ from the prepared artifact"
+        )
+
+
 def build(pool: Path, declaration: Path, project: Path, output: Path, image: str) -> None:
     """Use the already checked build interpreter and retain the actual wheel bytes."""
     source = source_identity(declaration)
@@ -140,22 +159,29 @@ def build(pool: Path, declaration: Path, project: Path, output: Path, image: str
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    acquire = commands.add_parser("acquire-source")
+    build_arguments = commands.add_parser("build")
 
-    parser.add_argument("action", choices=("acquire-source", "build"))
-    parser.add_argument("--pool", type=Path, required=True)
-    parser.add_argument("--declaration", type=Path, required=True)
-    parser.add_argument("--project", type=Path)
-    parser.add_argument("--output", type=Path)
-    parser.add_argument("--image")
+    for command in (acquire, build_arguments):
+        command.add_argument("--pool", type=Path, required=True)
+        command.add_argument("--declaration", type=Path, required=True)
+
+    build_arguments.add_argument("--project", type=Path, required=True)
+    build_arguments.add_argument("--output", type=Path, required=True)
+    build_arguments.add_argument("--image", required=True)
+    reuse = commands.add_parser("verify-reuse")
+
+    reuse.add_argument("--fresh", type=Path, required=True)
+    reuse.add_argument("--durable", type=Path, required=True)
     args = parser.parse_args()
 
     if args.action == "acquire-source":
         acquire_source(args.pool, args.declaration)
-    else:
-        if (args.project is None) or (args.output is None) or (args.image is None):
-            parser.error("build requires --project, --output and the actual checked --image")
-
+    elif args.action == "build":
         build(args.pool, args.declaration, args.project, args.output, args.image)
+    else:
+        verify_reuse(args.fresh, args.durable)
 
 
 if __name__ == "__main__":

@@ -50,13 +50,7 @@ if [[ -e $root/data/artifacts/unicore/$wheel_digest || -L $root/data/artifacts/u
     operation_run untimed --pull never --network none --user "$package_user" "${grants[@]}" \
         --mount "type=bind,src=$run/outputs/wheel,dst=/fresh,readonly" \
         --mount "type=bind,src=$root/data/artifacts/unicore/$wheel_digest,dst=/durable,readonly" "$image" \
-        -B -c 'import hashlib,json; from pathlib import Path; from acquisition_tool.context import open_regular_file; from tools.prepare_unicore import validate_wheel
-receipt=json.loads(Path("/fresh/receipt.json").read_text())
-wheel=Path("/durable")/receipt["wheel"]["filename"]
-validate_wheel(wheel,receipt["source"]["version"])
-with open_regular_file(wheel) as stream:
-    if hashlib.file_digest(stream,"sha256").hexdigest()!=receipt["wheel"]["sha256"]:
-        raise ValueError("Cannot reuse durable Uni-Core wheel: existing bytes differ from the prepared artifact")'
+        -B -m tools.prepare_unicore verify-reuse --fresh /fresh --durable /durable
     pin_patch="${run%.in-progress}/outputs/wheel/inference-project.patch"
 else
     operation_call --effect 'install admitted scientific wheel' untimed stdio python3 -I -S -B \
