@@ -27,6 +27,10 @@ x-tests: &tests
     HUB_RELEASE_ROOT: /bootstrap
   entrypoint: [python]
 x-test-suites: &test-suites
+  provider-imports:
+    <<: *tests
+    entrypoint: [python, -I, -B, -m, nmrnet_provider.process]
+    command: [--help]
   unit:
     <<: *tests
     command: [-B, /shared-test-suite.py, tests, --top-level, ., --pattern, "${TEST_PATTERN:?}", --workers, "${TEST_WORKERS:?}"]

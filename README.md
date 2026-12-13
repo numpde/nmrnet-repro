@@ -46,6 +46,9 @@ separate. Run `make hub/setup` to install the pinned host release and
 unfinished work. Scientific payloads remain durable under `data/`.
 
 Run provider runtime checks with `make test PROFILE=provider TEST_SUITE=provider-runtime DOCKER_CONTEXT=science`.
+Check the installed provider entry point with
+`make test PROFILE=checker TEST_SUITE=provider-imports DOCKER_CONTEXT=science`.
+This isolated Python invocation checks the image without importing mounted source.
 Run user-client contracts with `make test/api-client API_REPOSITORY=/path/to/nmr-api-v1 DOCKER_CONTEXT=science`.
 The API's existing networkless Python runner owns the client lane and reads only
 its test subtree and four scientific fixtures. Provider runtime dependencies stay

@@ -1,13 +1,19 @@
+x-build: &build
+  context: nmrnet_provider
+  network: none
+  platforms: [linux/amd64]
+  additional_contexts: &contexts
+    hub: "${HUB_RELEASE_ROOT:?Run through make}/acquisition_tool/installer/tools"
+    inference: ./nmrnet_inference
+    tools: ./tools
+    requirements: ./requirements
+
 x-build-targets: &build-targets
   provider:
     image: nmrnet-repro/provider:local
     build:
-      context: .
-      dockerfile: containers/provider/Dockerfile
-      network: none
-      platforms: [linux/amd64]
-      additional_contexts:
-        hub: "${HUB_RELEASE_ROOT:?Run through make}"
+      <<: *build
+      dockerfile: ../containers/provider/Dockerfile
     x-package:
       project: ../requirements/provider.pyproject.toml
       lock: ../requirements/provider.wheelhouse.lock
@@ -17,12 +23,8 @@ x-build-targets: &build-targets
   geometry:
     image: nmrnet-repro/geometry:local
     build:
-      context: .
-      dockerfile: containers/geometry/Dockerfile
-      network: none
-      platforms: [linux/amd64]
-      additional_contexts:
-        hub: "${HUB_RELEASE_ROOT:?Run through make}"
+      <<: *build
+      dockerfile: ../containers/geometry/Dockerfile
     x-package:
       project: ../requirements/preparation.pyproject.toml
       lock: ../requirements/preparation.wheelhouse.lock
@@ -32,12 +34,10 @@ x-build-targets: &build-targets
   worker-cpu:
     image: nmrnet-repro/inference:local
     build:
-      context: .
-      dockerfile: containers/inference/Dockerfile
-      network: none
-      platforms: [linux/amd64]
+      <<: *build
+      dockerfile: ../containers/inference/Dockerfile
       additional_contexts:
-        hub: "${HUB_RELEASE_ROOT:?Run through make}"
+        <<: *contexts
         upstream: ./NMRNetplusplus
     x-package:
       project: ../requirements/inference.pyproject.toml
@@ -53,12 +53,8 @@ x-build-targets: &build-targets
         profile: checker-dependencies
         path: outputs/dependencies
     build:
-      context: .
-      dockerfile: containers/checker/Dockerfile
-      network: none
-      platforms: [linux/amd64]
-      additional_contexts:
-        hub: "${HUB_RELEASE_ROOT:?Run through make}"
+      <<: *build
+      dockerfile: ../containers/checker/Dockerfile
     x-package:
       project: ../requirements/checker.pyproject.toml
       lock: ../requirements/checker.wheelhouse.lock
