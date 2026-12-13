@@ -53,14 +53,9 @@ if [[ $action == download ]]; then
     if [[ -f $run/outputs/download/$archive ]]; then
         # Separate worker binds cannot hard-link. Publish verified bytes on the
         # host after the acquisition owner has confirmed worker retirement.
-        operation_call --effect 'install verified scientific archive' untimed stdio python3 -I -S -B -c \
-            'import os,sys
-os.link(sys.argv[1], sys.argv[2], follow_symlinks=False)
-descriptor = os.open(os.path.dirname(sys.argv[2]), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-try:
-    os.fsync(descriptor)
-finally:
-    os.close(descriptor)' "$run/outputs/download/$archive" "$root/data/archives/$archive"
+        operation_call --effect 'install verified scientific archive' untimed stdio \
+            python3 -I -S -B "$(dirname -- "$tools")/acquisition_tool/context.py" publish-file \
+            "$run/outputs/download/$archive" "$root/data/archives/$archive" > "$run/logs/publication.json"
         operation_effect_pending=false
     fi
 else
