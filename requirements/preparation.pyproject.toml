@@ -4,7 +4,7 @@ version = "0"
 requires-python = ">=3.14,<3.15"
 dependencies = [
   "rdkit==2026.9.1",
-  "nmr-input==0.2.6",
+  "nmr-input==0.2.7",
   "provider-core==0.17.26"
 ]
 
@@ -19,5 +19,4 @@ wheel = "https://github.com/numpde/nmr-provider-tools/releases/download/nmr-diag
 sha256 = "8f854147f053122a1126ff2694e3fb39bd6efc7a9319bdfd64520ff10e986794"
 
 [tool.wheelhouse.sources.nmr-input]
-wheel = "https://github.com/numpde/nmr-input/releases/download/v0.2.6/nmr_input-0.2.6-py3-none-any.whl"
-sha256 = "56d7ba98ad9fd98777fe071e76544dd77da86f9e66c1ccf9de9d5b1682bcdfb3"
+page = "https://raw.githubusercontent.com/numpde/nmr-input/efddcb67db674d4c86a63ee7ab99ffd550dd344e/simple/nmr-input.html"
