@@ -85,7 +85,10 @@ class ConfiguredRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_each_job_reuses_captured_services_with_its_own_input_owners(self):
         with tempfile.TemporaryDirectory() as temporary:
-            config = load_provider_config(ConfigFiles(temporary).path)
+            files = ConfigFiles(temporary)
+
+            files.write(files.raw.replace(b'recovery_attempts = 3', b'recovery_attempts = 5'))
+            config = load_provider_config(files.path)
             settings = capture_interpreter_settings(config)
             reporting = reporting_settings("DEBUG")
             stopping = asyncio.Event()
@@ -129,6 +132,7 @@ class ConfiguredRuntimeTests(unittest.IsolatedAsyncioTestCase):
 
                 for call in uploads.call_args_list:
                     self.assertIs(call.kwargs["limits"], config.uploads.limits)
+                    self.assertEqual(5, call.kwargs["recovery"].maximum_attempts)
                     self.assertEqual(call.kwargs["store_origin"], config.uploads.store_origin)
                     self.assertIs(call.kwargs["api"].identity, config.api.identity)
 

@@ -106,6 +106,7 @@ store_origin = {json.dumps(store_origin)}
 per_source_bytes = 1048576
 total_bytes = 2097152
 requests = 8
+recovery_attempts = 3
 seconds = 10
 exchange_seconds = 2
 retirement_seconds = 1

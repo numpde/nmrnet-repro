@@ -103,7 +103,7 @@ def new_input_preparation(
         store_origin=config.uploads.store_origin,
         limits=config.uploads.limits,
         recovery=UploadRecovery(
-            maximum_attempts=3,
+            maximum_attempts=config.uploads.recovery_attempts,
             initial_seconds=config.service.policy.feed_seconds,
             maximum_seconds=config.service.retry_max_seconds,
             stopping=stopping,

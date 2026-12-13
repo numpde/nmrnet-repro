@@ -275,6 +275,8 @@ class ProviderConfigurationBoundaryTests(unittest.TestCase):
                 files.raw.replace(b"request_bytes = 65536", b"PRIVATE_UNKNOWN_KEY = 'PRIVATE_VALUE'"),
                 files.raw.replace(b"request_bytes = 65536", b"request_bytes = nan"),
                 files.raw.replace(b"max_worker_calls = 2", b"max_worker_calls = true"),
+                files.raw.replace(b"recovery_attempts = 3", b"recovery_attempts = true"),
+                files.raw.replace(b"recovery_attempts = 3", b"recovery_attempts = 0"),
                 files.raw.replace(b"generation_seconds = 5", b"generation_seconds = 1"),
                 files.raw.replace(b"exchange_seconds = 2", b"exchange_seconds = nan"),
                 files.raw.replace(b"exchange_seconds = 2", b"exchange_seconds = " + b"9" * 400),

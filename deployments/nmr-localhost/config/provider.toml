@@ -47,6 +47,7 @@ store_origin = "https://nmr.localhost:10443"
 per_source_bytes = 1048576
 total_bytes = 2097152
 requests = 8
+recovery_attempts = 3
 seconds = 300
 exchange_seconds = 10
 retirement_seconds = 5

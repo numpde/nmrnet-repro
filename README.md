@@ -68,6 +68,8 @@ Interpreter conversation and transport limits live in `[interpreter.policy]` and
 `[interpreter.transport]` in that same captured provider TOML. Endpoint key and CA
 material are captured once. Proxy binding preserves those captured grants and
 limits, while the SDK owns their semantic admission.
+`[uploads].recovery_attempts` includes the first source operation. The existing
+upload time, request and byte budgets still bound every retry.
 
 The process records only hashes of the startup TOML and model declaration it
 actually reads. There is no hand-maintained `execution.json` or caller-authored

@@ -84,6 +84,14 @@ class UploadSettings:
     store_origin: str
     http: HttpsSettings
     limits: UploadLimits
+    recovery_attempts: int
+
+    def __post_init__(self):
+        if type(self.recovery_attempts) is not int:
+            raise ConfigurationRejected(f"{type(self.recovery_attempts)=} must be int for uploads.recovery_attempts.")
+
+        if self.recovery_attempts <= 0:
+            raise ConfigurationRejected(f"{self.recovery_attempts=} must be positive.")
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -351,6 +359,7 @@ def _uploads(table, read_file):
             "per_source_bytes",
             "total_bytes",
             "requests",
+            "recovery_attempts",
             "seconds",
             "exchange_seconds",
             "retirement_seconds",
@@ -363,6 +372,7 @@ def _uploads(table, read_file):
         require_store_origin(table["store_origin"]),
         _https(table, "Uploads", read_file),
         UploadLimits(table["per_source_bytes"], table["total_bytes"], table["requests"], table["seconds"]),
+        table["recovery_attempts"],
     )
 
 
