@@ -25,12 +25,11 @@ from nmrnet_provider.config import ConfigurationRejected, load_provider_config
 from nmrnet_provider.geometry_protocol import require_read_options
 from nmrnet_provider.interpreter import InputInterpreter, InterpreterEvidence, ModelReportedInputProblem
 from nmrnet_provider.process_reports import failure_evidence
-from provider_core.chat import ChatEndpoint
 from provider_core.diagnostics import operator_redactor
 from provider_core.interpreter import EndpointFactory, InterpretationFailed, ModelReportedInterpretationProblem
 from provider_core.interpreter_settings import InterpreterSettings
 from provider_core.process_signals import termination_signals
-from provider_core.transport import HttpTransport, require_unix_socket_path
+from provider_core.transport import require_unix_socket_path
 from provider_core.uploads import UploadInputRejected
 from provider_core.validation.upstream.nmr.v1.job_input import INPUT_SCHEMA, FeedInputFacts, VerifiedJobInput
 from provider_core.validation.upstream.nmr.v1.upload_response import UploadMember, UploadSet
@@ -55,7 +54,9 @@ def batch_budget(settings, *, probe):
     endpoint = settings.endpoints[0]
 
     try:
-        seconds = math.ceil(_CASE_COUNTS[probe] * (settings.timeout_seconds + endpoint.retirement_seconds) + 60)
+        seconds = math.ceil(
+            _CASE_COUNTS[probe] * (settings.policy["interpretation_budget_seconds"] + endpoint.retirement_seconds) + 60
+        )
     except (ValueError, OverflowError) as cause:
         raise ConfigurationRejected(
             "the selected interpreter batch must fit finite elapsed seconds.",
@@ -88,16 +89,15 @@ def admit_selection(configuration, *, proxy_socket, probe):
         "proxy_socket": proxy_socket,
         "configuration_sha256": config.source_sha256,
         "endpoint": json.loads(
-            ChatEndpoint(
-                endpoint.spec,
-                transport=None,
-                request_bytes=endpoint.request_bytes,
-                response_bytes=endpoint.response_bytes,
+            endpoint(
+                exchange_seconds=settings.policy["interpretation_budget_seconds"],
+                connect_seconds=settings.policy["connection_timeout_seconds"],
             ).identity
         ),
-        "timeout_seconds": settings.timeout_seconds,
+        "timeout_seconds": settings.policy["interpretation_budget_seconds"],
         "request_bytes": endpoint.request_bytes,
         "response_bytes": endpoint.response_bytes,
+        "error_response_bytes": endpoint.error_response_bytes,
         "retirement_seconds": endpoint.retirement_seconds,
         "probe": probe,
         "case_count": _CASE_COUNTS[probe],
@@ -335,31 +335,21 @@ async def run_batch(settings, cases, *, output, configuration_sha256, probe):
 
         endpoint = settings.endpoints[0]
 
-        carrier = ChatEndpoint(
-            endpoint.spec,
-            transport=HttpTransport(
-                trust=endpoint.trust,
-                proxy_socket=endpoint.proxy_socket,
-                exchange_seconds=settings.timeout_seconds,
-                retirement_seconds=endpoint.retirement_seconds,
-            ),
-            request_bytes=endpoint.request_bytes,
-            response_bytes=endpoint.response_bytes,
+        carrier = endpoint(
+            exchange_seconds=settings.policy["interpretation_budget_seconds"],
+            connect_seconds=settings.policy["connection_timeout_seconds"],
         )
 
         interpreter = InputInterpreter if probe == "formats" else _ProblemOnlyInterpreter
 
         conversation_settings = InterpreterSettings(
             (create_autospec(EndpointFactory, instance=True, return_value=carrier),),
-            policy={
-                "interpretation_budget_seconds": settings.timeout_seconds,
-                "reject_combined_messages_and_tools_over_bytes": 60000,
-                "end_model_visit_after_turns": 12,
-                "end_model_visit_after_rejections": 3,
-                "total_http_attempts_per_turn": 2,
-                "connection_timeout_seconds": 10,
-                "retain_history_up_to_bytes": 1024 * 1024,
-                "retain_history_up_to_records": 48,
+            policy=dict(settings.policy)
+            | {
+                "reject_combined_messages_and_tools_over_bytes": min(
+                    settings.policy["reject_combined_messages_and_tools_over_bytes"],
+                    60000,
+                ),
             },
             secrets=secrets,
         )

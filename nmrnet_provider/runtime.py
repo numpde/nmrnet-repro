@@ -23,19 +23,15 @@ def capture_interpreter_settings(config):
     """Share captured SDK factories across Jobs, with a fresh conversation per Job."""
     factories = config.interpreter.endpoints
 
-    policy = {
-        "interpretation_budget_seconds": config.interpreter.timeout_seconds,
-        "reject_combined_messages_and_tools_over_bytes": min(
+    policy = dict(config.interpreter.policy)
+
+    policy["reject_combined_messages_and_tools_over_bytes"] = min(
+        policy["reject_combined_messages_and_tools_over_bytes"],
+        *(
             factory.context_bytes
             for factory in factories
         ),
-        "end_model_visit_after_turns": 12,
-        "end_model_visit_after_rejections": 3,
-        "total_http_attempts_per_turn": 2,
-        "connection_timeout_seconds": 10,
-        "retain_history_up_to_bytes": 1024 * 1024,
-        "retain_history_up_to_records": 48,
-    }
+    )
 
     # As in SDK from_config, admit each routed carrier without starting I/O.
     for factory in factories:

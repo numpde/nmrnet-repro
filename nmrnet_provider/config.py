@@ -15,9 +15,10 @@ from provider_core.container_guard import require_container
 require_container()
 
 import hashlib
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from nmrnet_provider.input_preparation import require_preparation_settings
@@ -38,7 +39,13 @@ from provider_core.delivery_client import DeliveryEndpoint
 from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.configuration import ConfigurationSnapshot
 from provider_core.service_admission import ServiceAdmissionSettings
-from provider_core.interpreter_settings import capture_interpreter_endpoint, read_interpreter_endpoints
+
+from provider_core.interpreter_settings import (
+    InterpreterSettings,
+    capture_interpreter_endpoint,
+    read_interpreter_endpoints,
+)
+
 from provider_core.job_service import JobServicePolicy
 from provider_core.validation.upstream.nmr.v1.hello import AnalysisOffering
 from provider_core.startup_file import StartupFileRejected
@@ -69,7 +76,7 @@ class ConfigurationRejected(ValueError):
 @dataclass(frozen=True, slots=True, repr=False)
 class InterpreterConfig:
     endpoints: tuple[ChatEndpointFactory, ...]
-    timeout_seconds: float
+    policy: Mapping[str, int | float]
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -278,10 +285,12 @@ def _api(table, read_file):
 
 
 def _interpreter(table, read_file, digest):
-    _fields(table, {"timeout_seconds", "directory"}, "interpreter")
+    _fields(table, {"directory", "policy", "transport"}, "interpreter")
     directory = _path(table["directory"], "Interpreter directory")
 
-    require_positive_number(table["timeout_seconds"])
+    for table_name in ("policy", "transport"):
+        if type(table[table_name]) is not dict:
+            raise ConfigurationRejected(f"Interpreter {table_name=} must be a TOML table.")
 
     def read_definition(path, *, maximum_bytes):
         raw = read_file(path, maximum_bytes=maximum_bytes)
@@ -304,23 +313,34 @@ def _interpreter(table, read_file, digest):
 
     endpoints = []
 
-    for definition in definitions:
-        _fields(
-            definition,
-            {"configuration_id", "url", "model", "key_file"},
-            "interpreter endpoint",
-            {"ca_file", "reasoning_effort"},
-        )
-
-        endpoints.append(
-            capture_interpreter_endpoint(
+    try:
+        for definition in definitions:
+            _fields(
                 definition,
-                transport={"request_bytes": 65536, "response_bytes": 262144, "retirement_seconds": 5},
-                read_material=read_file,
+                {"configuration_id", "url", "model", "key_file"},
+                "interpreter endpoint",
+                {"ca_file", "reasoning_effort"},
             )
-        )
 
-    return InterpreterConfig(tuple(endpoints), table["timeout_seconds"])
+            endpoints.append(
+                capture_interpreter_endpoint(definition, transport=table["transport"], read_material=read_file)
+            )
+
+        # SDK admission keeps policy semantics at their owner without reopening
+        # captured endpoint material. Proxy binding happens later at process startup.
+        InterpreterSettings(endpoints, policy=table["policy"], secrets=())
+
+        for factory in endpoints:
+            factory(
+                exchange_seconds=table["policy"]["interpretation_budget_seconds"],
+                connect_seconds=table["policy"]["connection_timeout_seconds"],
+            )
+    except ConfigurationRejected:
+        raise
+    except (TypeError, ValueError) as cause:
+        raise ConfigurationRejected("interpreter settings were refused.", cause=cause) from None
+
+    return InterpreterConfig(tuple(endpoints), MappingProxyType(dict(table["policy"])))
 
 
 def _uploads(table, read_file):

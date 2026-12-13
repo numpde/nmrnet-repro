@@ -321,7 +321,7 @@ class ForegroundProcessTests(unittest.IsolatedAsyncioTestCase):
 
             self.assertIs(routed.api.identity, original.api.identity)
             self.assertIs(routed.uploads.limits, original.uploads.limits)
-            self.assertEqual(routed.interpreter.timeout_seconds, original.interpreter.timeout_seconds)
+            self.assertIs(routed.interpreter.policy, original.interpreter.policy)
 
             with self.assertRaises(ValueError):
                 route_provider_config(
@@ -354,7 +354,7 @@ class ForegroundProcessTests(unittest.IsolatedAsyncioTestCase):
                 interpreter=replace(
                     fixture.config.interpreter,
                     endpoints=(endpoint,),
-                    timeout_seconds=3,
+                    policy=dict(fixture.config.interpreter.policy) | {"interpretation_budget_seconds": 3},
                 ),
             )
 

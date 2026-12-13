@@ -64,6 +64,11 @@ image, compiles each installed native role's SDK contract without loading models
 then requires the incumbent provider's clean SDK retirement before
 replacing workers. `down` preserves named state volumes.
 
+Interpreter conversation and transport limits live in `[interpreter.policy]` and
+`[interpreter.transport]` in that same captured provider TOML. Endpoint key and CA
+material are captured once. Proxy binding preserves those captured grants and
+limits, while the SDK owns their semantic admission.
+
 The process records only hashes of the startup TOML and model declaration it
 actually reads. There is no hand-maintained `execution.json` or caller-authored
 image/source attestation. Native runtime and model-byte observations remain

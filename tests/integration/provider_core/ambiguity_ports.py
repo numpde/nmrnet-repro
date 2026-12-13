@@ -65,5 +65,5 @@ def selected_files(root):
     """Use the same closed configuration and sibling keys as the provider."""
     files = ConfigFiles(root)
     files.key.write_bytes(b"PRIVATE_PROBE_KEY\n")
-    files.write(files.raw.replace(b"timeout_seconds = 6", b"timeout_seconds = 45"))
+    files.write(files.raw.replace(b"interpretation_budget_seconds = 6", b"interpretation_budget_seconds = 45"))
     return files

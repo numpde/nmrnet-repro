@@ -11,6 +11,7 @@ from tests.fakes.attempts import retained_start, start_response
 from tests.integration.nmrnet.config_ports import ConfigFiles
 
 from nmrnet_inference.prediction_contribution import PredictionContribution, construct_prediction
+from nmrnet_provider import config as config_module
 from nmrnet_provider.config import load_provider_config
 from nmrnet_provider.geometry_client import GeometryClient
 from nmrnet_provider.interpreter import InputInterpreter
@@ -18,6 +19,7 @@ from nmrnet_provider.runtime import capture_interpreter_settings, new_input_prep
 from nmrnet_provider.runtime_logging import reporting_settings
 from nmrnet_provider.smiles_client import SmilesClient
 from provider_core.execution_setup import ExecutionSettings
+from provider_core.interpreter_settings import InterpreterSettings
 from provider_core.attempt_record import AcknowledgedAttempt, acknowledge_start
 from provider_core.uploads import JobUploads
 from provider_core.validation.upstream.nmr.v1.attempt_response import read_start
@@ -38,6 +40,49 @@ def acknowledged_job(job_ref: str) -> AcknowledgedAttempt:
 
 
 class ConfiguredRuntimeTests(unittest.IsolatedAsyncioTestCase):
+    def test_interpreter_policy_and_transport_use_the_same_captured_revision(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            files = ConfigFiles(temporary)
+            selected = files.raw
+
+            changes = {
+                'interpretation_budget_seconds = 6': 'interpretation_budget_seconds = 7',
+                'reject_combined_messages_and_tools_over_bytes = 65536': 'reject_combined_messages_and_tools_over_bytes = 4096',
+                'end_model_visit_after_turns = 12': 'end_model_visit_after_turns = 4',
+                'end_model_visit_after_rejections = 3': 'end_model_visit_after_rejections = 2',
+                'total_http_attempts_per_turn = 2': 'total_http_attempts_per_turn = 3',
+                'connection_timeout_seconds = 10': 'connection_timeout_seconds = 0.25',
+                'retain_history_up_to_bytes = 1048576': 'retain_history_up_to_bytes = 8192',
+                'retain_history_up_to_records = 48': 'retain_history_up_to_records = 8',
+                'retirement_seconds = 5': 'retirement_seconds = 2',
+                'request_bytes = 65536': 'request_bytes = 8192',
+                'response_bytes = 262144': 'response_bytes = 4096',
+                'error_response_bytes = 262144': 'error_response_bytes = 2048',
+            }
+
+            for (previous, replacement) in changes.items():
+                selected = selected.replace(f'\n'
+                    f'{previous}\n'.encode(),
+                    f'\n'
+                    f'{replacement}\n'.encode())
+
+            files.write(selected)
+            config = load_provider_config(files.path)
+            captured = config_module.ConfigurationSnapshot.from_toml(selected).document['interpreter']
+
+            files.write(b'PRIVATE broken replacement')
+            files.key.unlink()
+
+            with patch('nmrnet_provider.runtime.InterpreterSettings', wraps=InterpreterSettings) as configure:
+                settings = capture_interpreter_settings(config)
+
+            self.assertEqual(captured['policy'], configure.call_args.kwargs['policy'])
+            self.assertEqual(('PRIVATE_MODEL_KEY',), settings.diagnostic_secrets)
+
+            for endpoint in config.interpreter.endpoints:
+                for (limit_name, limit_value) in captured['transport'].items():
+                    self.assertEqual(limit_value, getattr(endpoint, limit_name))
+
     async def test_each_job_reuses_captured_services_with_its_own_input_owners(self):
         with tempfile.TemporaryDirectory() as temporary:
             config = load_provider_config(ConfigFiles(temporary).path)

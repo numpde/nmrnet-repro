@@ -65,10 +65,11 @@ class InterpreterAmbiguityProbeRefusalTests(unittest.IsolatedAsyncioTestCase):
                 output.mkdir(mode=0o700)
                 carrier = scripted_carrier(cases[0], prepare=True, prepare_name=name, prepare_arguments=arguments)
 
-                with patch("interpreter_ambiguity.ChatEndpoint", return_value=carrier) as factory:
+                selected = settings(root)
+                with patch("provider_core.chat.ChatEndpoint", return_value=carrier) as factory:
                     self.assertEqual(
                         await run_batch(
-                            settings(root),
+                            selected,
                             cases,
                             output=output,
                             configuration_sha256="a" * 64,
@@ -98,10 +99,11 @@ class InterpreterAmbiguityProbeRefusalTests(unittest.IsolatedAsyncioTestCase):
 
             output.mkdir(mode=0o700)
 
-            with patch("interpreter_ambiguity.ChatEndpoint", return_value=carrier) as factory:
+            selected = settings(root)
+            with patch("provider_core.chat.ChatEndpoint", return_value=carrier) as factory:
                 self.assertEqual(
                     await run_batch(
-                        settings(root),
+                        selected,
                         cases,
                         output=output,
                         configuration_sha256="a" * 64,
@@ -145,9 +147,10 @@ class InterpreterAmbiguityProbeRefusalTests(unittest.IsolatedAsyncioTestCase):
 
             output.mkdir(mode=0o700)
 
-            with patch("interpreter_ambiguity.ChatEndpoint", return_value=carrier) as factory:
+            selected = settings(root)
+            with patch("provider_core.chat.ChatEndpoint", return_value=carrier) as factory:
                 task = asyncio.create_task(
-                    run_batch(settings(root), cases, output=output, configuration_sha256="a" * 64, probe="ambiguity")
+                    run_batch(selected, cases, output=output, configuration_sha256="a" * 64, probe="ambiguity")
                 )
 
                 self.addCleanup(release.set)
@@ -202,9 +205,10 @@ class InterpreterAmbiguityProbeRefusalTests(unittest.IsolatedAsyncioTestCase):
                 output.mkdir(mode=0o700)
                 carrier = scripted_carrier(cases[0], issue="other_input_problem", prepare=prepare)
 
-                with patch("interpreter_ambiguity.ChatEndpoint", return_value=carrier) as factory:
+                selected = settings(root)
+                with patch("provider_core.chat.ChatEndpoint", return_value=carrier) as factory:
                     result = await run_batch(
-                        settings(root),
+                        selected,
                         cases,
                         output=output,
                         configuration_sha256="a" * 64,
@@ -230,10 +234,11 @@ class InterpreterAmbiguityProbeRefusalTests(unittest.IsolatedAsyncioTestCase):
             output.mkdir(mode=0o700)
             carrier = scripted_carrier(cases[0], operational=OSError("PRIVATE_PROBE_KEY operator cause"))
 
-            with patch("interpreter_ambiguity.ChatEndpoint", return_value=carrier) as factory:
+            selected = settings(root)
+            with patch("provider_core.chat.ChatEndpoint", return_value=carrier) as factory:
                 self.assertEqual(
                     await run_batch(
-                        settings(root),
+                        selected,
                         cases,
                         output=output,
                         configuration_sha256="a" * 64,
@@ -262,9 +267,10 @@ class InterpreterAmbiguityProbeRefusalTests(unittest.IsolatedAsyncioTestCase):
             failure = ChatFailed("request_limit", "PRIVATE_PROBE_KEY operator cause")
             carrier = scripted_carrier(cases[0], operational=failure)
 
-            with patch("interpreter_ambiguity.ChatEndpoint", return_value=carrier) as factory:
+            selected = settings(root)
+            with patch("provider_core.chat.ChatEndpoint", return_value=carrier) as factory:
                 result = await run_batch(
-                    settings(root),
+                    selected,
                     cases,
                     output=output,
                     configuration_sha256="a" * 64,
@@ -303,9 +309,10 @@ class InterpreterFormatChoiceRefusalTests(unittest.IsolatedAsyncioTestCase):
                 output.mkdir(mode=0o700)
                 carrier = format_carrier(cases[0], changes=changes)
 
-                with patch("interpreter_ambiguity.ChatEndpoint", return_value=carrier) as factory:
+                selected = settings(root)
+                with patch("provider_core.chat.ChatEndpoint", return_value=carrier) as factory:
                     result = await run_batch(
-                        settings(root),
+                        selected,
                         cases,
                         output=output,
                         configuration_sha256="a" * 64,
@@ -335,9 +342,10 @@ class InterpreterFormatChoiceRefusalTests(unittest.IsolatedAsyncioTestCase):
                 output.mkdir(mode=0o700)
                 carrier = format_carrier(case, changes={"selection": [1, 2]})
 
-                with patch("interpreter_ambiguity.ChatEndpoint", return_value=carrier):
+                selected = settings(root)
+                with patch("provider_core.chat.ChatEndpoint", return_value=carrier):
                     result = await run_batch(
-                        settings(root),
+                        selected,
                         [case],
                         output=output,
                         configuration_sha256="a" * 64,
@@ -366,10 +374,11 @@ class InterpreterFormatChoiceRefusalTests(unittest.IsolatedAsyncioTestCase):
                     prepare=not problem
                 )
 
-                with patch("interpreter_ambiguity.ChatEndpoint", return_value=carrier):
+                selected = settings(root)
+                with patch("provider_core.chat.ChatEndpoint", return_value=carrier):
                     self.assertEqual(
                         await run_batch(
-                            settings(root),
+                            selected,
                             cases,
                             output=output,
                             configuration_sha256="a" * 64,

@@ -86,7 +86,21 @@ retirement_seconds = 1
 {ca}
 [interpreter]
 directory = {json.dumps(str(self.endpoint_directory))}
-timeout_seconds = 6
+[interpreter.policy]
+interpretation_budget_seconds = 6
+reject_combined_messages_and_tools_over_bytes = 65536
+end_model_visit_after_turns = 12
+end_model_visit_after_rejections = 3
+total_http_attempts_per_turn = 2
+connection_timeout_seconds = 10
+retain_history_up_to_bytes = 1048576
+retain_history_up_to_records = 48
+
+[interpreter.transport]
+retirement_seconds = 5
+request_bytes = 65536
+response_bytes = 262144
+error_response_bytes = 262144
 [uploads]
 store_origin = {json.dumps(store_origin)}
 per_source_bytes = 1048576
