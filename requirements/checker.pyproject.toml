@@ -4,7 +4,7 @@ version = "0"
 requires-python = ">=3.14,<3.15"
 dependencies = [
   "provider-core[api]==0.17.26",
-  "nmr-input==0.2.11",
+  "nmr-input==0.2.12",
   "ruff==0.15.15",
   "packaging==26.3",
   "tomli-w==1.2.0"
@@ -21,4 +21,4 @@ wheel = "https://github.com/numpde/nmr-provider-tools/releases/download/nmr-diag
 sha256 = "8f854147f053122a1126ff2694e3fb39bd6efc7a9319bdfd64520ff10e986794"
 
 [tool.wheelhouse.sources.nmr-input]
-page = "https://raw.githubusercontent.com/numpde/nmr-input/191dc3c8e371dd9382cd4b14110933439e871cdd/simple/nmr-input.html"
+page = "https://raw.githubusercontent.com/numpde/nmr-input/f5920f8a9262f2f032603b9f16705e6e8eb4a43e/simple/nmr-input.html"
