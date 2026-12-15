@@ -11,7 +11,7 @@ nmrnet_inference = "INFO"
 
 [diagnostics]
 operator = ["public", "input", "operator"]
-job = ["public", "input"]
+job = ["public", "input", "external"]
 model = ["public", "input"]
 
 [api]
