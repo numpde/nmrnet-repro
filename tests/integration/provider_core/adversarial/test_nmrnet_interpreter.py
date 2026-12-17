@@ -601,10 +601,11 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
             ports.uploads.acquire.assert_not_awaited()
             self.assertTrue(first.retirement_confirmed and unused.retirement_confirmed)
 
-    async def test_endpoint_refusal_supersedes_previous_input_advice(self):
+    async def test_endpoint_refusal_supersedes_previous_input_advice(self) -> None:
+        """An unavailable service gives no basis to recommend changing input units."""
         ports = SessionPorts()
 
-        async def respond(_headers, _raw):
+        async def respond(_headers: object, _raw: bytes) -> bytes:
             return tool_reply(
                 "report",
                 "report_interpretation_problem",
@@ -618,11 +619,13 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
             )
 
             owner = ports.owner(chooser.run, chooser=chooser)
+
             reporting = ReportingSettings.from_config(
                 {"logging": {"level": "INFO"}, "diagnostics": {"job": ["public", "input", "external"]}}
             )
 
             session = ports.make_session(owner, reporting=reporting)
+
             self.addAsyncCleanup(session.retire)
 
             outcome = await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)

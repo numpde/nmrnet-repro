@@ -311,7 +311,7 @@ class ModelReportedInputProblem(DiagnosticError):
         self.explanation = report.explanation
 
 
-def interpretation_guidance(failure):
+def interpretation_guidance(failure: BaseException) -> str:
     """Only the SDK-selected report can supply a current molecular input issue."""
     report = current_model_report(failure)
 
