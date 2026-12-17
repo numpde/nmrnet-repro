@@ -45,10 +45,25 @@ separate. Run `make hub/setup` to install the pinned host release and
 `make hub/verify` to verify it. `make tmp/clean` and `make images/retire` preserve current borrowers and
 unfinished work. Scientific payloads remain durable under `data/`.
 
-Run provider runtime checks with `make test PROFILE=provider TEST_SUITE=provider-runtime DOCKER_CONTEXT=science`.
-Check the installed provider entry point with
-`make test PROFILE=checker TEST_SUITE=provider-imports DOCKER_CONTEXT=science`.
-This isolated Python invocation checks the image without importing mounted source.
+Compose reads the whole test declaration, so supply `WHEELHOUSE` even for
+suites that do not mount it. The runtime suite uses the installed provider.
+The imports suite checks the installed checker entry point in isolated Python.
+
+```sh
+make test PROFILE=provider TEST_SUITE=provider-runtime DOCKER_CONTEXT=science WHEELHOUSE=/path/to/wheelhouse
+make test PROFILE=checker TEST_SUITE=provider-imports DOCKER_CONTEXT=science WHEELHOUSE=/path/to/wheelhouse
+```
+
+After an SDK change, build the checker against the new lock before acquiring
+its matching protocol fixtures. An old checker selects fixtures for its own
+installed SDK version. Only acquisition needs network access.
+
+```sh
+make build PROFILE=checker DOCKER_CONTEXT=science WHEELHOUSE=/path/to/wheelhouse
+make test/support/acquire DOCKER_CONTEXT=science WHEELHOUSE=/path/to/wheelhouse NETWORK_INTERFACE="$WLAN_INTERFACE"
+make test PROFILE=checker TEST_SUITE=provider-core DOCKER_CONTEXT=science WHEELHOUSE=/path/to/wheelhouse
+```
+
 Run user-client contracts with `make test/api-client API_REPOSITORY=/path/to/nmr-api-v1 DOCKER_CONTEXT=science`.
 The API's existing networkless Python runner owns the client lane and reads only
 its test subtree and four scientific fixtures. Provider runtime dependencies stay
