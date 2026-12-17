@@ -55,8 +55,8 @@ make test PROFILE=checker TEST_SUITE=provider-imports DOCKER_CONTEXT=science WHE
 ```
 
 After an SDK change, build the checker against the new lock before acquiring
-its matching protocol fixtures. An old checker selects fixtures for its own
-installed SDK version. Only acquisition needs network access.
+its matching protocol fixtures. Acquisition checks the same image inputs as
+the test suite and stops before network access if the checker is stale.
 
 ```sh
 make build PROFILE=checker DOCKER_CONTEXT=science WHEELHOUSE=/path/to/wheelhouse

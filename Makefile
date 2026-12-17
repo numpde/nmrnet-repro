@@ -81,4 +81,4 @@ provider/prepare: ## Prepare the scientific Uni-Core wheel and durable model ass
 .PHONY: test/support/acquire
 test/support/acquire: ## Acquire the installed SDK's exact source fakes for consumer protocol tests.
 	@$(provider_inputs); pool=$$(choose WHEELHOUSE); route=$$(choose_network_interface "$$NETWORK_INTERFACE_INPUT" "$$NETWORK_INTERFACE_INPUT_ORIGIN"); \
-	exec bash "$(REPOSITORY_ROOT)/tools/test_support.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$pool" "$$route"
+	exec bash "$(REPOSITORY_ROOT)/make/test_support.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" "$$pool" "$$route"

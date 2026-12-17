@@ -9,11 +9,9 @@ export NMR_SELECTED_DOCKER_ENDPOINT=$endpoint
 source "$tools/container_operation.sh"
 operation_begin "$root" test-support-acquire provider-core result.json
 run=$operation_record_run
-operation_call --controller 'capture SDK witness declaration' untimed stdio \
-    bash -c 'trap "" HUP INT TERM; exec "$@"' bash python3 -I -S -B "$HUB_RELEASE_ROOT/hub/image_build.py" source "$root" "$run"
-operation_call 'select installed protocol-test image' 30 stdio python3 -I -S -B \
-    "$HUB_RELEASE_ROOT/hub/image_build.py" selected-image "$root" checker "$endpoint" > "$run/inputs/image.id"
-read -r image < "$run/inputs/image.id"
+source "$tools/test.sh"
+test_capture checker
+read -r image < "$run/inputs/test-image.id"
 operation_call --controller --acquisition-receipt "$run/logs/acquisition.retired" \
     'acquire exact SDK protocol witnesses' untimed stdio bash "$tools/acquire.sh" "$endpoint" "$image" "$route" \
     --retired-receipt "$run/logs/acquisition.retired" --read-only --cap-drop ALL --security-opt no-new-privileges \
