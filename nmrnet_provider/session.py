@@ -23,7 +23,7 @@ from nmr_diagnostics import DiagnosticError, Sensitive, Sensitivity, snapshot
 from nmrnet_inference.prediction_contribution import PredictionBatch
 from nmrnet_provider.input_geometry import InputRejected
 from nmrnet_provider.input_preparation import PreparationRetirementFailed
-from nmrnet_provider.interpreter import InterpreterEvidence
+from nmrnet_provider.interpreter import InterpreterEvidence, interpretation_guidance
 from nmrnet_provider.prepared_input import GeneratedJobInput, PreparedJobInput
 from nmrnet_provider.result import ResultCapacityExceeded, ResultPlan
 
@@ -38,6 +38,7 @@ from provider_core.attempt_record import AcknowledgedAttempt, LocalExecutionPhas
 from provider_core.conversation_errors import ToolRejected
 from provider_core.contribution_errors import ErrorCode
 from provider_core.execution import ExecutionStopped
+from provider_core.failure_projection import job_summary
 from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.diagnostics import operator_redactor
 from provider_core.interpreter import InterpretationFailed, InterpretationInputRejected
@@ -375,10 +376,8 @@ class NMRNetSession:
             elif isinstance(cause, (InterpretationFailed, InterpretationInputRejected, ToolRejected)):
                 code = FailureCode.INTERPRETATION_FAILED
 
-                message = (
-                    "NMRNet could not establish executable molecular input through interpretation. "
-                    "Prediction did not run. This does not establish that the scientific input is invalid."
-                )
+                # Select service advice before freezing the native cause below.
+                message = job_summary(cause, "NMRNet could not interpret this Job.") + " Prediction did not run."
             else:
                 code = FailureCode.INVALID_INPUT
 
@@ -404,9 +403,8 @@ class NMRNetSession:
         source_fingerprint = Sensitive(instructions.identity.input_fingerprint, Sensitivity.INPUT)
 
         if isinstance(cause, (InterpretationFailed, InterpretationInputRejected, ToolRejected)):
-            failure = DiagnosticError(
-                t"Input interpretation did not establish executable molecular input; {source_fingerprint=}"
-            )
+            guidance = Sensitive(interpretation_guidance(cause), Sensitivity.PUBLIC)
+            failure = DiagnosticError(t"{guidance} {source_fingerprint=}")
         else:
             input_reason = Sensitive(str(cause), Sensitivity.INPUT)
 

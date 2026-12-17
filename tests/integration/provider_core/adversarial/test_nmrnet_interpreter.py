@@ -601,6 +601,42 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
             ports.uploads.acquire.assert_not_awaited()
             self.assertTrue(first.retirement_confirmed and unused.retirement_confirmed)
 
+    async def test_endpoint_refusal_supersedes_previous_input_advice(self):
+        ports = SessionPorts()
+
+        async def respond(_headers, _raw):
+            return tool_reply(
+                "report",
+                "report_interpretation_problem",
+                {"issue": "source_unit_unclear", "message": "PRIVATE_SOURCE_EXCERPT"},
+            )
+
+        async with TlsPeer("success", response_factory=respond) as first, TlsPeer("success", response_status=403) as last:
+            chooser = fixture_interpreter(
+                (chat_endpoint(first, identifier="first"), chat_endpoint(last, identifier="last")),
+                timeout_seconds=4,
+            )
+
+            owner = ports.owner(chooser.run, chooser=chooser)
+            reporting = ReportingSettings.from_config(
+                {"logging": {"level": "INFO"}, "diagnostics": {"job": ["public", "input", "external"]}}
+            )
+
+            session = ports.make_session(owner, reporting=reporting)
+            self.addAsyncCleanup(session.retire)
+
+            outcome = await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+            diagnostic = AttemptDiagnostic(ports.acknowledged, outcome.error, reporting=reporting)
+            text = diagnostic.job_text(ports.acknowledged, outcome_summary=outcome.message)
+
+            self.assertEqual((1, 1), (len(first.requests), len(last.requests)))
+            self.assertIn("interpretation service rejected", outcome.message)
+            self.assertIn("Prediction did not run", text)
+            self.assertNotIn("Specify angstrom", text)
+            self.assertNotIn("PRIVATE_SOURCE_EXCERPT", text)
+            self.assertNotIn("PRIVATE_SOURCE_EXCERPT", json.dumps(diagnostic.job_diagnostic(ports.acknowledged)))
+            self.assertEqual([], ports.worker.events)
+
     async def test_expected_reader_rejection_returns_only_its_safe_reason(self) -> None:
         ports = SessionPorts()
         failure = InputRejected("Cannot select those records.", diagnostic="PRIVATE reader dump")

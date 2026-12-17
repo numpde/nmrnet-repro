@@ -158,7 +158,8 @@ class InterpreterPreparationTests(unittest.IsolatedAsyncioTestCase):
             chooser = fixture_interpreter(
                 (
                     chat_endpoint(unavailable, identifier="first"),
-                    chat_endpoint(waiting, identifier="second", exchange_seconds=2),
+                    # Keep the input deadline ahead of the HTTP deadline even with minimum retry jitter.
+                    chat_endpoint(waiting, identifier="second", exchange_seconds=5),
                 ),
                 timeout_seconds=6,
             )

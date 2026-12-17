@@ -56,6 +56,7 @@ from provider_core.conversation import (
 
 from provider_core.diagnostics import operator_redactor
 from provider_core.diagnostic_reporting import capture_diagnostic
+from provider_core.failure_projection import current_model_report
 from provider_core.interpreter import ModelReportedInterpretationProblem, ModelWindowExpired
 from provider_core.response_json import ResponseRejected
 from provider_core.result_verbosity import ResultVerbosity
@@ -308,6 +309,16 @@ class ModelReportedInputProblem(DiagnosticError):
 
         self.issue = report.issue
         self.explanation = report.explanation
+
+
+def interpretation_guidance(failure):
+    """Only the SDK-selected report can supply a current molecular input issue."""
+    report = current_model_report(failure)
+
+    if (report is not None) and (type(report.__cause__) is ModelReportedInputProblem):
+        return _PROBLEM_GUIDANCE[report.__cause__.issue]
+
+    return "Input interpretation did not establish executable molecular input."
 
 
 class InspectionUnavailable(RuntimeError):
