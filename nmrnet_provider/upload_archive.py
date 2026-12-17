@@ -11,7 +11,7 @@ require_container()
 
 import json
 from io import BytesIO
-from zipfile import is_zipfile
+from zipfile import BadZipFile, is_zipfile
 
 from nmrnet_inference.predict import MAX_INPUT_BYTES
 from nmrnet_provider.input_geometry import InputRejected
@@ -20,12 +20,15 @@ from nmrnet_provider.input_geometry import InputRejected
 def is_archive(source: bytes) -> bool:
     """Recognize truncated ordinary ZIP headers too, without format fallback."""
 
-    return (
-        source.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08", b"PK\x06\x06")) or
-        is_zipfile(
-            BytesIO(source)
-        )
-    )
+    if source.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08", b"PK\x06\x06")):
+        return True
+
+    try:
+        return is_zipfile(BytesIO(source))
+    except (BadZipFile, ValueError) as cause:
+        message = "Cannot read the ZIP directory. Recreate the archive or upload the structure file directly."
+
+        raise InputRejected(message) from cause
 
 
 def inspect_upload(source: bytes, *, max_members: int, max_listing_bytes: int) -> dict[str, object]:

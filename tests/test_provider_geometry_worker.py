@@ -12,7 +12,9 @@ import base64
 import copy
 import hashlib
 import json
+import struct
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -51,6 +53,24 @@ def decoded(value):
 class GeometryContributionTests(unittest.TestCase):
     def setUp(self):
         self.reader = construct_geometry(startup=UPLOAD_LIMITS)
+
+    def test_invalid_prefixed_zip_is_correctable_before_inspection_or_geometry_parsing(self):
+        # A prefix bypasses the ordinary ZIP magic. The directory size points
+        # before the start of the file, so even the format probe can fail.
+        source = bytearray(b"prefix" + archive((("private.xyz", b"C 0 0 0"),)))
+        struct.pack_into("<I", source, source.rindex(b"PK\x05\x06") + 12, len(source) + 1)
+        encoded = encode_source_bytes(bytes(source))
+
+        for operation, request in (
+            (self.reader.inspect_upload, SourceBytes(source_base64=encoded)),
+            (self.reader.read_geometry, replace(self.input(), source_base64=encoded)),
+        ):
+            with self.subTest(operation=operation.__name__):
+                failure = decoded(operation(scientific_input=request)).outcome
+                self.assertIsInstance(failure, DiagnosticSnapshot)
+                reason = render(failure, allowed=frozenset({Sensitivity.PUBLIC, Sensitivity.INPUT}))
+                self.assertIn("ZIP", reason)
+                self.assertNotIn("private.xyz", reason)
 
     def test_reader_startup_controls_archive_budgets_and_keeps_exact_reads_independent(self):
         source = Path('tests/fixtures/preparation/normative/mixed_records.xyz').read_bytes()
