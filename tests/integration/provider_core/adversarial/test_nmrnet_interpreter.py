@@ -533,12 +533,13 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
         )
 
         report = "PRIVATE_SOURCE_EXCERPT " + "x" * 1500
+        issues = iter(("source_unit_unclear", "other_input_problem"))
 
         async def respond(_headers: object, _raw: bytes) -> bytes:
             return tool_reply(
                 "report",
                 "report_interpretation_problem",
-                {"issue": "other_input_problem", "message": report}
+                {"issue": next(issues), "message": report}
             )
 
         async with TlsPeer("success", response_factory=respond) as peer:
@@ -576,6 +577,7 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
                 diagnostic.job_text(ports.acknowledged, outcome_summary=outcome.message),
                 json.dumps(diagnostic.job_diagnostic(ports.acknowledged)),
             ):
+                self.assertNotIn("Specify angstrom", job_projection)
                 self.assertIn("could not select molecular input", job_projection)
                 self.assertIn("SMILES with an explicit conformer count", job_projection)
                 self.assertNotIn("PRIVATE_SOURCE_EXCERPT", job_projection)
@@ -636,6 +638,7 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn("interpretation service rejected", outcome.message)
             self.assertIn("Prediction did not run", text)
             self.assertNotIn("Specify angstrom", text)
+            self.assertNotIn("Specify angstrom", json.dumps(diagnostic.job_diagnostic(ports.acknowledged)))
             self.assertNotIn("PRIVATE_SOURCE_EXCERPT", text)
             self.assertNotIn("PRIVATE_SOURCE_EXCERPT", json.dumps(diagnostic.job_diagnostic(ports.acknowledged)))
             self.assertEqual([], ports.worker.events)

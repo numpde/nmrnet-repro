@@ -296,11 +296,11 @@ class ModelReportedInputProblem(DiagnosticError):
     """End selection with an unverified model report and retain its private evidence."""
 
     def __init__(self, report: _InputProblemReport) -> None:
-        """Expose provider-written guidance and keep the model explanation private."""
+        """Keep historical guidance with its operator evidence. Only the final issue is public."""
 
         # Even after credential redaction, the admitted explanation may contain
         # private molecular data. Public guidance comes only from the issue category.
-        guidance = Sensitive(_PROBLEM_GUIDANCE[report.issue], Sensitivity.PUBLIC)
+        guidance = Sensitive(_PROBLEM_GUIDANCE[report.issue], Sensitivity.OPERATOR)
 
         issue = Sensitive(report.issue, Sensitivity.OPERATOR)
         explanation = Sensitive(Sensitive(report.explanation, Sensitivity.INPUT), Sensitivity.EXTERNAL)
