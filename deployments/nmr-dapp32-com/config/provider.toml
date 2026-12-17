@@ -8,6 +8,7 @@ level = "WARNING"
 nmrnet_provider = "INFO"
 nmrnet_inference = "INFO"
 "provider_core.runner" = "INFO"
+"provider_core.hello_publisher" = "INFO"
 
 [diagnostics]
 operator = ["public", "input", "operator"]
