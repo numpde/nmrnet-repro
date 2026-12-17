@@ -45,13 +45,13 @@ separate. Run `make hub/setup` to install the pinned host release and
 `make hub/verify` to verify it. `make tmp/clean` and `make images/retire` preserve current borrowers and
 unfinished work. Scientific payloads remain durable under `data/`.
 
-Compose reads the whole test declaration, so supply `WHEELHOUSE` even for
-suites that do not mount it. The runtime suite uses the installed provider.
-The imports suite checks the installed checker entry point in isolated Python.
+The runtime suite uses the installed provider. The imports suite checks the
+installed checker entry point in isolated Python. Both run offline without
+a wheelhouse.
 
 ```sh
-make test PROFILE=provider TEST_SUITE=provider-runtime DOCKER_CONTEXT=science WHEELHOUSE=/path/to/wheelhouse
-make test PROFILE=checker TEST_SUITE=provider-imports DOCKER_CONTEXT=science WHEELHOUSE=/path/to/wheelhouse
+make test PROFILE=provider TEST_SUITE=provider-runtime DOCKER_CONTEXT=science
+make test PROFILE=checker TEST_SUITE=provider-imports DOCKER_CONTEXT=science
 ```
 
 After an SDK change, build the checker against the new lock before acquiring
