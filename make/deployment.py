@@ -3,9 +3,8 @@
 import argparse
 import json
 from pathlib import Path
-import re
 
-from hub.deployment import observed_service_images, service_probe, write_argv
+from hub.deployment import compose_argv, observed_service_images, service_probe, write_argv
 
 
 ROLES = ("provider", "prediction", "reader", "smiles")
@@ -23,30 +22,6 @@ RUNTIME_VOLUMES = frozenset(
         "api-outbox",
     }
 )
-
-
-def compose_argv(root, deployment):
-    root = Path(root).resolve(strict=True)
-    directory = root / "deployments" / deployment
-
-    if (re.fullmatch(r"[a-z0-9][a-z0-9_-]*", deployment) is None) or not directory.is_dir():
-        raise ValueError(f"Cannot select {deployment=}: choose an existing deployment")
-
-    return [
-        "compose",
-        "--project-directory",
-        str(root),
-        "--env-file",
-        "/dev/null",
-        "-f",
-        str(root / "compose/inference.yaml"),
-        "-f",
-        str(directory / "compose.yaml"),
-        "-f",
-        str(root / "compose/provider.yaml"),
-        "-f",
-        str(directory / "provider.yaml"),
-    ]
 
 
 def image_refs(rendered, output):
@@ -142,7 +117,7 @@ def main():
     options = parser.parse_args()
 
     if options.action == "compose-argv":
-        write_argv(options.output, compose_argv(options.root, options.deployment))
+        write_argv(options.output, compose_argv(options.root, options.deployment, inference=True, provider=True))
     elif options.action == "image-refs":
         image_refs(json.loads(Path(options.rendered).read_text()), options.output)
     else:
