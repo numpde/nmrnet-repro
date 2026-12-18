@@ -18,31 +18,22 @@ configured local Unix-socket contexts; unattended commands fail without a
 selection. The selected socket stays fixed for the whole operation. Run
 `make help` for maintained commands.
 
-The single target declaration is `compose/images.yaml`; normal package and image
-operations use the released common Make fragment. Use `make images/acquire` with
-an explicit WLAN, then `packages/tool`, `packages/prepare`, `packages/stage`,
-`packages/apply`, `packages/acquire`, `packages/check` and `build` for the selected
-`PROFILE`. Each actual installation has one project and complete Wheelhouse lock.
-Issued SDK/input requirements constrain resolution; they are never installed as
-separate dependency graphs. Scientific Dockerfiles consume the shared installed
-environment and retain only actual assembly.
+Run `make hub/setup NETWORK_INTERFACE=YOUR_INTERFACE` to verify or install
+the host tools pinned in `hub/release.json`. The [first-time setup commands](docs/reproduction.html#prerequisites)
+show how to select `DOCKER_CONTEXT`, `WHEELHOUSE` and `PROFILE`.
+With that profile's source prerequisites in place, `make packages/acquire`
+fetches and checks the committed selection. `make build` verifies it offline.
+Each profile has one complete lock including its SDK and input dependencies.
 
-The source cutover requires the qualified shared Tool/SDK distribution and normal
-complete-lock issuance before execution. First prepare the genuine Uni-Core wheel
-through `packages/unicore/prepare`, review its emitted `inference-project.patch`,
-and apply its exact wheel path/hash before inference `packages/lock`. No unknown
-wheel hash or PyPI fallback is supplied. The independently checked backend project
-is `requirements/build.pyproject.toml`; its complete lock is issued through the
-common standalone package contract. `provider/prepare` owns only scientific
-source/model preparation. Select package/build targets explicitly through the
-common front doors; it contains no second build-profile registry.
+For inference, prepare the Uni-Core wheel through `make packages/unicore/prepare`.
+Review `inference-project.patch` and apply its exact path and hash before
+updating the lock. The backend uses `requirements/build.pyproject.toml`
+and its own lock. `make provider/prepare` prepares the scientific inputs.
+Deployment still requires qualification of the installed models.
 
-Builds, tests, preparation and deployment retain captured inputs, logs and results
-under dated `tmp/` operations. Common capture, selection, leases, worker joins,
-publication and retirement have no local controller copies. Source distribution
-is authenticated by `hub/release.json`; runtime SDK identity remains
-separate. Run `make hub/setup` to install the pinned host release and
-`make hub/verify` to verify it. `make tmp/clean` and `make images/retire` preserve current borrowers and
+Host and runtime SDK pins are independent. Builds, tests, preparation and
+deployment retain inputs, logs and results under dated `tmp/` directories.
+`make tmp/clean` and `make images/retire` preserve current borrowers and
 unfinished work. Scientific payloads remain durable under `data/`.
 
 The runtime suite uses the installed provider. The imports suite checks the

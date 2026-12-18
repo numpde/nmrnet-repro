@@ -12,11 +12,10 @@ The geometry and checker projects also declare <code>nmr-input</code>, the share
 ZIP reader. Its wheel is part of both complete locks. The
 <a href="https://github.com/numpde/nmrnet-repro/blob/main/requirements/provider-core-release.json">SDK release record</a>
 identifies the matching source archive used by consumer protocol tests.</p>
-<p>After acquiring the pinned Wheelhouse tool, acquire and check the selected
-profile's locked wheels in an existing shared pool. Replace the pool path,
-Docker context and interface with your local selections:</p>
+<p>After installing Wheelhouse, acquire the locked wheels in an existing pool.
+Acquisition checks the wheels and the build verifies them offline.
+Replace the pool path, Docker context and interface with your local selections.</p>
 <pre><code>make packages/acquire PROFILE=provider WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
-make packages/check PROFILE=provider WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
 make build PROFILE=provider WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science</code></pre>
 <p>Acquisition uses the selected network interface. Builds install the locked
 wheels offline. The shared host tools retain source, dependency and image
