@@ -15,10 +15,12 @@ import asyncio
 import copy
 import hashlib
 import json
+from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import Enum, auto
+from functools import partial
 
-from nmr_diagnostics import DiagnosticError, Sensitive, Sensitivity, snapshot
+from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitive, Sensitivity, render, sensitivity, snapshot
 
 from nmrnet_inference.prediction_contribution import PredictionBatch
 from nmrnet_provider.input_geometry import InputRejected
@@ -38,7 +40,6 @@ from provider_core.attempt_record import AcknowledgedAttempt, LocalExecutionPhas
 from provider_core.conversation_errors import ToolRejected
 from provider_core.contribution_errors import ErrorCode
 from provider_core.execution import ExecutionStopped
-from provider_core.failure_projection import job_summary
 from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.diagnostics import operator_redactor
 from provider_core.interpreter import InterpretationFailed, InterpretationInputRejected
@@ -376,8 +377,7 @@ class NMRNetSession:
             elif isinstance(cause, (InterpretationFailed, InterpretationInputRejected, ToolRejected)):
                 code = FailureCode.INTERPRETATION_FAILED
 
-                # Select service advice before freezing the native cause below.
-                message = job_summary(cause, "NMRNet could not interpret this Job.") + " Prediction did not run."
+                message = "NMRNet could not interpret this Job. Prediction did not run."
             else:
                 code = FailureCode.INVALID_INPUT
 
@@ -402,45 +402,59 @@ class NMRNetSession:
 
         source_fingerprint = Sensitive(instructions.identity.input_fingerprint, Sensitivity.INPUT)
 
-        if isinstance(cause, (InterpretationFailed, InterpretationInputRejected, ToolRejected)):
+        if code is FailureCode.INTERPRETATION_FAILED:
             guidance = Sensitive(interpretation_guidance(cause), Sensitivity.PUBLIC)
             failure = DiagnosticError(t"{guidance} {source_fingerprint=}")
+            failure.__cause__ = cause
         else:
             input_reason = Sensitive(str(cause), Sensitivity.INPUT)
 
-            native_diagnostic = Sensitive(
-                Sensitive(cause.diagnostic if isinstance(cause, InputRejected) else None, Sensitivity.INPUT),
-                Sensitivity.EXTERNAL,
-            )
+            failure = DiagnosticError(t"Input preparation failed: {input_reason=}; {source_fingerprint=}")
 
-            failure = DiagnosticError(
-                t"Input preparation failed: {input_reason=}; {source_fingerprint=}; {native_diagnostic=}"
-            )
+        def related(current: BaseException) -> Iterator[DiagnosticSnapshot]:
+            if current is not failure:
+                return
 
-        failure.__cause__ = cause if retirement_failure is None else retirement_failure
+            if isinstance(cause, InputRejected):
+                with sensitivity(Sensitivity.INPUT, independent=True):
+                    native = Sensitive(Sensitive(cause.diagnostic, Sensitivity.INPUT), Sensitivity.EXTERNAL)
+                    reader = DiagnosticSnapshot.from_message(t"InputRejected: {native=}")
 
-        def related(current):
-            if (current is failure) and (interpreter_evidence is not None):
-                return interpreter_evidence.diagnostics
+                yield reader
 
-            if type(current) is PreparationRetirementFailed:
-                operation = () if current.operation_failure is None else (current.operation_failure,)
+            if code is not FailureCode.INTERPRETATION_FAILED:
+                yield self._operator_diagnostic("input_preparation", cause)
 
-                return (*operation, *(error for (_, error) in current.failures))
+            retirement = retirement_failure
 
-            return ()
+            while type(retirement) is PreparationRetirementFailed:
+                for (phase, error) in retirement.failures:
+                    yield self._operator_diagnostic(phase, error)
 
-        diagnostic = snapshot(failure, related=related)
+                retirement = retirement.operation_failure
+
+            if interpreter_evidence is not None:
+                yield from interpreter_evidence.diagnostics
 
         return AnalysisFailure(
             code=code,
             message=message,
-            error=diagnostic,
+            error=failure,
+            capture=partial(snapshot, related=related),
+            service_context="Prediction did not run." if code is FailureCode.INTERPRETATION_FAILED else None,
             evidence=evidence,
             reporting=self._reporting,
             diagnostic_secrets=self._diagnostic_secrets,
             input_diagnostics=self._input_preparation.input_diagnostics,
         )
+
+    def _operator_diagnostic(self, phase: str, error: BaseException) -> DiagnosticSnapshot:
+        """External model quotes must never grant access to a private native failure."""
+        captured = snapshot(error).redacted(self._redact)
+        details = render(captured, allowed=self._reporting.diagnostic_categories.operator_categories).splitlines()
+
+        with sensitivity(Sensitivity.OPERATOR, independent=True):
+            return DiagnosticSnapshot.from_message(t"{phase=}; {details=}")
 
     async def execute(self, handle, *, report_condition):
         """Run the prepared batch once and preserve original operational failures."""

@@ -55,6 +55,8 @@ from provider_core.attempt_record import (
 )
 
 from provider_core.controller import AttemptController, LiveStartPolicy
+from provider_core.chat_errors import ChatFailed
+from provider_core.conversation_errors import ConversationFailed
 from provider_core.execution import ExecutionStopped
 from provider_core.diagnostic_reporting import AttemptDiagnostic, ReportingSettings
 
@@ -495,13 +497,18 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         history = [{"endpoint_index": 0, "failure": {"type": "ChatFailed", "reason": "request_limit"}}]
         preparation.interpreter_diagnostics = InterpreterEvidence(json.dumps(history).encode(), ())
 
-        preparation.prepare.side_effect = InputRejected(
-            "Cannot read selected record: missing atoms.",
-            diagnostic="private native canary"
-        )
+        refusal = InputRejected("Cannot read selected record: missing atoms.", diagnostic="private native canary")
+        refusal.__cause__ = ValueError("private decoder detail")
+        preparation.prepare.side_effect = refusal
 
         reporting = ReportingSettings.from_config(
-            {"logging": {"level": "INFO"}, "diagnostics": {"operator": ["public", "input", "operator", "external"]}}
+            {
+                "logging": {"level": "INFO"},
+                "diagnostics": {
+                    "operator": ["public", "input", "operator", "external"],
+                    "job": ["public", "input", "external"],
+                },
+            }
         )
 
         session = self.make_session(preparation, reporting=reporting)
@@ -510,11 +517,26 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsInstance(outcome, AnalysisFailure)
         self.assertNotIn("private native", outcome.message)
         captured = outcome.error
-        private = render(captured, allowed=frozenset({Sensitivity.INPUT, Sensitivity.OPERATOR, Sensitivity.EXTERNAL}))
+        bound = AttemptDiagnostic(self.acknowledged, captured, reporting=reporting)
+        private = bound.operator_payload(
+            self.acknowledged,
+            outcome_summary=outcome.message,
+            failure_code=outcome.code.value,
+            maximum_bytes=MAX_EVIDENCE_BYTES,
+        ).decode()
 
         self.assertIn("private native canary", private)
+        self.assertIn("private decoder detail", private)
         self.assertEqual(history, json.loads(outcome.evidence.content)["interpreter_diagnostics"])
         self.assertNotIn("private native canary", render(captured))
+
+        text = bound.job_text(self.acknowledged, outcome_summary=outcome.message)
+
+        self.assertIn("missing atoms", text)
+
+        for surface in (text, json.dumps(bound.job_diagnostic(self.acknowledged))):
+            self.assertNotIn("private native canary", surface)
+            self.assertNotIn("private decoder detail", surface)
 
         self.assertNotIn(
             "private native canary",
@@ -735,13 +757,25 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
         self.allocate_prediction.assert_awaited_once_with()
 
     async def test_known_input_refusal_survives_failed_cleanup_and_same_owner_retirement_retry(self) -> None:
+        rejected = ChatFailed("http_status", "PRIVATE_RESPONSE")
+        service_failure = InterpretationFailed(((1, ConversationFailed("No successor", cause=rejected)),), ())
+
+        reporting = ReportingSettings.from_config({
+            "logging": {"level": "INFO"},
+            "diagnostics": {
+                "operator": ["public", "input", "operator", "external"],
+                "job": ["public", "input", "external"],
+            },
+        })
+
         for (refusal, code) in (
             (InputRejected("No usable geometry was selected."), "invalid_input"),
             (InterpretationInputRejected("The input exceeds the interpreter budget."), "interpretation_failed"),
             (InterpretationFailed((), ()), "interpretation_failed"),
+            (service_failure, "interpretation_failed"),
         ):
             with self.subTest(refusal=type(refusal).__name__):
-                cleanup = OSError("Input cleanup is not yet confirmed")
+                cleanup = OSError("PRIVATE_CLEANUP")
                 preparation = AsyncMock()
                 preparation.interpreter_diagnostics = InterpreterEvidence(b'{"event":"input_refused"}', ())
 
@@ -751,7 +785,7 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
                 )
 
                 preparation.retire.side_effect = [cleanup, None]
-                session = self.make_session(preparation)
+                session = self.make_session(preparation, reporting=reporting)
 
                 outcome = await session.prepare(
                     self.acknowledged,
@@ -763,6 +797,19 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(code, outcome.code.value)
                 self.assertIn(type(refusal).__name__, render(outcome.error))
                 self.assertEqual([], self.worker.events)
+
+                bound = AttemptDiagnostic(self.acknowledged, outcome.error, reporting=reporting)
+
+                message = bound.job_text(
+                    self.acknowledged,
+                    outcome_summary=outcome.message,
+                    primary_failure_explained=outcome.primary_failure_explained,
+                )
+
+                self.assertIn("PRIVATE_CLEANUP", render(outcome.error, allowed=frozenset(Sensitivity)))
+                self.assertNotIn("PRIVATE_CLEANUP", message)
+                self.assertNotIn("PRIVATE_CLEANUP", json.dumps(bound.job_diagnostic(self.acknowledged)))
+                self.assertEqual(int(refusal is service_failure), message.count("interpretation service rejected"))
 
                 with self.assertRaises(SessionRetirementFailed) as caught:
                     await session.retire()

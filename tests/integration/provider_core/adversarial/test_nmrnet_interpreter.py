@@ -632,10 +632,17 @@ class InterpreterBoundaryTests(unittest.IsolatedAsyncioTestCase):
 
             outcome = await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
             diagnostic = AttemptDiagnostic(ports.acknowledged, outcome.error, reporting=reporting)
-            text = diagnostic.job_text(ports.acknowledged, outcome_summary=outcome.message)
+
+            text = diagnostic.job_text(
+                ports.acknowledged,
+                outcome_summary=outcome.message,
+                primary_failure_explained=outcome.primary_failure_explained,
+            )
 
             self.assertEqual((1, 1), (len(first.requests), len(last.requests)))
-            self.assertIn("interpretation service rejected", outcome.message)
+            self.assertIn("interpretation service rejected", text.splitlines()[0])
+            self.assertEqual(1, text.count("interpretation service rejected"))
+            self.assertIn(outcome.error.occurrence, text)
             self.assertIn("Prediction did not run", text)
             self.assertNotIn("Specify angstrom", text)
             self.assertNotIn("Specify angstrom", json.dumps(diagnostic.job_diagnostic(ports.acknowledged)))
