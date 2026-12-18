@@ -4,7 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
-from hub.deployment import compose_argv, observed_service_images, service_probe, write_argv
+from hub.deployment import compose_argv, observed_service_images, configuration_probe, write_argv
 
 
 ROLES = ("provider", "prediction", "reader", "smiles")
@@ -22,21 +22,6 @@ RUNTIME_VOLUMES = frozenset(
         "api-outbox",
     }
 )
-
-
-def image_refs(rendered, output):
-    services = rendered["services"]
-    references = []
-
-    for role in ROLES:
-        image = services[role]["image"]
-
-        if not isinstance(image, str) or (not image):
-            raise ValueError(f"Cannot admit deployment: {role} has no literal image reference")
-
-        references.append(image)
-
-    write_argv(output, references)
 
 
 def _probe_mounts(rendered, role):
@@ -77,20 +62,7 @@ def admit(rendered_path, image_facts_path, inputs):
     probes = []
 
     for (role, image) in facts.items():
-        service = rendered["services"][role]
-        application = service.get("command")
-
-        if not isinstance(application, list) or not all(isinstance(word, str) for word in application):
-            raise ValueError(f"Cannot admit {role}: Compose command must be a literal argument list")
-
-        service_probe(
-            rendered,
-            role,
-            image,
-            Path(inputs) / f"config-{role}",
-            [*application, "--check-config"],
-            _probe_mounts(rendered, role),
-        )
+        configuration_probe(rendered, role, image, Path(inputs) / f"config-{role}", mounts=_probe_mounts(rendered, role))
 
         probes.append(f"config-{role}")
 
@@ -105,10 +77,6 @@ def main():
     compose.add_argument("root")
     compose.add_argument("deployment")
     compose.add_argument("output")
-    refs = commands.add_parser("image-refs")
-
-    refs.add_argument("rendered")
-    refs.add_argument("output")
     admission = commands.add_parser("admit")
 
     admission.add_argument("rendered")
@@ -118,8 +86,6 @@ def main():
 
     if options.action == "compose-argv":
         write_argv(options.output, compose_argv(options.root, options.deployment, inference=True, provider=True))
-    elif options.action == "image-refs":
-        image_refs(json.loads(Path(options.rendered).read_text()), options.output)
     else:
         admit(
             options.rendered,

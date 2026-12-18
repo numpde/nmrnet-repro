@@ -9,13 +9,8 @@ deployment_compose_argv() {
 }
 
 deployment_admit() {
-    local root=$1 rendered=$2 run=$3 endpoint=$4
-    local -a references probes
-
-    deployment_plan python3 -B -m make.deployment image-refs "$rendered" \
-        "$run/inputs/image-refs.argv"
-    mapfile -d '' -t references < "$run/inputs/image-refs.argv"
-    deployment_images "$run/inputs/image-facts.json" "${references[@]}"
+    local rendered=$2 run=$3 probe
+    local -a probes
     deployment_plan python3 -B -m make.deployment admit "$rendered" \
         "$run/inputs/image-facts.json" \
         "$run/inputs"
