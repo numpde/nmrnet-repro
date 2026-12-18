@@ -230,6 +230,7 @@ async def run_provider(
 ) -> None:
     """Retain the resident model until SDK Attempts and their input scopes settle."""
     stopping = asyncio.Event()
+    science_stopping = asyncio.Event()
 
     clients = provider_clients(config)
 
@@ -275,7 +276,7 @@ async def run_provider(
                         new_input_preparation=partial(
                             new_input_preparation,
                             config,
-                            stopping=stopping,
+                            stopping=science_stopping,
                             interpreter_settings=interpreter_settings,
                             on_notice=partial(notice, reporting=attempt_reporting),
                             reporting=attempt_reporting,
@@ -303,7 +304,7 @@ async def run_provider(
                     new_api=clients.new_api,
                     new_delivery=clients.new_delivery,
                     stopping=stopping,
-                    execution_stopping=stopping,
+                    execution_stopping=science_stopping,
                     allowed_job_states=frozenset({"open"}),
                     delivery_retry_initial_seconds=config.service.policy.feed_seconds,
                     delivery_retry_max_seconds=config.service.retry_max_seconds,

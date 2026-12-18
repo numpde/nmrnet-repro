@@ -158,6 +158,9 @@ class ForegroundProcessTests(unittest.IsolatedAsyncioTestCase):
                         offering.new_session()
 
                     self.assertEqual(2, len(loaded))
+                    service.options["stopping"].set()
+                    self.assertFalse(service.options["execution_stopping"].is_set())
+                    self.assertFalse(first_preparation._uploads._recovery.stopping.is_set())
                 finally:
                     try:
                         for preparation in reversed(preparations):
