@@ -241,13 +241,13 @@ class PredictionModelParityTests(unittest.TestCase):
             session.prepare((raw,) * predict.MAX_GEOMETRIES)
 
         loader.assert_not_called()
-        self.assertEqual(256, len(tensor_bytes))
+        self.assertEqual(32, len(tensor_bytes))
 
         print(  # noqa: T201 -- Emit bounded resource evidence from the maintained native qualification lane.
             "Batch tensor allocation: "
             + json.dumps(
                 {
-                    "geometries": 128,
+                    "geometries": predict.MAX_GEOMETRIES,
                     "atoms_per_geometry": 128,
                     "head_tensor_sets": len(tensor_bytes),
                     "retained_tensor_bytes": sum(tensor_bytes),

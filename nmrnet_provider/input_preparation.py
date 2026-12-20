@@ -16,9 +16,10 @@ import asyncio
 import hashlib
 from builtins import BaseExceptionGroup
 from contextlib import asynccontextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from enum import Enum, auto
 
+from nmrnet_inference.predict import MAX_GEOMETRIES
 from nmrnet_provider.geometry_protocol import require_read_options
 from nmrnet_provider.input_geometry import InputRejected, UploadMemberSource, UploadSource
 from nmrnet_provider.interpreter import InterpreterEvidence
@@ -30,7 +31,7 @@ from nmrnet_provider.prepared_input import (
     PreparedJobInput,
 )
 
-from nmrnet_provider.smiles_protocol import require_generation_deadline
+from nmrnet_provider.smiles import GenerationSettings
 from nmrnet_provider.submission import select_job_pasted, select_job_smiles
 from nmrnet_provider.worker_protocol import require_seconds
 from provider_core.conversation import independent_interruption_failure
@@ -39,6 +40,63 @@ from provider_core.attempt_record import AcknowledgedAttempt
 from provider_core.diagnostic_reporting import AttemptDiagnostic, ReportingSettings
 from provider_core.task_boundary import contain_task_exit
 from provider_core.validation.upstream.nmr.v1.job_input import VerifiedJobInput
+
+
+class WorkLimitExceeded(ValueError):
+    """A selection the provider cannot run without changing the requested science."""
+
+
+@dataclass(frozen=True, slots=True)
+class WorkLimits:
+    max_geometries: int
+    max_atoms: int
+    seconds_per_conformer: int
+    worker_overhead_seconds: int
+    seed: int
+    max_iterations: int
+
+    def __post_init__(self):
+        if not ((type(self.max_geometries) is int) and (1 <= self.max_geometries <= MAX_GEOMETRIES)):
+            raise ValueError(f"preparation.max_geometries must be an integer from 1 to {MAX_GEOMETRIES}.")
+
+        for name in ("seconds_per_conformer", "worker_overhead_seconds"):
+            value = getattr(self, name)
+            if (type(value) is not int) or (value <= 0):
+                raise ValueError(f"preparation.{name} must be a positive integer.")
+
+        # Validate the largest native timeout before opening any worker.
+        self.generation_budget(self.max_geometries)
+
+    def generation_budget(self, count):
+        self.require_count(count)
+
+        settings = GenerationSettings(
+            seed=self.seed,
+            max_iterations=self.max_iterations,
+            timeout_seconds=count * self.seconds_per_conformer,
+            max_atoms=self.max_atoms,
+        )
+
+        return (settings, settings.timeout_seconds + self.worker_overhead_seconds)
+
+    def require_count(self, count):
+        if (type(count) is not int) or (count < 1):
+            raise InputRejected(f"Request a whole number from 1 to {self.max_geometries} geometries.")
+
+        if count > self.max_geometries:
+            raise WorkLimitExceeded(
+                f"Requested {count} geometries. Request at most {self.max_geometries} per Job or split the batch."
+            )
+
+    def require_geometries(self, geometries):
+        self.require_count(len(geometries))
+
+        for geometry in geometries:
+            atoms = len(geometry.source_positions)
+            if atoms > self.max_atoms:
+                raise WorkLimitExceeded(
+                    f"Selected geometry contains {atoms} atoms. Supply at most {self.max_atoms}, including hydrogens."
+                )
 
 
 class InputWorkerCallLimit(RuntimeError):
@@ -98,14 +156,13 @@ def _selected_output(value):
         raise InputRejected(str(cause)) from cause
 
 
-def require_preparation_settings(*, generation_settings, generation_seconds, max_worker_calls, seconds):
+def require_preparation_settings(*, max_worker_calls, seconds):
     """Admit trusted budgets before startup acquires source or worker resources."""
 
     if not ((type(max_worker_calls) is int) and (max_worker_calls > 0)):
         raise ValueError("Cannot configure input preparation: the worker call limit must be a positive integer.")
 
     require_seconds(seconds)
-    require_generation_deadline(generation_settings, generation_seconds)
 
 
 class InputPreparation:
@@ -134,8 +191,7 @@ class InputPreparation:
         source_store_transport,
         allocate_reader,
         allocate_generator,
-        generation_settings,
-        generation_seconds,
+        work_limits,
         chooser,
         max_worker_calls,
         seconds,
@@ -143,8 +199,6 @@ class InputPreparation:
         diagnostic_secrets: tuple[str, ...] = (),
     ) -> None:
         require_preparation_settings(
-            generation_settings=generation_settings,
-            generation_seconds=generation_seconds,
             max_worker_calls=max_worker_calls,
             seconds=seconds,
         )
@@ -160,7 +214,7 @@ class InputPreparation:
         self._allocate_reader = allocate_reader
         self._allocate_generator = allocate_generator
 
-        (self._generation_settings, self._generation_seconds) = (generation_settings, generation_seconds)
+        self._work_limits = work_limits
         self._chooser = chooser
         self._chooser_task = None
         self._chooser_retirement_task = None
@@ -573,6 +627,9 @@ class InputPreparation:
 
             require_read_options(source_format, source_unit, selection, alternate_location)
 
+            if type(selection) is tuple:
+                self._work_limits.require_count(len(selection))
+
             if (member is not None) and ((type(member) is not str) or (not member)):
                 raise InputRejected("Cannot select ZIP content: member must be an exact nonempty name, or null for a direct file.")
 
@@ -608,6 +665,7 @@ class InputPreparation:
                     )
 
             self._require_choosing()
+            self._work_limits.require_geometries(geometries)
             method = source_format
 
             if source_format == "json":
@@ -664,6 +722,7 @@ class InputPreparation:
                     f"use an Upload with instructions for multiple geometries."
                 )
 
+            self._work_limits.require_geometries(geometries)
             method = {"table": "coordinate_table", "xyz": "xyz"}[source_format]
             self._candidate = PreparedJobInput(geometries, method, selected, output=selected_output)
             self._phase = _Phase.SELECTED
@@ -676,14 +735,15 @@ class InputPreparation:
             self._candidate = None
 
             selected_output = _selected_output(output)
+            (settings, operation_seconds) = self._work_limits.generation_budget(requested_count)
             selected = select_job_smiles(self._instructions, smiles=smiles, requested_count=requested_count)
 
             self._require_worker_budget()
 
             async with self._worker(
                 self._allocate_generator,
-                settings=self._generation_settings,
-                operation_seconds=self._generation_seconds
+                settings=settings,
+                operation_seconds=operation_seconds,
             ) as generator:
                 generated = await generator.generate(selected.source_bytes, selected.requested_count)
 

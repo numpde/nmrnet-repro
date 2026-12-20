@@ -18,7 +18,6 @@ import json
 import os
 import platform
 import warnings
-from itertools import batched
 
 from tools import artifacts, baseline_prepare
 
@@ -242,17 +241,10 @@ class ReleasedPredictionSession:
                         )
                     ]
 
-                    # SDK 0.7.6 retains eight notes of at most 2048 characters.
-                    # One artifact summary plus seven groups of twenty hashes
-                    # covers every admitted 128-geometry batch. Put these owned
-                    # facts first; excess original diagnostics get SDK omission
-                    # markers without displacing scientific evidence.
-                    for completed in batched(outcomes, 20):
+                    # Up to 15 completed hashes fit in one 2048-character SDK note.
+                    if outcomes:
                         notes.append(
-                            json.dumps({"completed_request_sha256": [
-                                item["request_sha256"]
-                                for item in completed
-                            ]})
+                            json.dumps({"completed_request_sha256": [item["request_sha256"] for item in outcomes]})
                         )
 
                     cause.__notes__ = notes + getattr(cause, "__notes__", [])

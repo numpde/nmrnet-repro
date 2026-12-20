@@ -681,7 +681,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         }
 
         with self.assertRaises(WorkerResultRejected) as caught:
-            prepared_conformers(reply, b"CCl", 1, seed=17, max_iterations=80, timeout_seconds=1)
+            prepared_conformers(reply, b"CCl", 1, seed=17, max_iterations=80, timeout_seconds=1, max_atoms=128)
 
         report = failure_evidence(caught.exception, secrets=())
         encoded = caught.exception.diagnostic.encode("utf-8")
@@ -916,13 +916,13 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
                 "prediction": {"unit": "PRIVATE_UNIT", "predictions": [{"PRIVATE_ROW": [1, 2, 3]}] * 129},
                 "provenance": {"PRIVATE_COORDINATES": [[1, 2, 3]]},
             }
-            for _ in range(129)
+            for _ in range(17)
         )
 
         report = failure_evidence(ResultAssemblyFailed(result, b"PRIVATE_IDENTITY"), secrets=())
         rendered = json.dumps(report)
 
-        self.assertIn('"received_geometry_count": 129', rendered)
+        self.assertIn('"received_geometry_count": 17', rendered)
         self.assertIn('"omitted_geometry_count": 1', rendered)
         self.assertIn('"prediction_row_count": 129', rendered)
         self.assertIn('"omitted_prediction_row_count": 1', rendered)
@@ -983,7 +983,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
 
         document = {
             "scientific_evidence_reservation": {
-                "preparation_diagnostics": [None] * 129,
+                "preparation_diagnostics": [None] * 17,
                 "interpreter_diagnostics": [{"failure": cyclic}] * 65,
             },
         }
@@ -993,7 +993,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         report = failure_evidence(failure, secrets=())
         rendered = json.dumps(report)
 
-        self.assertIn('"preparation_diagnostics_count": 129', rendered)
+        self.assertIn('"preparation_diagnostics_count": 17', rendered)
         self.assertIn('"preparation_diagnostics_omitted_count": 1', rendered)
         self.assertIn('"interpreter_diagnostics_count": 65', rendered)
         self.assertIn('"interpreter_diagnostics_omitted_count": 1', rendered)

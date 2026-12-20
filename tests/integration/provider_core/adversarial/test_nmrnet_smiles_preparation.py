@@ -9,7 +9,7 @@ from tests.fakes.uploads import UPLOAD_REF
 from tests.integration.nmrnet.smiles_ports import InputPorts
 
 from nmrnet_provider.input_geometry import InputRejected
-from nmrnet_provider.input_preparation import InputWorkerCallLimit, PreparationRetirementFailed
+from nmrnet_provider.input_preparation import InputWorkerCallLimit, PreparationRetirementFailed, WorkLimitExceeded
 from nmrnet_provider.smiles import ConformerShortfall
 
 
@@ -123,7 +123,21 @@ class SmilesPreparationRejectionTests(unittest.IsolatedAsyncioTestCase):
             await owner.inspect()
         await owner.retire()
 
-    async def test_incompatible_native_deadline_is_rejected_before_allocation(self):
-        with self.assertRaisesRegex(ValueError, "deadline"):
-            self.ports.owner(AsyncMock(), generation_seconds=1)
+    async def test_excessive_count_cannot_start_workers_or_downloads(self):
+        async def choose(_instructions, capability):
+            await capability.prepare_smiles(smiles="CCl", requested_count=17)
+
+        async def upload(_instructions, capability):
+            await capability.prepare_upload(
+                UPLOAD_REF, source_format="xyz", source_unit="angstrom", selection=tuple(range(1, 18))
+            )
+
+        for select in (choose, upload):
+            owner = self.ports.owner(select)
+            with self.assertRaisesRegex(WorkLimitExceeded, "17 geometries.*16 per Job"):
+                await owner.prepare(self.ports.instructions, require_execution=lambda: None)
+            await owner.retire()
+
         self.ports.allocate_generator.assert_not_called()
+        self.ports.allocate_reader.assert_not_called()
+        self.ports.uploads.acquire.assert_not_awaited()

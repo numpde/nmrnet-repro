@@ -23,7 +23,7 @@ MAX_ATOMS = 128
 
 # Scientific batch preparation owns this fixed geometry-count ceiling.
 # repo-check: allow-module-constant
-MAX_GEOMETRIES = 128
+MAX_GEOMETRIES = 16
 
 # These fields define the coordinate request document consumed by the worker.
 # repo-check: allow-module-constant

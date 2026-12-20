@@ -21,8 +21,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
-from nmrnet_provider.input_preparation import require_preparation_settings
-from nmrnet_provider.smiles import GenerationSettings
+from nmrnet_provider.input_preparation import WorkLimits, require_preparation_settings
 
 from provider_core.api_config import (
     ApiConfigurationRejected,
@@ -96,8 +95,7 @@ class UploadSettings:
 
 @dataclass(frozen=True, slots=True, repr=False)
 class PreparationSettings:
-    generation_settings: GenerationSettings
-    generation_seconds: float
+    work_limits: WorkLimits
     max_worker_calls: int
     seconds: float
     max_upload_members: int
@@ -105,11 +103,15 @@ class PreparationSettings:
 
     def __post_init__(self):
         require_preparation_settings(
-            generation_settings=self.generation_settings,
-            generation_seconds=self.generation_seconds,
             max_worker_calls=self.max_worker_calls,
             seconds=self.seconds,
         )
+
+        limits = self.work_limits
+        (_, worker_seconds) = limits.generation_budget(limits.max_geometries)
+
+        if worker_seconds > self.seconds:
+            raise ValueError(f"{worker_seconds=} for the largest batch exceeds preparation.seconds={self.seconds}.")
 
         for limit_name in ('max_upload_members', 'max_upload_listing_bytes'):
             configured_limit = getattr(self, limit_name)
@@ -198,15 +200,17 @@ def provider_config_from_snapshot(
     try:
         (api, provider_ref, publication) = _api(document["api"], read_api_file)
 
+        preparation = _preparation(document["preparation"])
+
         return ProviderConfig(
             api,
             publication,
             _interpreter(document["interpreter"], read_material_file, digest),
             _uploads(document["uploads"], read_material_file),
-            _preparation(document["preparation"]),
+            preparation,
             _lifecycle(document["lifecycle"], api.identity.origin, provider_ref),
             _delivery(document["delivery"], api.identity.origin, provider_ref),
-            _service(document["service"], document["execution"]),
+            _service(document["service"], document["execution"], preparation.work_limits),
             digest.hexdigest(),
             ServiceAdmissionSettings.from_config(document["service"]),
         )
@@ -382,8 +386,10 @@ def _preparation(table):
         {
             "seed",
             "max_iterations",
-            "timeout_seconds",
-            "generation_seconds",
+            "max_geometries",
+            "max_atoms",
+            "seconds_per_conformer",
+            "worker_overhead_seconds",
             "max_worker_calls",
             "seconds",
             "max_upload_members",
@@ -393,8 +399,14 @@ def _preparation(table):
     )
 
     return PreparationSettings(
-        GenerationSettings(table["seed"], table["max_iterations"], table["timeout_seconds"]),
-        table["generation_seconds"],
+        WorkLimits(
+            max_geometries=table["max_geometries"],
+            max_atoms=table["max_atoms"],
+            seconds_per_conformer=table["seconds_per_conformer"],
+            worker_overhead_seconds=table["worker_overhead_seconds"],
+            seed=table["seed"],
+            max_iterations=table["max_iterations"],
+        ),
         table["max_worker_calls"],
         table["seconds"],
         table["max_upload_members"],
@@ -428,7 +440,7 @@ def _delivery(table, api_origin, provider_ref):
     )
 
 
-def _service(table, execution):
+def _service(table, execution, work_limits):
     from nmrnet_provider.source_call import NativePolicy
     from provider_core.adapters.nmr.v1.hello import hello_body
 
@@ -456,6 +468,7 @@ def _service(table, execution):
     except (OSError, UnicodeError) as cause:
         raise ConfigurationRejected("cannot read the packaged offering description as UTF-8.", cause=cause) from None
 
+    description = description.format(max_geometries=work_limits.max_geometries, max_atoms=work_limits.max_atoms)
     offering = AnalysisOffering(ANALYSIS_KIND_REF, description)
 
     hello_body(display_name=table["display_name"], description=table["description"], analysis_offerings=(offering,))

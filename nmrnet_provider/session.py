@@ -24,10 +24,14 @@ from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitive, Sens
 
 from nmrnet_inference.prediction_contribution import PredictionBatch
 from nmrnet_provider.input_geometry import InputRejected
-from nmrnet_provider.input_preparation import PreparationRetirementFailed
+from nmrnet_provider.input_preparation import PreparationRetirementFailed, WorkLimitExceeded
 from nmrnet_provider.interpreter import InterpreterEvidence, interpretation_guidance
+from nmrnet_provider.native_diagnostics import NativeDiagnostic
 from nmrnet_provider.prepared_input import GeneratedJobInput, PreparedJobInput
 from nmrnet_provider.result import ResultCapacityExceeded, ResultPlan
+
+from nmrnet_provider.smiles import ConformerShortfall
+from nmrnet_provider.smiles_protocol import ConformerOutputLimit, conformer_evidence
 
 from provider_core.analysis import (
     AnalysisFailure,
@@ -98,6 +102,8 @@ class _Phase(Enum):
 
 class FailureCode(ErrorCode):
     INVALID_INPUT = auto()
+    CONFORMER_TIMEOUT = auto()
+    CONFORMER_SHORTFALL = auto()
     INTERPRETATION_FAILED = auto()
     RESULT_SIZE_LIMIT = auto()
 
@@ -266,9 +272,17 @@ class NMRNetSession:
                 require_execution=report_condition.require_execution,
             )
         # silent-defaults: allow-exception-outcome -- Route invalid user input through _failed_preparation; evidence failures still propagate.
-        except InputRejected as cause:
-            return self._failed_preparation(cause, instructions)
-        except (InterpretationFailed, InterpretationInputRejected) as cause:
+        except (
+            InputRejected,
+            InterpretationFailed,
+            InterpretationInputRejected,
+            WorkLimitExceeded,
+            ConformerShortfall,
+            ConformerOutputLimit,
+        ) as cause:
+            if self._phase is not _Phase.PREPARING:
+                raise
+
             return self._failed_preparation(cause, instructions)
         except PreparationRetirementFailed as failure:
             # This owner records the operation and cleanup failures separately.
@@ -371,7 +385,24 @@ class NMRNetSession:
             if interpreter_evidence is not None:
                 document["interpreter_diagnostics"] = json.loads(interpreter_evidence.content)
 
-            if isinstance(cause, ResultCapacityExceeded):
+            if isinstance(cause, WorkLimitExceeded):
+                code = FailureCode.INVALID_INPUT
+                message = str(cause)
+            elif isinstance(cause, (ConformerShortfall, ConformerOutputLimit)):
+                if isinstance(cause, ConformerShortfall):
+                    code = FailureCode.CONFORMER_TIMEOUT if cause.timed_out else FailureCode.CONFORMER_SHORTFALL
+                    message = str(cause)
+                    generation = conformer_evidence(cause.partial)
+                else:
+                    code = FailureCode.RESULT_SIZE_LIMIT
+                    message = f"{cause} Request fewer conformers."
+                    generation = json.loads(cause.diagnostic)
+
+                diagnostic = NativeDiagnostic()
+                diagnostic.write(self._redact(generation["diagnostic"]))
+                generation["diagnostic"] = diagnostic.value()
+                document["generation_failure"] = generation
+            elif isinstance(cause, ResultCapacityExceeded):
                 code = FailureCode.RESULT_SIZE_LIMIT
                 message = "The requested result may exceed the publication size limit. Prediction did not run; reduce the requested input or output detail."
             elif isinstance(cause, (InterpretationFailed, InterpretationInputRejected, ToolRejected)):

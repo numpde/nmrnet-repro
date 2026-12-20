@@ -189,7 +189,7 @@ def calculate(composed, models, _scaler):
         failure = model.ModelCallFailed("Fixture first head failed")
         failure.add_note("api_key=PRIVATE_FAILURE_NOTE_KEY")
         raise failure
-    if models.scenario in ("late-batch", "late-batch-extra-notes") and models.head == 256:
+    if models.scenario in ("late-batch", "late-batch-extra-notes") and models.head == 32:
         if models.scenario == "late-batch-extra-notes":
             failure = RuntimeError("Fixture final geometry failed")
             for index in range(12):

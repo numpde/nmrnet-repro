@@ -23,9 +23,9 @@ from nmrnet_provider.input_preparation import (
     InputSelectionTimeLimit,
     InputWorkerCallLimit,
     PreparationRetirementFailed,
+    WorkLimits,
 )
 
-from nmrnet_provider.smiles import GenerationSettings
 from nmrnet_provider.xyz import prepare_xyz
 from provider_core.uploads import VerifiedUpload
 from provider_core.attempt_record import acknowledge_start
@@ -99,8 +99,7 @@ class PreparationTests(unittest.IsolatedAsyncioTestCase):
             allocate_generator=AsyncMock(
                 side_effect=AssertionError("Upload fixture unexpectedly allocated a generator.")
             ),
-            generation_settings=GenerationSettings(17, 200, 1),
-            generation_seconds=2,
+            work_limits=WorkLimits(16, 128, 1, 5, 17, 200),
             chooser=SimpleNamespace(run=script, retire=AsyncMock()),
             max_worker_calls=reads,
             seconds=seconds,

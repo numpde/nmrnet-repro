@@ -141,7 +141,7 @@ def conformer_evidence(batch):
     }
 
 
-def prepared_conformers(reply, source, requested_count, *, seed, max_iterations, timeout_seconds):
+def prepared_conformers(reply, source, requested_count, *, seed, max_iterations, timeout_seconds, max_atoms):
     """Check the SDK-decoded collection against its exact source and settings.
 
     No graph parsing, embedding, hydrogen addition or stereo reassignment occurs
@@ -152,7 +152,7 @@ def prepared_conformers(reply, source, requested_count, *, seed, max_iterations,
     settings = embedding_settings(seed, max_iterations, timeout_seconds)
 
     try:
-        batch = _prepared_batch(reply, hashlib.sha256(source).hexdigest(), requested_count, settings)
+        batch = _prepared_batch(reply, hashlib.sha256(source).hexdigest(), requested_count, settings, max_atoms)
     except (WorkerProtocolError, InputRejected, UnicodeError) as cause:
         raise WorkerResultRejected(reply) from cause
 
@@ -171,7 +171,7 @@ def _json_text(text):
     return (raw, document(raw))
 
 
-def _prepared_batch(reply, source_sha256, requested_count, settings):
+def _prepared_batch(reply, source_sha256, requested_count, settings, max_atoms):
     output_limit = (reply.get("kind") == "conformer_output_limit")
     fields = {"kind", "provenance_utf8", "diagnostic", "conformers"}
 
@@ -222,10 +222,15 @@ def _prepared_batch(reply, source_sha256, requested_count, settings):
     if (not output_limit) and ((len(records) == requested_count) != (reply["kind"] == "conformers")):
         raise WorkerProtocolError("Generated collection count contradicts its success or shortfall disposition.")
 
+    if ("timeout_sentinel" in embedding) and (len(records) == requested_count):
+        raise WorkerProtocolError("Timed-out embedding cannot yield a complete collection.")
+
     if type(reply["diagnostic"]) is not str:
         raise WorkerProtocolError("Generated native diagnostic must be private text.")
 
     atoms = _atom_correspondence(metadata)
+    if len(atoms) > max_atoms:
+        raise WorkerProtocolError(f"Generated structure has {len(atoms)} atoms, exceeding {max_atoms=}.")
 
     if output_limit:
         _output_limit_records(reply)
@@ -369,7 +374,11 @@ def _provenance_fields(metadata):
 
     if (
         (type(embedding) is not dict) or
-        (set(embedding) != {"preset", "requested_settings", "parameters", "failure_counts"}) or
+        (set(embedding) - {"timeout_sentinel"} != {"preset", "requested_settings", "parameters", "failure_counts"}) or
+        (
+            ("timeout_sentinel" in embedding) and
+            ((type(embedding["timeout_sentinel"]) is not int) or (embedding["timeout_sentinel"] != -1))
+        ) or
         (type(embedding["parameters"]) is not dict) or
         (type(embedding["failure_counts"]) is not list) or
         (not embedding["failure_counts"]) or

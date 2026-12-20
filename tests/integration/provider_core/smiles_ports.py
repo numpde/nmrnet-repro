@@ -16,9 +16,9 @@ from tests.fakes.uploads import UPLOAD_REF
 from tests.integration.nmrnet.session_ports import RecordingPredictionCall
 from tests.integration.nmrnet.test_nmrnet_session import HostOwner, ScientificWorker
 
-from nmrnet_provider.input_preparation import InputPreparation
+from nmrnet_provider.input_preparation import InputPreparation, WorkLimits
 from nmrnet_provider.session import NMRNetSession
-from nmrnet_provider.smiles import GeneratedConformer, GeneratedConformers, GenerationSettings
+from nmrnet_provider.smiles import GeneratedConformer, GeneratedConformers
 from nmrnet_provider.xyz import prepare_xyz
 from provider_core.attempt_record import acknowledge_start
 from provider_core.uploads import VerifiedUpload
@@ -29,7 +29,7 @@ class InputPorts:
     def __init__(self):
         raw = b"SMILES CCl; generate 2 conformers."
         self.instructions = verify_job_input(response(raw), feed=facts(raw))
-        self.settings = GenerationSettings(17, 200, 1)
+        self.limits = WorkLimits(16, 128, 1, 5, 17, 200)
 
         self.source = (
             b"1\n"
@@ -122,8 +122,7 @@ class InputPorts:
             "source_store_transport": self.transports[1],
             "allocate_reader": self.allocate_reader,
             "allocate_generator": self.allocate_generator,
-            "generation_settings": self.settings,
-            "generation_seconds": 2,
+            "work_limits": self.limits,
             "chooser": SimpleNamespace(run=script, retire=AsyncMock()),
             "max_worker_calls": 2,
             "seconds": 5,

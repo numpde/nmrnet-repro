@@ -22,7 +22,7 @@ from nmrnet_provider.source_call import NativePolicy
 from provider_core.process_wire import decoded_error_evidence
 from provider_core.conversation_errors import ToolRejected
 
-SETTINGS = GenerationSettings(seed=20261019, max_iterations=1280, timeout_seconds=1)
+SETTINGS = GenerationSettings(seed=20261019, max_iterations=1280, timeout_seconds=1, max_atoms=128)
 
 
 def worker_bootstrap(fault):

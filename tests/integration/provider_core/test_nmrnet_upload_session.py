@@ -33,9 +33,8 @@ from tests.integration.nmrnet.session_ports import RecordingPredictionCall
 from tests.integration.nmrnet.config_ports import ConfigFiles
 
 from nmrnet_provider.config import load_provider_config
-from nmrnet_provider.input_preparation import InputPreparation
+from nmrnet_provider.input_preparation import InputPreparation, WorkLimits
 from nmrnet_provider.session import NMRNetSession
-from nmrnet_provider.smiles import GenerationSettings
 from nmrnet_provider.xyz import prepare_xyz
 from provider_core.controller import AttemptController, LiveStartPolicy
 from provider_core.ownership import AttemptClaims
@@ -377,8 +376,7 @@ class UploadSessionTests(unittest.IsolatedAsyncioTestCase):
                     allocate_generator=AsyncMock(
                         side_effect=AssertionError("Upload fixture unexpectedly allocated a generator.")
                     ),
-                    generation_settings=GenerationSettings(17, 200, 1),
-                    generation_seconds=2,
+                    work_limits=WorkLimits(16, 128, 1, 5, 17, 200),
                     seconds=10,
                 )
 

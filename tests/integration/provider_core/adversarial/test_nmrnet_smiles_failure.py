@@ -1,4 +1,4 @@
-"""Generation failures propagate unchanged without admitting partial science."""
+"""Known generation failures terminate the Job without admitting partial science."""
 
 import asyncio
 import hashlib
@@ -11,8 +11,10 @@ from tests.fakes.execution import unexpected_condition
 from tests.integration.nmrnet.smiles_ports import SessionPorts
 
 from nmrnet_provider.input_preparation import PreparationRetirementFailed
+from nmrnet_provider.session import FailureCode
 from nmrnet_provider.smiles import ConformerShortfall
 from nmrnet_provider.smiles_protocol import ConformerOutputLimit
+from provider_core.analysis import AnalysisFailure
 
 
 def output_limit(batch):
@@ -41,9 +43,12 @@ class SmilesFailureTests(unittest.IsolatedAsyncioTestCase):
     async def run_failure(self, ports, failure):
         self.addAsyncCleanup(ports.session.retire)
         ports.generator.generate.side_effect = failure
-        with self.assertRaises(type(failure)) as caught:
-            await ports.session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
-        self.assertIs(caught.exception, failure)
+        outcome = await ports.session.prepare(
+            ports.acknowledged, ports.instructions, report_condition=unexpected_condition
+        )
+        self.assertIsInstance(outcome, AnalysisFailure)
+        self.assertNotIn("PRIVATE", outcome.message)
+        self.assertIn("fewer conformers", outcome.message)
         self.assertEqual([], ports.worker.events)
         self.assertFalse(ports.host.confirmed)
         ports.generator.retire.assert_awaited_once()
@@ -52,47 +57,40 @@ class SmilesFailureTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await ports.session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
 
-    async def test_shortfall_preserves_original_partial_coordinates_and_evidence(self):
+        return (outcome, json.loads(outcome.evidence.content)["generation_failure"])
+
+    async def test_shortfall_preserves_ordered_identities_without_coordinates(self):
         ports = SessionPorts()
         partial = replace(ports.batch, conformers=ports.batch.conformers[:1])
-        failure = ConformerShortfall(partial)
-        await self.run_failure(ports, failure)
-        self.assertIs(failure.partial, partial)
-        self.assertIs(failure.partial.conformers[0], ports.batch.conformers[0])
-        self.assertEqual([item.conformer_id for item in failure.partial.conformers], [2])
-        self.assertIs(failure.partial.provenance, ports.batch.provenance)
-        self.assertEqual(failure.partial.diagnostic, ports.batch.diagnostic)
+        (outcome, generation) = await self.run_failure(ports, ConformerShortfall(partial))
+        self.assertIs(outcome.code, FailureCode.CONFORMER_SHORTFALL)
+        self.assertIn("1 of 2", outcome.message)
+        self.assertEqual(ports.batch.diagnostic, generation["diagnostic"])
+        [record] = generation["conformers"]
+        self.assertEqual(2, record["conformer_id"])
+        self.assertEqual(hashlib.sha256(partial.conformers[0].request_bytes).hexdigest(), record["request_sha256"])
+        self.assertNotIn("request_utf8", record)
 
     async def test_output_limit_preserves_original_compact_diagnostic(self):
         ports = SessionPorts()
         failure = output_limit(ports.batch)
-        original_diagnostic = failure.diagnostic
-        await self.run_failure(ports, failure)
-        self.assertIs(failure.diagnostic, original_diagnostic)
-        self.assertEqual(2, failure.requested_count)
-        self.assertEqual(2, failure.actual_count)
-        generation = json.loads(failure.diagnostic)
-        self.assertEqual("PRIVATE_ALLOCATION", generation["allocation"])
-        self.assertEqual(ports.batch.provenance.decode(), generation["provenance_utf8"])
-        self.assertEqual(ports.batch.diagnostic, generation["diagnostic"])
-        self.assertIs(generation["coordinates_available"], False)
-        self.assertEqual([item["conformer_id"] for item in generation["conformers"]], [2, 0])
+        (outcome, generation) = await self.run_failure(ports, failure)
+        self.assertIs(outcome.code, FailureCode.RESULT_SIZE_LIMIT)
+        self.assertEqual(json.loads(failure.diagnostic), generation)
 
-    async def test_zero_returned_conformers_remain_shortfall_with_no_fabricated_payload_identities(self):
+    async def test_zero_conformers_report_no_fabricated_identities(self):
         ports = SessionPorts()
-        partial = replace(ports.batch, conformers=())
-        failure = ConformerShortfall(partial)
-        await self.run_failure(ports, failure)
-        self.assertIs(failure.partial, partial)
-        self.assertEqual((), failure.partial.conformers)
+        failure = ConformerShortfall(replace(ports.batch, conformers=()))
+        (outcome, generation) = await self.run_failure(ports, failure)
+        self.assertIs(outcome.code, FailureCode.CONFORMER_SHORTFALL)
+        self.assertIn("0 of 2", outcome.message)
+        self.assertEqual([], generation["conformers"])
 
-    async def test_large_partial_diagnostic_propagates_without_evidence_admission(self):
+    async def test_large_partial_diagnostic_is_bounded_with_explicit_omission(self):
         ports = SessionPorts()
         partial = replace(ports.batch, conformers=ports.batch.conformers[:1], diagnostic="PRIVATE" * 40000)
-        failure = ConformerShortfall(partial)
-        await self.run_failure(ports, failure)
-        self.assertIs(failure.partial, partial)
-        self.assertEqual("PRIVATE" * 40000, failure.partial.diagnostic)
+        (_, generation) = await self.run_failure(ports, ConformerShortfall(partial))
+        self.assertIn("diagnostic truncated", generation["diagnostic"])
 
     async def test_unconfirmed_retirement_keeps_operational_cleanup_wrapper_and_original_shortfall(self):
         ports = SessionPorts()

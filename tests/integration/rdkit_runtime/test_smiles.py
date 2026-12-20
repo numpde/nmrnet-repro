@@ -25,7 +25,7 @@ from nmrnet_provider.smiles_protocol import conformer_reply, prepared_conformers
 from nmrnet_provider.source_contribution import ConformerCollection, ConformerResult
 from provider_core.payload import JsonDataclassCodec
 
-SETTINGS = {"seed": 20261019, "max_iterations": 1280, "timeout_seconds": 1}
+SETTINGS = {"seed": 20261019, "max_iterations": 1280, "timeout_seconds": 1, "max_atoms": 128}
 
 
 class SmilesNormativeTests(unittest.TestCase):
@@ -166,7 +166,7 @@ class SmilesNormativeTests(unittest.TestCase):
 
 class SmilesAdversarialTests(unittest.TestCase):
     def test_invalid_count_is_rejected_before_native_parsing(self):
-        for count in (None, True, 1.5, "2", 0, -1, 129):
+        for count in (None, True, 1.5, "2", 0, -1, 17):
             with self.subTest(count=count), patch.object(Chem, "MolFromSmiles") as parse:
                 with self.assertRaises(InputRejected):
                     generate_conformers(b"CCl", count, **SETTINGS)
@@ -212,6 +212,24 @@ class SmilesAdversarialTests(unittest.TestCase):
                 generate_conformers(b"C" * 43, 1, **SETTINGS)
 
             embed.assert_not_called()
+
+    def test_timeout_sentinel_survives_worker_protocol_without_coordinate_lookup(self):
+        with (
+            patch.object(rdDistGeom, "EmbedMultipleConfs", return_value=[-1]),
+            patch("nmrnet_provider.smiles._conformer") as lookup,
+            self.assertRaises(ConformerShortfall) as native,
+        ):
+            generate_conformers(b"CCCC", 16, **SETTINGS)
+
+        lookup.assert_not_called()
+        reply = conformer_reply(native.exception.partial, encoded_size=lambda value: len(json.dumps(value)))
+
+        with self.assertRaises(ConformerShortfall) as received:
+            prepared_conformers(reply, b"CCCC", 16, **SETTINGS)
+
+        self.assertTrue(received.exception.timed_out)
+        self.assertEqual((), received.exception.partial.conformers)
+        self.assertIn("0 of 16", str(received.exception))
 
     def test_shortfall_retains_actual_noncontiguous_ids_and_coordinates_without_retry(self):
         original = rdDistGeom.EmbedMultipleConfs

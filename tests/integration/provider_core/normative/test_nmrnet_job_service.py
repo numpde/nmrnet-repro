@@ -29,17 +29,17 @@ from tests.integration.nmrnet.interpreter_ports import chat_endpoint, fixture_in
 from tests.integration.nmrnet.prediction_process_worker import open_fixture_prediction, selected_artifacts
 from tests.integration.nmrnet.session_ports import CoordinateJsonPreparation
 
-from nmrnet_provider.input_preparation import InputPreparation, PreparationRetirementFailed
+from nmrnet_provider.input_preparation import InputPreparation, PreparationRetirementFailed, WorkLimits
 from nmrnet_provider.interpreter import InterpreterEvidence
-from provider_core.hello_publisher import fixed_hello_retry_policy
 from nmrnet_provider.session import NMRNetSession
-from nmrnet_provider.smiles import GenerationSettings
+from nmrnet_provider.smiles import ConformerShortfall, GeneratedConformers
 from provider_core.api import ProviderAPI
 from provider_core.api_config import api_settings_with_material
 from provider_core.delivery_client import DeliveryEndpoint
 from provider_core.delivery_store import DeliveryQueue, QueueLimits
 from provider_core.diagnostic_reporting import ReportingSettings
 from provider_core.execution import ConditionRecovery, ObservationRecovery
+from provider_core.hello_publisher import fixed_hello_retry_policy
 from provider_core.interpreter import InterpretationInputRejected
 from provider_core.job_service import HostFailurePolicy, JobOffering, JobService, JobServicePolicy
 from provider_core.ownership import LiveAttemptLimits
@@ -177,6 +177,14 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                 operation_failure=InterpretationInputRejected("PRIVATE_REFUSAL_CREDENTIAL"),
             )
         )
+
+    async def test_embedding_timeout_fails_first_attempt_and_next_job_completes(self):
+        metadata = {
+            "requested_count": 16,
+            "embedding": {"timeout_sentinel": -1, "requested_settings": {"timeout": 16}},
+        }
+        batch = GeneratedConformers((), json.dumps(metadata).encode(), "PRIVATE_NATIVE")
+        await self.run_two_jobs(first_refusal=ConformerShortfall(batch))
 
     async def run_two_jobs(self, *, first_refusal, actual_refusal=False, credential_echo=False):
         with tempfile.TemporaryDirectory() as temporary:
@@ -365,8 +373,7 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                             allocate_generator=Mock(
                                 side_effect=AssertionError("The declared refusal must not allocate a generator.")
                             ),
-                            generation_settings=GenerationSettings(17, 200, 1),
-                            generation_seconds=5,
+                            work_limits=WorkLimits(16, 128, 1, 5, 17, 200),
                             chooser=chooser,
                             max_worker_calls=2,
                             seconds=10,
@@ -468,7 +475,14 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
                         if ((first_refusal is not None) or actual_refusal) and (outcome.job_ref == "job:first"):
                             failure = json.loads(outcome.body)
 
-                            self.assertEqual("interpretation_failed", failure["failure_code"])
+                            if isinstance(first_refusal, ConformerShortfall):
+                                self.assertEqual("conformer_timeout", failure["failure_code"])
+                                self.assertIn("timed out after 16 seconds", failure["failure_message"])
+                                self.assertIn("0 of 16", failure["failure_message"])
+                                self.assertNotIn("PRIVATE_NATIVE", outcome.body.decode())
+                            else:
+                                self.assertEqual("interpretation_failed", failure["failure_code"])
+
                             self.assertNotIn("PRIVATE_REFUSAL_CREDENTIAL", outcome.body.decode())
                             self.assertNotIn("PRIVATE_MODEL_KEY", outcome.body.decode())
 

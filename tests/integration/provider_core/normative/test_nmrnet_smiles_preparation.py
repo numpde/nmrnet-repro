@@ -27,7 +27,11 @@ class SmilesPreparationTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(prepared.generated, self.ports.batch)
         self.assertEqual(b"CCl", prepared.source.source_bytes)
         self.ports.generator.generate.assert_awaited_once_with(b"CCl", 2)
-        self.ports.allocate_generator.assert_called_once_with(require_execution=permission, settings=self.ports.settings, operation_seconds=2)
+        self.ports.allocate_generator.assert_called_once()
+        options = self.ports.allocate_generator.call_args.kwargs
+        self.assertIs(options["require_execution"], permission)
+        self.assertEqual(2, options["settings"].timeout_seconds)
+        self.assertEqual(7, options["operation_seconds"])
         self.ports.allocate_reader.assert_not_called()
         self.ports.uploads.acquire.assert_not_awaited()
         with self.assertRaisesRegex(ValueError, "not active"):

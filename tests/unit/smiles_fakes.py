@@ -18,7 +18,7 @@ def typed_result_size(reply):
 
 
 SOURCE = b"C"
-SETTINGS = {"seed": 17, "max_iterations": 200, "timeout_seconds": 1}
+SETTINGS = {"seed": 17, "max_iterations": 200, "timeout_seconds": 1, "max_atoms": 128}
 
 NATIVE_SETTINGS = {
     "randomSeed": 17,

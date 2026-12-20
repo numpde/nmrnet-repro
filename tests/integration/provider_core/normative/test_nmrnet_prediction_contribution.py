@@ -411,12 +411,12 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
                 prediction, _ = self.prediction(scenario)
                 await prediction.start()
                 batch = PredictionBatch(
-                    # repo-check: allow-tuple-generator -- The scientific boundary admits a tuple of128 distinct byte requests; their order is the omission/replay witness.
+                    # repo-check: allow-tuple-generator -- The scientific boundary admits a tuple of 16 distinct byte requests; their order is the omission/replay witness.
                     requests=tuple(
                         json.dumps(
                             {"coordinate_unit": "angstrom", "atoms": ["H", "C"], "coordinates": [[i, 0, 0], [i, 1, 0]]}
                         ).encode()
-                        for i in range(128)
+                        for i in range(16)
                     )
                 )
                 with self.assertRaises(expected_failure) as caught:
@@ -424,14 +424,14 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIs(type(caught.exception), expected_failure)
                 remote = decoded_error_evidence(caught.exception)
                 self.assertEqual(scenario == "late-batch-extra-notes", remote.notes_omitted)
-                self.assertEqual(8, len(remote.notes))
+                self.assertEqual(8 if remote.notes_omitted else 2, len(remote.notes))
                 self.assertTrue(all(len(note) <= 2048 for note in remote.notes))
                 summary = json.loads(remote.notes[0])
-                self.assertEqual(128, summary["failed_geometry"])
-                self.assertEqual(127, summary["completed_geometries"])
+                self.assertEqual(16, summary["failed_geometry"])
+                self.assertEqual(15, summary["completed_geometries"])
                 self.assertEqual(selected_artifacts(), summary["artifacts"])
-                retained = [digest for note in remote.notes[1:] for digest in json.loads(note)["completed_request_sha256"]]
-                self.assertEqual([hashlib.sha256(raw).hexdigest() for raw in batch.requests[:127]], retained)
+                retained = [digest for note in remote.notes[1:2] for digest in json.loads(note)["completed_request_sha256"]]
+                self.assertEqual([hashlib.sha256(raw).hexdigest() for raw in batch.requests[:15]], retained)
                 report = failure_evidence(caught.exception, secrets=(), reporting=self.operator_reporting)
                 self.assertEqual(list(remote.notes), report["notes"])
                 rendered = json.dumps(report)
@@ -441,7 +441,7 @@ class PredictionContributionTests(unittest.IsolatedAsyncioTestCase):
                     self.assertIn("Fixture original nested cause", rendered)
                 self.assertNotIn("coordinates", rendered)
                 self.assertEqual(1, len(self.events("start")))
-                self.assertEqual(256, len(self.events("head")))
+                self.assertEqual(32, len(self.events("head")))
                 await prediction.close()
 
     async def test_later_geometry_failure_and_independent_retirement_reach_one_protected_report(self):

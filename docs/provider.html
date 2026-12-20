@@ -86,7 +86,7 @@ closed tables; unknown fields fail startup:</p>
 </tr>
 <tr>
 <td><code>preparation</code></td>
-<td><code>seed</code>, <code>max_iterations</code>, <code>timeout_seconds</code>, <code>generation_seconds</code>, <code>max_worker_calls</code>, <code>seconds</code></td>
+<td><code>seed</code>, <code>max_iterations</code>, <code>max_geometries</code>, <code>max_atoms</code>, <code>seconds_per_conformer</code>, <code>worker_overhead_seconds</code>, <code>max_worker_calls</code>, <code>seconds</code></td>
 <td>none</td>
 </tr>
 <tr>
@@ -128,9 +128,12 @@ Generation's cooperative timeout must be below its channel deadline. Job states
 are an explicit nonempty selection of <code>open</code> and <code>closed</code>; cancelled Jobs stop work.
 Service presentation is validated before runtime resources are opened. The analysis
 kind remains the implemented <code>peaks_from_mol</code>; it is not a configuration selector.
-<code>source_seconds</code> controls the supplied-coordinate reader channel. SMILES generation
-uses <code>preparation.generation_seconds</code>. These waits do not change the host's worker
-isolation, resource ceilings or accepted generation settings.</p>
+<code>source_seconds</code> controls the supplied-coordinate reader channel. The deployed limits are 16 geometries per Job
+and 128 atoms per geometry including hydrogens. Deployments can lower both limits.
+Each SMILES batch gets one RDKit deadline of <code>requested_count × seconds_per_conformer</code>.
+The worker gets another <code>worker_overhead_seconds</code> for the exchange.
+With 16 conformers these deadlines are 16 and 21 seconds. A timeout or a shortfall
+fails the entire Job before prediction. Request fewer conformers or supply 3D coordinates.</p>
 <p>Each HTTP role uses verified system roots unless <code>ca_file</code> supplies replacement
 roots. Explicit CA bytes are read once and used directly, including when a path
 changes afterward. Empty or malformed CA files fail; they never select system

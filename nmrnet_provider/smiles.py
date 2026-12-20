@@ -29,9 +29,12 @@ class GenerationSettings:
     seed: int
     max_iterations: int
     timeout_seconds: int
+    max_atoms: int
 
     def __post_init__(self):
         embedding_settings(self.seed, self.max_iterations, self.timeout_seconds)
+        if not ((type(self.max_atoms) is int) and (1 <= self.max_atoms <= MAX_ATOMS)):
+            raise ValueError(f"preparation.max_atoms must be an integer from 1 to {MAX_ATOMS}.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,14 +59,22 @@ class ConformerShortfall(RuntimeError):
     """Incomplete generation, including budget exhaustion; not invalid chemistry."""
 
     def __init__(self, partial):
-        requested = json.loads(partial.provenance)["requested_count"]
+        metadata = json.loads(partial.provenance)
+        requested = metadata["requested_count"]
+        embedding = metadata["embedding"]
+        self.timed_out = "timeout_sentinel" in embedding
         actual = len(partial.conformers)
 
-        super().__init__(
-            f"Cannot generate all requested conformers: requested {requested}, RDKit returned {actual}. "
-            f"This partial collection cannot be submitted.",
-        )
+        if self.timed_out:
+            seconds = embedding["requested_settings"]["timeout"]
+            reason = f"RDKit timed out after {seconds} seconds"
+        else:
+            reason = "RDKit could not generate the full batch"
 
+        super().__init__(
+            f"{reason}. Returned {actual} of {requested} conformers. "
+            "Prediction did not run. Request fewer conformers or supply 3D coordinates."
+        )
         self.partial = partial
 
 
@@ -117,7 +128,7 @@ def embedding_settings(seed, max_iterations, timeout_seconds):
     }
 
 
-def generate_conformers(source, requested_count, *, seed, max_iterations, timeout_seconds):
+def generate_conformers(source, requested_count, *, seed, max_iterations, timeout_seconds, max_atoms):
     """Embed once with explicit budgets and preserve actual IDs in returned order.
 
     RDKit's timeout is an internal cooperative deadline. The host must still
@@ -139,7 +150,7 @@ def generate_conformers(source, requested_count, *, seed, max_iterations, timeou
 
     try:
         with redirect_stderr(diagnostic):
-            (conformers, metadata) = _embed(text, requested_count, settings)
+            (conformers, metadata) = _embed(text, requested_count, settings, max_atoms)
     except InputRejected as cause:
         cause.diagnostic = diagnostic.value()
 
@@ -164,7 +175,7 @@ def generate_conformers(source, requested_count, *, seed, max_iterations, timeou
     return batch
 
 
-def _embed(text, requested_count, settings):
+def _embed(text, requested_count, settings, max_atoms):
     from rdkit import Chem, rdBase  # noqa: PLC0415 -- Only the isolated native producer loads RDKit.
     from rdkit.Chem import rdDistGeom  # noqa: PLC0415 -- Same native boundary.
 
@@ -179,8 +190,8 @@ def _embed(text, requested_count, settings):
     if (molecule is None) or (molecule.GetNumAtoms() == 0):
         raise InputRejected("Cannot generate conformers: RDKit could not parse the plain SMILES; check syntax and valence.")
 
-    if molecule.GetNumAtoms() > MAX_ATOMS:
-        raise InputRejected(f"Cannot generate conformers: the source graph exceeds {MAX_ATOMS} atoms before hydrogen addition.")
+    if molecule.GetNumAtoms() > max_atoms:
+        raise InputRejected(f"Cannot generate conformers: {molecule.GetNumAtoms()} atoms exceed the limit of {max_atoms} before hydrogen addition.")
 
     source_atoms = [
         {
@@ -198,8 +209,8 @@ def _embed(text, requested_count, settings):
 
     expanded = Chem.AddHs(molecule, explicitOnly=False, addCoords=False)
 
-    if expanded.GetNumAtoms() > MAX_ATOMS:
-        raise InputRejected(f"Cannot generate conformers: the graph exceeds {MAX_ATOMS} atoms after hydrogen addition.")
+    if expanded.GetNumAtoms() > max_atoms:
+        raise InputRejected(f"Cannot generate conformers: {expanded.GetNumAtoms()} atoms exceed the limit of {max_atoms} after hydrogen addition.")
 
     added_hydrogens = [
         [atom.GetIdx(), atom.GetNeighbors()[0].GetIdx()]
@@ -214,6 +225,13 @@ def _embed(text, requested_count, settings):
 
     effective = json.loads(rdDistGeom.EmbedParametersToJSON(parameters))
     identifiers = rdDistGeom.EmbedMultipleConfs(expanded, numConfs=requested_count, params=parameters)
+
+    # RDKit returns -1 on timeout. GetConformer(-1) instead requests the
+    # default conformer and could silently substitute a different geometry.
+    timed_out = -1 in identifiers
+
+    if timed_out:
+        identifiers = [identifier for identifier in identifiers if identifier != -1]
 
     # repo-check: allow-tuple-generator -- Result planning requires the generated conformer collection to be an exact tuple; source=nmrnet_provider/result.py::_planned_generated_input; proof=tests/integration/rdkit_runtime/test_smiles.py::test_native_collection_survives_full_protocol_encoding_without_reembedding
     conformers = tuple(_conformer(expanded, int(identifier)) for identifier in identifiers)
@@ -231,6 +249,7 @@ def _embed(text, requested_count, settings):
             "parser": parser_flags,
             "hydrogen_expansion": {"explicitOnly": False, "addCoords": False},
             "embedding": {
+                **({"timeout_sentinel": -1} if timed_out else {}),
                 "preset": "ETKDGv3",
                 "requested_settings": settings,
                 "parameters": effective,

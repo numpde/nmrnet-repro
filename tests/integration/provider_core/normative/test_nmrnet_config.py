@@ -29,7 +29,8 @@ class ProviderConfigurationTests(unittest.IsolatedAsyncioTestCase):
         example_path = Path("/workspace/config/provider.toml.example")
         configuration_snapshot = ConfigurationSnapshot.from_toml(example_path.read_bytes())
         document = config_module._configuration_document(configuration_snapshot)
-        service = config_module._service(document["service"], document["execution"])
+        preparation = config_module._preparation(document["preparation"])
+        service = config_module._service(document["service"], document["execution"], preparation.work_limits)
         admission = ServiceAdmissionSettings.from_config(document["service"])
         execution = execution_settings(service.native, service.native.prediction_seconds)
 
@@ -45,10 +46,28 @@ class ProviderConfigurationTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(2.0, execution.host["control_exchange_seconds"])
-        preparation = config_module._preparation(document['preparation'])
 
         self.assertEqual(4096, preparation.max_upload_members)
         self.assertEqual(16384, preparation.max_upload_listing_bytes)
+
+    def test_advertised_limits_and_worker_deadlines_follow_the_same_snapshot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            files = ConfigFiles(directory)
+            files.write(
+                files.raw.replace(b"max_geometries = 16", b"max_geometries = 4")
+                .replace(b"max_atoms = 128", b"max_atoms = 64")
+                .replace(b"seconds_per_conformer = 1", b"seconds_per_conformer = 3")
+                .replace(b"worker_overhead_seconds = 5", b"worker_overhead_seconds = 2")
+            )
+            configured = load_provider_config(files.path)
+            limits = configured.preparation.work_limits
+            description = configured.service.offering.description
+            self.assertIn("1–4 conformers", description)
+            self.assertIn("64 atoms", description)
+            (settings, deadline) = limits.generation_budget(4)
+            self.assertEqual((64, 12, 14), (settings.max_atoms, settings.timeout_seconds, deadline))
+            with self.assertRaisesRegex(ValueError, "5 geometries.*4 per Job"):
+                limits.generation_budget(5)
 
     def test_archive_budgets_come_from_the_captured_configuration(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -218,7 +237,7 @@ class ProviderConfigurationTests(unittest.IsolatedAsyncioTestCase):
                         "analysis_kind_ref": "peaks_from_mol",
                         "description": (Path(config_module.__file__).with_name("about") / "hello.md").read_text(
                             encoding="utf-8"
-                        ),
+                        ).format(max_geometries=16, max_atoms=128),
                     }
                 ],
             )
