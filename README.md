@@ -82,9 +82,19 @@ actually reads. There is no hand-maintained `execution.json` or caller-authored
 image/source attestation. Native runtime and model-byte observations remain
 owned by the original prediction contribution and released model loader.
 
-Provider policy is in `deployments/<name>/config/provider.toml`. To update
-reporting for subsequent Attempts, atomically replace the file inside that
-directory, preserving its admitted permissions. Each active Attempt keeps its
+Provider policy is in `deployments/<name>/config/provider.toml`. On a deployment
+host, use `(umask 022 && git pull --ff-only)` so Git writes replacement TOMLs
+without group write access. If startup rejects an existing mode of `0664`,
+remove the extra permission on the selected file, for example
+`chmod go-w deployments/nmr-dapp32-com/config/provider.toml`.
+
+The `[preparation]` limits apply to the whole prediction batch. Both deployments
+allow 16 geometries and 128 atoms per geometry including hydrogens. For N
+requested conformers, RDKit gets N seconds and the worker gets N + 5 seconds.
+The provider rejects incomplete batches before prediction.
+
+To update reporting for subsequent Attempts, atomically replace the file
+in its directory, preserving its permissions. Each active Attempt keeps its
 snapshot. Recreate the provider to apply startup settings. The signer and ordered
 interpreter TOMLs/sibling keys are mounted directly from the common host tree;
 ordinary deployment never copies keys. Credential rotation requires a newly
