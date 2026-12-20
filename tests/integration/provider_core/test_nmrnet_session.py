@@ -894,47 +894,53 @@ class NMRNetSessionTests(unittest.IsolatedAsyncioTestCase):
                 await session.retire()
                 preparation.retire.assert_awaited_once_with()
 
-    async def test_operational_input_failures_propagate_original_objects_and_cause(self):
-        cause = TimeoutError("PRIVATE SOURCE FAILURE")
-        inspection = InspectionUnavailable()
-        inspection.__cause__ = cause
-
-        failures = (
-            inspection,
+    async def test_exhausted_input_budgets_fail_the_attempt_without_prediction(self):
+        for failure in (
             InputWorkerCallLimit(maximum_calls=2, calls_started=2),
-            InputSelectionTimeLimit(5, cause=cause),
-        )
-
-        for failure in failures:
+            InputSelectionTimeLimit(5, cause=TimeoutError()),
+        ):
             with self.subTest(failure=type(failure).__name__):
                 preparation = AsyncMock()
-                diagnostics = b'{"private": "PRIVATE EVIDENCE"}'
-                preparation.interpreter_diagnostics = diagnostics
+                preparation.interpreter_diagnostics = None
                 preparation.prepare.side_effect = failure
                 session = self.make_session(preparation)
-
-                with self.assertRaises(type(failure)) as caught:
-                    await session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
-
-                self.assertIs(caught.exception, failure)
-                self.assertIs(preparation.interpreter_diagnostics, diagnostics)
+                self.addAsyncCleanup(session.retire)
+                outcome = await session.prepare(
+                    self.acknowledged, self.instructions, report_condition=unexpected_condition
+                )
+                self.assertEqual("preparation_limit", outcome.code.value)
+                self.assertEqual(str(failure), outcome.message)
                 self.assertEqual([], self.worker.events)
-                self.allocate_prediction.assert_awaited_once_with()
 
-                with self.assertRaises(ValueError):
-                    await session.execute(object(), report_condition=unexpected_condition)
+    async def test_unsettled_inspection_propagates_original_failure_and_cause(self):
+        cause = TimeoutError("PRIVATE SOURCE FAILURE")
+        failure = InspectionUnavailable()
+        failure.__cause__ = cause
+        preparation = AsyncMock()
+        diagnostics = b'{"private": "PRIVATE EVIDENCE"}'
+        preparation.interpreter_diagnostics = diagnostics
+        preparation.prepare.side_effect = failure
+        session = self.make_session(preparation)
 
-                with self.assertRaises(ValueError):
-                    await session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
+        with self.assertRaises(type(failure)) as caught:
+            await session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
 
-                await session.retire()
-                preparation.retire.assert_awaited_once_with()
-                self.assertFalse(self.host.confirmed)
+        self.assertIs(caught.exception, failure)
+        self.assertIs(preparation.interpreter_diagnostics, diagnostics)
+        self.assertEqual([], self.worker.events)
+        self.allocate_prediction.assert_awaited_once_with()
 
-        self.assertIs(inspection.__cause__, cause)
-        self.assertIs(failures[2].cause, cause)
-        self.assertEqual((2, 2), (failures[1].maximum_calls, failures[1].calls_started))
-        self.assertEqual(5, failures[2].seconds)
+        with self.assertRaises(ValueError):
+            await session.execute(object(), report_condition=unexpected_condition)
+
+        with self.assertRaises(ValueError):
+            await session.prepare(self.acknowledged, self.instructions, report_condition=unexpected_condition)
+
+        await session.retire()
+        preparation.retire.assert_awaited_once_with()
+        self.assertFalse(self.host.confirmed)
+
+        self.assertIs(failure.__cause__, cause)
 
     async def test_oversized_reader_diagnostic_is_kept_whole_when_evidence_admission_fails(self):
         rejection = InputRejected("Cannot read selected record: missing atoms.", diagnostic="private" * 40000)

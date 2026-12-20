@@ -214,8 +214,15 @@ class SmilesAdversarialTests(unittest.TestCase):
             embed.assert_not_called()
 
     def test_timeout_sentinel_survives_worker_protocol_without_coordinate_lookup(self):
+        original = rdDistGeom.EmbedMultipleConfs
+
+        def timeout(molecule, *, numConfs, params):
+            # A native call populates the parameter object's failure counters.
+            original(molecule, numConfs=1, params=params)
+            return [-1]
+
         with (
-            patch.object(rdDistGeom, "EmbedMultipleConfs", return_value=[-1]),
+            patch.object(rdDistGeom, "EmbedMultipleConfs", side_effect=timeout),
             patch("nmrnet_provider.smiles._conformer") as lookup,
             self.assertRaises(ConformerShortfall) as native,
         ):
@@ -230,6 +237,13 @@ class SmilesAdversarialTests(unittest.TestCase):
         self.assertTrue(received.exception.timed_out)
         self.assertEqual((), received.exception.partial.conformers)
         self.assertIn("0 of 16", str(received.exception))
+
+    def test_deployment_atom_limit_applies_after_hydrogen_expansion(self):
+        with patch.object(rdDistGeom, "EmbedMultipleConfs") as embed:
+            with self.assertRaisesRegex(InputRejected, "5 atoms.*4 after hydrogen addition"):
+                generate_conformers(b"C", 1, **(SETTINGS | {"max_atoms": 4}))
+
+            embed.assert_not_called()
 
     def test_shortfall_retains_actual_noncontiguous_ids_and_coordinates_without_retry(self):
         original = rdDistGeom.EmbedMultipleConfs

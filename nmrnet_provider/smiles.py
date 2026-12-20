@@ -67,7 +67,7 @@ class ConformerShortfall(RuntimeError):
 
         if self.timed_out:
             seconds = embedding["requested_settings"]["timeout"]
-            reason = f"RDKit timed out after {seconds} seconds"
+            reason = f"RDKit exceeded its {seconds}-second embedding deadline"
         else:
             reason = "RDKit could not generate the full batch"
 
@@ -228,9 +228,15 @@ def _embed(text, requested_count, settings, max_atoms):
 
     # RDKit returns -1 on timeout. GetConformer(-1) instead requests the
     # default conformer and could silently substitute a different geometry.
-    timed_out = -1 in identifiers
+    embedding = {
+        "preset": "ETKDGv3",
+        "requested_settings": settings,
+        "parameters": effective,
+        "failure_counts": list(parameters.GetFailureCounts()),
+    }
 
-    if timed_out:
+    if -1 in identifiers:
+        embedding["timeout_sentinel"] = -1
         identifiers = [identifier for identifier in identifiers if identifier != -1]
 
     # repo-check: allow-tuple-generator -- Result planning requires the generated conformer collection to be an exact tuple; source=nmrnet_provider/result.py::_planned_generated_input; proof=tests/integration/rdkit_runtime/test_smiles.py::test_native_collection_survives_full_protocol_encoding_without_reembedding
@@ -248,13 +254,7 @@ def _embed(text, requested_count, settings, max_atoms):
             "runtime": {"python": sys.version.split()[0], "rdkit": rdBase.rdkitVersion},
             "parser": parser_flags,
             "hydrogen_expansion": {"explicitOnly": False, "addCoords": False},
-            "embedding": {
-                **({"timeout_sentinel": -1} if timed_out else {}),
-                "preset": "ETKDGv3",
-                "requested_settings": settings,
-                "parameters": effective,
-                "failure_counts": list(parameters.GetFailureCounts()),
-            },
+            "embedding": embedding,
         },
     )
 

@@ -14,6 +14,12 @@ class SmilesPreparationTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.ports = InputPorts()
 
+    def test_single_and_maximum_batches_get_their_own_embedding_and_worker_deadlines(self):
+        for (count, deadline) in ((1, 6), (16, 21)):
+            (settings, seconds) = self.ports.limits.generation_budget(count)
+            self.assertEqual(count, settings.timeout_seconds)
+            self.assertEqual(deadline, seconds)
+
     async def test_exact_job_selection_and_fixed_settings_reach_one_retired_generator(self):
         async def choose(instructions, capability):
             self.assertIs(instructions, self.ports.instructions)

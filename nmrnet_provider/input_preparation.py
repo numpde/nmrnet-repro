@@ -42,7 +42,7 @@ from provider_core.task_boundary import contain_task_exit
 from provider_core.validation.upstream.nmr.v1.job_input import VerifiedJobInput
 
 
-class WorkLimitExceeded(ValueError):
+class WorkLimitExceededError(ValueError):
     """A selection the provider cannot run without changing the requested science."""
 
 
@@ -84,7 +84,7 @@ class WorkLimits:
             raise InputRejected(f"The geometry count must be a whole number from 1 to {self.max_geometries}.")
 
         if count > self.max_geometries:
-            raise WorkLimitExceeded(
+            raise WorkLimitExceededError(
                 f"Requested {count} geometries. Request at most {self.max_geometries} per Job or split the batch."
             )
 
@@ -94,7 +94,7 @@ class WorkLimits:
         for geometry in geometries:
             atoms = len(geometry.source_positions)
             if atoms > self.max_atoms:
-                raise WorkLimitExceeded(
+                raise WorkLimitExceededError(
                     f"Selected geometry contains {atoms} atoms. Supply at most {self.max_atoms}, including hydrogens."
                 )
 
@@ -625,10 +625,10 @@ class InputPreparation:
 
             selected_output = _selected_output(output)
 
-            require_read_options(source_format, source_unit, selection, alternate_location)
-
             if type(selection) is tuple:
                 self._work_limits.require_count(len(selection))
+
+            require_read_options(source_format, source_unit, selection, alternate_location)
 
             if (member is not None) and ((type(member) is not str) or (not member)):
                 raise InputRejected("Cannot select ZIP content: member must be an exact nonempty name, or null for a direct file.")

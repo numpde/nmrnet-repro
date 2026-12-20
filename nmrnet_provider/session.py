@@ -24,12 +24,17 @@ from nmr_diagnostics import DiagnosticError, DiagnosticSnapshot, Sensitive, Sens
 
 from nmrnet_inference.prediction_contribution import PredictionBatch
 from nmrnet_provider.input_geometry import InputRejected
-from nmrnet_provider.input_preparation import PreparationRetirementFailed, WorkLimitExceeded
+from nmrnet_provider.input_preparation import (
+    InputSelectionTimeLimit,
+    InputWorkerCallLimit,
+    PreparationRetirementFailed,
+    WorkLimitExceededError,
+)
+
 from nmrnet_provider.interpreter import InterpreterEvidence, interpretation_guidance
 from nmrnet_provider.native_diagnostics import NativeDiagnostic
 from nmrnet_provider.prepared_input import GeneratedJobInput, PreparedJobInput
 from nmrnet_provider.result import ResultCapacityExceeded, ResultPlan
-
 from nmrnet_provider.smiles import ConformerShortfall
 from nmrnet_provider.smiles_protocol import ConformerOutputLimit, conformer_evidence
 
@@ -102,6 +107,7 @@ class _Phase(Enum):
 
 class FailureCode(ErrorCode):
     INVALID_INPUT = auto()
+    PREPARATION_LIMIT = auto()
     CONFORMER_TIMEOUT = auto()
     CONFORMER_SHORTFALL = auto()
     INTERPRETATION_FAILED = auto()
@@ -272,7 +278,14 @@ class NMRNetSession:
                 require_execution=report_condition.require_execution,
             )
         # silent-defaults: allow-exception-outcome -- Route invalid user input through _failed_preparation; evidence failures still propagate.
-        except (InputRejected, InterpretationFailed, InterpretationInputRejected, WorkLimitExceeded) as cause:
+        except (
+            InputRejected,
+            InterpretationFailed,
+            InterpretationInputRejected,
+            WorkLimitExceededError,
+            InputSelectionTimeLimit,
+            InputWorkerCallLimit,
+        ) as cause:
             return self._failed_preparation(cause, instructions)
         except (ConformerShortfall, ConformerOutputLimit) as cause:
             if self._phase is not _Phase.PREPARING:
@@ -380,7 +393,11 @@ class NMRNetSession:
             if interpreter_evidence is not None:
                 document["interpreter_diagnostics"] = json.loads(interpreter_evidence.content)
 
-            if isinstance(cause, WorkLimitExceeded):
+            if isinstance(cause, (InputSelectionTimeLimit, InputWorkerCallLimit)):
+                code = FailureCode.PREPARATION_LIMIT
+                message = str(cause)
+                document["preparation_failure"] = message
+            elif isinstance(cause, WorkLimitExceededError):
                 code = FailureCode.INVALID_INPUT
                 message = str(cause)
             elif isinstance(cause, (ConformerShortfall, ConformerOutputLimit)):

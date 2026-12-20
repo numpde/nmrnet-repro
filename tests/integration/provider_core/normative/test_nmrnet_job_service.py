@@ -477,7 +477,7 @@ class ResidentJobServiceTests(unittest.IsolatedAsyncioTestCase):
 
                             if isinstance(first_refusal, ConformerShortfall):
                                 self.assertEqual("conformer_timeout", failure["failure_code"])
-                                self.assertIn("timed out after 16 seconds", failure["failure_message"])
+                                self.assertIn("exceeded its 16-second embedding deadline", failure["failure_message"])
                                 self.assertIn("0 of 16", failure["failure_message"])
                                 self.assertNotIn("PRIVATE_NATIVE", outcome.body.decode())
                             else:

@@ -9,7 +9,7 @@ from tests.fakes.uploads import UPLOAD_REF
 from tests.integration.nmrnet.smiles_ports import InputPorts
 
 from nmrnet_provider.input_geometry import InputRejected
-from nmrnet_provider.input_preparation import InputWorkerCallLimit, PreparationRetirementFailed, WorkLimitExceeded
+from nmrnet_provider.input_preparation import InputWorkerCallLimit, PreparationRetirementFailed, WorkLimitExceededError
 from nmrnet_provider.smiles import ConformerShortfall
 
 
@@ -134,10 +134,24 @@ class SmilesPreparationRejectionTests(unittest.IsolatedAsyncioTestCase):
 
         for select in (choose, upload):
             owner = self.ports.owner(select)
-            with self.assertRaisesRegex(WorkLimitExceeded, "17 geometries.*16 per Job"):
+            with self.assertRaisesRegex(WorkLimitExceededError, "17 geometries.*16 per Job"):
                 await owner.prepare(self.ports.instructions, require_execution=lambda: None)
             await owner.retire()
 
         self.ports.allocate_generator.assert_not_called()
         self.ports.allocate_reader.assert_not_called()
         self.ports.uploads.acquire.assert_not_awaited()
+
+    async def test_all_records_are_counted_after_reading_without_silent_truncation(self):
+        self.ports.reader.read.return_value *= 17
+
+        async def choose(_instructions, capability):
+            await capability.prepare_upload(
+                UPLOAD_REF, source_format="xyz", source_unit="angstrom", selection="all"
+            )
+
+        owner = self.ports.owner(choose)
+        self.addAsyncCleanup(owner.retire)
+        with self.assertRaisesRegex(WorkLimitExceededError, "17 geometries.*16 per Job"):
+            await owner.prepare(self.ports.instructions, require_execution=lambda: None)
+        self.ports.reader.retire.assert_awaited_once()
