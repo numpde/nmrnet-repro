@@ -71,7 +71,7 @@ closed tables; unknown fields fail startup:</p>
 </tr>
 <tr>
 <td><code>interpreter</code></td>
-<td><code>directory</code>, <code>timeout_seconds</code></td>
+<td><code>directory</code>, <code>policy</code>, <code>transport</code></td>
 <td>none</td>
 </tr>
 <tr>
@@ -81,17 +81,17 @@ closed tables; unknown fields fail startup:</p>
 </tr>
 <tr>
 <td><code>uploads</code></td>
-<td><code>store_origin</code>, <code>per_source_bytes</code>, <code>total_bytes</code>, <code>requests</code>, <code>seconds</code>, <code>exchange_seconds</code>, <code>retirement_seconds</code></td>
+<td><code>store_origin</code>, <code>per_source_bytes</code>, <code>total_bytes</code>, <code>requests</code>, <code>recovery_attempts</code>, <code>seconds</code>, <code>exchange_seconds</code>, <code>retirement_seconds</code></td>
 <td><code>ca_file</code></td>
 </tr>
 <tr>
 <td><code>preparation</code></td>
-<td><code>seed</code>, <code>max_iterations</code>, <code>max_geometries</code>, <code>max_atoms</code>, <code>seconds_per_conformer</code>, <code>worker_overhead_seconds</code>, <code>max_worker_calls</code>, <code>seconds</code></td>
+<td><code>seed</code>, <code>max_iterations</code>, <code>max_geometries</code>, <code>max_atoms</code>, <code>seconds_per_conformer</code>, <code>worker_overhead_seconds</code>, <code>max_worker_calls</code>, <code>max_upload_members</code>, <code>max_upload_listing_bytes</code>, <code>seconds</code></td>
 <td>none</td>
 </tr>
 <tr>
 <td><code>lifecycle</code></td>
-<td><code>consumer_id</code>, <code>generation_id</code>, <code>lifetime_root</code>, <code>maximum_control_bytes</code>, <code>maximum_pending_terminal_bytes</code></td>
+<td><code>consumer_id</code>, <code>generation_id</code>, <code>lifetime_root</code></td>
 <td>none</td>
 </tr>
 <tr>
@@ -101,11 +101,23 @@ closed tables; unknown fields fail startup:</p>
 </tr>
 <tr>
 <td><code>service</code></td>
-<td><code>display_name</code>, <code>description</code>, <code>policy</code>, <code>allocation_seconds</code>, <code>prediction_seconds</code>, <code>source_seconds</code></td>
+<td><code>display_name</code>, <code>description</code>, <code>policy</code>, <code>limits</code>, <code>maximum_preparations</code>, <code>maximum_terminal_bytes</code>, <code>allocation_seconds</code>, <code>prediction_seconds</code>, <code>source_seconds</code></td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>service.limits</code></td>
+<td><code>maximum_attempts</code>, <code>maximum_control_bytes</code>, <code>maximum_pending_terminal_bytes</code>, <code>maximum_input_bytes</code></td>
+<td>none</td>
+</tr>
+<tr>
+<td><code>execution.host</code></td>
+<td><code>control_exchange_seconds</code></td>
 <td>none</td>
 </tr>
 </tbody>
 </table>
+<p>The 2 MiB terminal allowance covers the whole API request. A 786,432-byte
+result alone takes 1 MiB after base64 encoding, before the request envelope.</p>
 <p>Delivery handoff exchanges use the API exchange and retirement time limits.</p>
 <p>Prediction and source calls do not replay science. The service admits one live
 Attempt; configured control/report byte limits are bookkeeping allowances, not

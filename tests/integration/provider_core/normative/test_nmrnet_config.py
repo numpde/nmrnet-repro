@@ -13,8 +13,10 @@ from tests.integration.nmrnet.config_ports import ConfigFiles
 
 from nmrnet_provider import config as config_module
 from nmrnet_provider.config import load_provider_config
+from nmrnet_provider.result import MAX_RESULT_BYTES, RESULT_SCHEMA_ID
 from nmrnet_provider.source_call import NativePolicy, execution_settings
 from provider_core.job_service import JobServicePolicy
+from provider_core.adapters.nmr.v1.attempt_request import complete_body
 from provider_core.adapters.nmr.v1.hello import hello_body
 from provider_core.chat import ChatEndpoint
 from provider_core.configuration import ConfigurationSnapshot
@@ -31,10 +33,7 @@ class ProviderConfigurationTests(unittest.IsolatedAsyncioTestCase):
         document = config_module._configuration_document(configuration_snapshot)
         preparation = config_module._preparation(document["preparation"])
         service = config_module._service(document["service"], document["execution"], preparation.work_limits)
-        admission = ServiceAdmissionSettings.from_config(document["service"])
         execution = execution_settings(service.native, service.native.prediction_seconds)
-
-        self.assertEqual(131072, admission.maximum_terminal_bytes)
 
         self.assertEqual(
             (90, 1, 50),
@@ -49,6 +48,15 @@ class ProviderConfigurationTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(4096, preparation.max_upload_members)
         self.assertEqual(16384, preparation.max_upload_listing_bytes)
+
+    def test_each_deployment_can_deliver_the_largest_admitted_result(self):
+        root = Path("/workspace")
+        body = complete_body("execution_attempt:sha256:" + "a" * 64, RESULT_SCHEMA_ID, b"x" * MAX_RESULT_BYTES)
+        for config in (root / "config/provider.toml.example", *root.glob("deployments/*/config/provider.toml")):
+            with self.subTest(config=config):
+                snapshot = ConfigurationSnapshot.from_toml(config.read_bytes())
+                admission = ServiceAdmissionSettings.from_config(snapshot.document["service"])
+                self.assertLessEqual(len(body), admission.maximum_terminal_bytes)
 
     def test_advertised_limits_and_worker_deadlines_follow_the_same_snapshot(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -179,7 +187,6 @@ class ProviderConfigurationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(1, config.admission.limits.maximum_attempts)
             self.assertEqual(262144, config.admission.limits.maximum_control_bytes)
             self.assertEqual(4194304, config.admission.limits.maximum_pending_terminal_bytes)
-            self.assertEqual(131072, config.admission.maximum_terminal_bytes)
             self.assertFalse(files.state.exists())
 
     def test_service_presentation_and_policies_are_admitted_by_the_existing_owners(self):

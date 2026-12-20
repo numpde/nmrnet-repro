@@ -134,7 +134,7 @@ socket_group_id = {socket_group_id}
 
 [service]
 maximum_preparations = 1
-maximum_terminal_bytes = 131072
+maximum_terminal_bytes = 2097152
 display_name = "NMRNet local fixture"
 description = "NMRNet coordinate shifts"
 allocation_seconds = 30

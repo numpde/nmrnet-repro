@@ -76,7 +76,7 @@ socket_group_id = 1000
 
 [service]
 maximum_preparations = 1
-maximum_terminal_bytes = 131072
+maximum_terminal_bytes = 2097152
 display_name = "NMRNet++"
 description = "Predicts per-atom ¹H and ¹³C chemical shifts from molecular coordinates."
 allocation_seconds = 30

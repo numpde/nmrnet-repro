@@ -72,7 +72,7 @@ lifetime_root = "/srv/nmrnet/attempts"
 
 [service]
 maximum_preparations = 1
-maximum_terminal_bytes = 131072
+maximum_terminal_bytes = 2097152
 display_name = "NMRNet++"
 description = "NMRNet++ predicts per-atom ¹H and ¹³C chemical shifts (ppm) from 3D molecular coordinates using released models. Supply coordinates or generate conformers from SMILES. [Scientific guide](https://numpde.github.io/nmrnet-repro/)"
 allocation_seconds = 30
