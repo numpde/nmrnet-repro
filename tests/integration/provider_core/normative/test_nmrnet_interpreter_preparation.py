@@ -47,12 +47,10 @@ class InterpreterPreparationTests(unittest.IsolatedAsyncioTestCase):
 
         self.addAsyncCleanup(session.retire)
 
-        with self.assertRaises(InputSelectionTimeLimit) as caught:
-            await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+        outcome = await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
 
-        self.assertEqual(0.05, caught.exception.seconds)
-        self.assertIsInstance(caught.exception.cause, TimeoutError)
-        self.assertIsInstance(caught.exception.cause.__cause__, asyncio.CancelledError)
+        self.assertEqual("preparation_limit", outcome.code.value)
+        self.assertIn("0.05-second limit", outcome.message)
         self.assertTrue(entered.is_set())
         self.assertTrue(ports.generator.retire.await_count == 1)
         self.assertEqual([], ports.worker.events)
@@ -91,12 +89,10 @@ class InterpreterPreparationTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(ports.generator.retire.await_count == 1)
             release.set()
 
-            with self.assertRaises(InputSelectionTimeLimit) as caught:
-                await asyncio.wait_for(task, 1)
+            outcome = await asyncio.wait_for(task, 1)
 
-            self.assertEqual(0.2, caught.exception.seconds)
-            self.assertIsInstance(caught.exception.cause, TimeoutError)
-            self.assertIsInstance(caught.exception.cause.__cause__, asyncio.CancelledError)
+            self.assertEqual("preparation_limit", outcome.code.value)
+            self.assertIn("0.2-second limit", outcome.message)
             self.assertTrue(ports.generator.retire.await_count == 1)
             self.assertEqual([], ports.worker.events)
         finally:
@@ -119,13 +115,11 @@ class InterpreterPreparationTests(unittest.IsolatedAsyncioTestCase):
         async with TlsPeer("body-stall", response_headers=((b"x-request-id", b"request:input-time-limit"),)) as peer:
             chooser = fixture_interpreter((chat_endpoint(peer, exchange_seconds=2),), timeout_seconds=2)
             owner = ports.owner(chooser.run, chooser=chooser, seconds=0.5)
-            session = ports.make_session(owner)
-
-            self.addAsyncCleanup(session.retire)
+            self.addAsyncCleanup(owner.retire)
 
             with self.assertRaises(InputSelectionTimeLimit) as caught:
                 await asyncio.wait_for(
-                    session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition),
+                    owner.prepare(ports.instructions, require_execution=lambda: None),
                     2,
                 )
 
@@ -165,12 +159,10 @@ class InterpreterPreparationTests(unittest.IsolatedAsyncioTestCase):
             )
 
             owner = ports.owner(chooser.run, chooser=chooser, seconds=2.5)
-            session = ports.make_session(owner)
-
-            self.addAsyncCleanup(session.retire)
+            self.addAsyncCleanup(owner.retire)
 
             with self.assertRaises((InputSelectionTimeLimit, BaseExceptionGroup)) as caught:
-                await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+                await owner.prepare(ports.instructions, require_execution=lambda: None)
 
             if isinstance(caught.exception, InputSelectionTimeLimit):
                 self.assertEqual(2.5, caught.exception.seconds)

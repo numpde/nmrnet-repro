@@ -14,6 +14,7 @@ require_container()
 
 import asyncio
 import hashlib
+import reprlib
 from builtins import BaseExceptionGroup
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
@@ -85,7 +86,7 @@ class WorkLimits:
 
         if count > self.max_geometries:
             raise WorkLimitExceededError(
-                f"Requested {count} geometries. Request at most {self.max_geometries} per Job or split the batch."
+                f"Requested {reprlib.repr(count)} geometries. Request at most {self.max_geometries} per Job or split the batch."
             )
 
     def require_geometries(self, geometries):

@@ -59,6 +59,21 @@ class SmilesFailureTests(unittest.IsolatedAsyncioTestCase):
 
         return (outcome, json.loads(outcome.evidence.content)["generation_failure"])
 
+    async def test_oversized_request_returns_bounded_guidance_without_allocating_a_worker(self):
+        ports = SessionPorts()
+
+        async def choose(_instructions, capability):
+            await capability.prepare_smiles(smiles="CCl", requested_count=10**1200)
+
+        session = ports.make_session(ports.owner(choose))
+        self.addAsyncCleanup(session.retire)
+        outcome = await session.prepare(ports.acknowledged, ports.instructions, report_condition=unexpected_condition)
+        self.assertIs(outcome.code, FailureCode.INVALID_INPUT)
+        self.assertIn("at most 16 per Job", outcome.message)
+        self.assertLess(len(outcome.message), 1024)
+        ports.allocate_generator.assert_not_called()
+        self.assertEqual([], ports.worker.events)
+
     async def test_shortfall_preserves_ordered_identities_without_coordinates(self):
         ports = SessionPorts()
         partial = replace(ports.batch, conformers=ports.batch.conformers[:1])

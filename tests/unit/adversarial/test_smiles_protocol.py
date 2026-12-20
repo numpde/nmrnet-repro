@@ -45,6 +45,13 @@ class SmilesProtocolAdversarialTests(unittest.TestCase):
         self.assertNotIn("PRIVATE_NATIVE_DIAGNOSTIC", str(caught.exception))
         self.assertNotIn("PRIVATE_NATIVE_DIAGNOSTIC", repr(caught.exception))
 
+    def test_timeout_marker_cannot_authorize_a_complete_batch(self):
+        reply = self.reply()
+        metadata = json.loads(reply["provenance_utf8"])
+        metadata["embedding"]["timeout_sentinel"] = -1
+        reply["provenance_utf8"] = json.dumps(metadata)
+        self.rejected(reply)
+
     def test_source_count_and_settings_must_match_the_controller(self):
         for (field, value) in (("source_sha256", "0" * 64), ("requested_count", 3), ("requested_count", True)):
             reply = self.reply()

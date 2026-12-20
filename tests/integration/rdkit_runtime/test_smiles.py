@@ -216,9 +216,9 @@ class SmilesAdversarialTests(unittest.TestCase):
     def test_timeout_sentinel_survives_worker_protocol_without_coordinate_lookup(self):
         original = rdDistGeom.EmbedMultipleConfs
 
-        def timeout(molecule, *, numConfs, params):
+        def timeout(molecule, **options):
             # A native call populates the parameter object's failure counters.
-            original(molecule, numConfs=1, params=params)
+            original(molecule, **options)
             return [-1]
 
         with (

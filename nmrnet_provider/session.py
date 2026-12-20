@@ -375,6 +375,50 @@ class NMRNetSession:
 
         return handle
 
+    def _classify_preparation(self, cause, document):
+        """Keep native data in protected evidence and return the public Job explanation."""
+        if isinstance(cause, (InputSelectionTimeLimit, InputWorkerCallLimit)):
+            document["preparation_failure"] = str(cause)
+            return (FailureCode.PREPARATION_LIMIT, str(cause))
+
+        if isinstance(cause, WorkLimitExceededError):
+            return (FailureCode.INVALID_INPUT, str(cause))
+
+        if isinstance(cause, (ConformerShortfall, ConformerOutputLimit)):
+            if isinstance(cause, ConformerShortfall):
+                code = FailureCode.CONFORMER_TIMEOUT if cause.timed_out else FailureCode.CONFORMER_SHORTFALL
+                message = str(cause)
+                generation = conformer_evidence(cause.partial)
+            else:
+                code = FailureCode.RESULT_SIZE_LIMIT
+                message = f"{cause} Request fewer conformers."
+                generation = json.loads(cause.diagnostic)
+
+            diagnostic = NativeDiagnostic()
+            diagnostic.write(self._redact(generation["diagnostic"]))
+            generation["diagnostic"] = diagnostic.value()
+            document["generation_failure"] = generation
+            return (code, message)
+
+        if isinstance(cause, ResultCapacityExceeded):
+            return (
+                FailureCode.RESULT_SIZE_LIMIT,
+                "The requested result may exceed the publication size limit. Prediction did not run. "
+                "Reduce the requested input or output detail.",
+            )
+
+        if isinstance(cause, (InterpretationFailed, InterpretationInputRejected, ToolRejected)):
+            return (FailureCode.INTERPRETATION_FAILED, "NMRNet could not interpret this Job. Prediction did not run.")
+
+        document.update(
+            preparation_failure=self._redact(str(cause)),
+            diagnostic=None if cause.diagnostic is None else self._redact(cause.diagnostic),
+        )
+        return (
+            FailureCode.INVALID_INPUT,
+            "NMRNet could not prepare the selected input. Review the supplied structure and input instructions.",
+        )
+
     def _failed_preparation(self, cause, instructions, *, retirement_failure=None):
         if self._phase is not _Phase.PREPARING:
             raise ValueError(
@@ -393,46 +437,7 @@ class NMRNetSession:
             if interpreter_evidence is not None:
                 document["interpreter_diagnostics"] = json.loads(interpreter_evidence.content)
 
-            if isinstance(cause, (InputSelectionTimeLimit, InputWorkerCallLimit)):
-                code = FailureCode.PREPARATION_LIMIT
-                message = str(cause)
-                document["preparation_failure"] = message
-            elif isinstance(cause, WorkLimitExceededError):
-                code = FailureCode.INVALID_INPUT
-                message = str(cause)
-            elif isinstance(cause, (ConformerShortfall, ConformerOutputLimit)):
-                if isinstance(cause, ConformerShortfall):
-                    code = FailureCode.CONFORMER_TIMEOUT if cause.timed_out else FailureCode.CONFORMER_SHORTFALL
-                    message = str(cause)
-                    generation = conformer_evidence(cause.partial)
-                else:
-                    code = FailureCode.RESULT_SIZE_LIMIT
-                    message = f"{cause} Request fewer conformers."
-                    generation = json.loads(cause.diagnostic)
-
-                diagnostic = NativeDiagnostic()
-                diagnostic.write(self._redact(generation["diagnostic"]))
-                generation["diagnostic"] = diagnostic.value()
-                document["generation_failure"] = generation
-            elif isinstance(cause, ResultCapacityExceeded):
-                code = FailureCode.RESULT_SIZE_LIMIT
-                message = "The requested result may exceed the publication size limit. Prediction did not run; reduce the requested input or output detail."
-            elif isinstance(cause, (InterpretationFailed, InterpretationInputRejected, ToolRejected)):
-                code = FailureCode.INTERPRETATION_FAILED
-
-                message = "NMRNet could not interpret this Job. Prediction did not run."
-            else:
-                code = FailureCode.INVALID_INPUT
-
-                message = (
-                    "NMRNet could not prepare the selected input. Review the supplied structure and input instructions."
-                )
-
-                document.update(
-                    preparation_failure=self._redact(str(cause)),
-                    diagnostic=None if cause.diagnostic is None else self._redact(cause.diagnostic),
-                )
-
+            (code, message) = self._classify_preparation(cause, document)
             evidence = _evidence(document)
         except Exception as evidence_failure:
             # Retain the original typed failure too: a capacity/encoding error
