@@ -265,7 +265,7 @@ class ProviderConfigurationTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIs(type(config.admission.limits), LiveAttemptLimits)
                 self.assertEqual(config.admission.limits, LiveAttemptLimits(1, 262144, 4194304))
                 self.assertIsInstance(config.uploads.limits, UploadLimits)
-                self.assertEqual(17, config.preparation.generation_settings.seed)
+                self.assertEqual(17, config.preparation.work_limits.seed)
                 digest = hashlib.sha256(files.raw)
                 (name, endpoint_raw) = (files.endpoint.name.encode(), files.endpoint.read_bytes())
 

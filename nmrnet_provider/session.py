@@ -272,14 +272,9 @@ class NMRNetSession:
                 require_execution=report_condition.require_execution,
             )
         # silent-defaults: allow-exception-outcome -- Route invalid user input through _failed_preparation; evidence failures still propagate.
-        except (
-            InputRejected,
-            InterpretationFailed,
-            InterpretationInputRejected,
-            WorkLimitExceeded,
-            ConformerShortfall,
-            ConformerOutputLimit,
-        ) as cause:
+        except (InputRejected, InterpretationFailed, InterpretationInputRejected, WorkLimitExceeded) as cause:
+            return self._failed_preparation(cause, instructions)
+        except (ConformerShortfall, ConformerOutputLimit) as cause:
             if self._phase is not _Phase.PREPARING:
                 raise
 

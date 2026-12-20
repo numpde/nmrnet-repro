@@ -81,7 +81,7 @@ class WorkLimits:
 
     def require_count(self, count):
         if (type(count) is not int) or (count < 1):
-            raise InputRejected(f"Request a whole number from 1 to {self.max_geometries} geometries.")
+            raise InputRejected(f"The geometry count must be a whole number from 1 to {self.max_geometries}.")
 
         if count > self.max_geometries:
             raise WorkLimitExceeded(

@@ -143,7 +143,7 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
         # Model reports are admitted at 2048 UTF-8 bytes; scientific diagnostics can be larger.
         model_explanation = "NATIVE_WINDOW_START" + "x" * 1500 + "NATIVE_WINDOW_END"
 
-        partial = GeneratedConformers((), b'{"requested_count":1}', native)
+        partial = GeneratedConformers((), b'{"requested_count":1,"embedding":{}}', native)
 
         failures = (
             InputRejected("Cannot read selected source.", diagnostic=native),
@@ -1015,12 +1015,12 @@ class ReceivingReportTests(unittest.IsolatedAsyncioTestCase):
 
         partial = GeneratedConformers(
             (GeneratedConformer(0, b"PRIVATE_COORDINATES", b"PRIVATE_STEREO"),),
-            b'{"requested_count":2,"PRIVATE_PROVENANCE":"not a text diagnostic"}',
+            b'{"requested_count":2,"embedding":{},"PRIVATE_PROVENANCE":"not a text diagnostic"}',
             "native embedding budget exhausted\n" + credentials + "\n" + "middle\n" * 2000 + "final embedding detail",
         )
 
         for (failure, expected, diagnostic) in (
-            (ConformerShortfall(partial), "requested 2, RDKit returned 1", "native embedding budget exhausted"),
+            (ConformerShortfall(partial), "Returned 1 of 2", "native embedding budget exhausted"),
             (
                 ConformerOutputLimit(
                     {
