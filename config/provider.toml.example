@@ -90,8 +90,8 @@ maximum_pending_terminal_bytes = 4194304
 maximum_input_bytes = 16777216
 
 [service.policy]
-feed_seconds = 2
-hello_seconds = 60
+feed_seconds = 5
+hello_seconds = 3600
 observation_seconds = 2
 recovery_seconds = 60
 retry_max_seconds = 30
