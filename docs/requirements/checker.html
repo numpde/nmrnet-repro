@@ -6,9 +6,15 @@
 <code>requirements/checker.os-packages.lock</code> records the signed snapshot selection,
 including transitive packages, versions, sizes and hashes. Python dependencies
 including Ruff use <code>requirements/checker.wheelhouse.lock</code>.</p>
-<p>Follow <a href="../reproduction.html#acquire-and-prepare">checker preparation</a>
-to obtain missing archives from the selected snapshot and build offline. Keep the
-pool for builds during archive outages.</p>
+<p>Follow <a href="../reproduction.html#checker">checker preparation</a> to acquire
+both sets and build offline. Keep the pool for builds during archive outages.</p>
+<p>To test Debian recovery alone, use a new empty directory outside the checkout
+as the pool. This leaves the ordinary cache untouched.</p>
+<pre><code>make packages/acquire-debian PROFILE=checker WHEELHOUSE=/absolute/empty-pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+</code></pre>
+<p>If acquisition fails, inspect <code>logs/os-packages.log</code> in the reported
+operation record for the package, URL and cause. Once the operation has retired,
+repeat acquisition to fetch missing or corrupt archives.</p>
 <h2>Reviewing Debian updates</h2>
 <p>Use a past UTC cutoff. The example stages a new selection without changing
 either lock. Inspect the staged <code>inputs/os-packages.lock</code> and package
@@ -60,21 +66,10 @@ Its SHA-256 is
 <code>48decfa11d740de4889de623be1463308346312f2409a56e24aa280c86162dc4</code>.
 The original declaration's SHA-256 is
 <code>dda2f9555dd64c637f6fe4c161ba0523e3da28dca08f51354c4230f50e0e0432</code>.
-After the Expat update, the current declaration's SHA-256 is
+The November declaration following the Expat update had SHA-256
 <code>c026dda3e7c442ec5b488d0e6d7b5741f96270f86fe560886389b5c989398b27</code>.
 No package artifact was acquired or installed during resolution. The declaration
 and advisory findings were independently reviewed before artifact acquisition.</p>
-<p>Checker preparation verifies Ruff in the selected shared wheelhouse and keeps
-the Debian packages in the checker dependency directory. The offline build streams
-the pinned Ruff wheel from the pool; it does not copy that wheel into the checker
-capture. Existing private checker dependencies are preserved.</p>
-<p>If an older private checker cache contains Ruff, preparation stops and
-preserves the directory. Move it aside before reacquiring; the checker does not
-migrate or delete its contents.</p>
-<p>After an interrupted Debian acquisition, select its dated run with
-<code>RESUME_STAGE</code> once the SDK acquisition owner has confirmed retirement.
-The command checks every retained file before acquiring missing files. A partial
-or mismatched file is preserved and must be investigated before retrying.</p>
 <p><code>checker-advisories.json</code> records the original exact-version advisory lookup at
 2026-10-14T10:17:32Z, including every then-declared Debian binary's source package and
 source version. Debian's source advisory records were compared with those exact
@@ -113,7 +108,7 @@ validated the final declaration with the repository's closed-field checker.</p>
 <p>The executed resolver snapshot is
 <code>.work/qualification/checker-foundation-20261014/metadata_resolve.executed.py</code>,
 SHA-256 <code>9a14155641348a5b1125ed33e3467ed2788366b2b97496e55cf0c52c9f91f3bb</code>.
-The current resolver is a later correction with SHA-256
+A later correction to that resolver had SHA-256
 <code>00ad6a48c5e5a3a1f176244675fde122cb4c6ff679cb19e7bd9a75118efd2170</code>;
 it is not claimed as the source of the original resolution run. The executed
 offline finalizer has SHA-256

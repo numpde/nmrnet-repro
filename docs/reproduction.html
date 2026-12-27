@@ -31,13 +31,14 @@ make packages/apply PROFILE=worker-cpu STAGE=DATED_RUN DOCKER_CONTEXT=science
 make packages/acquire PROFILE=worker-cpu WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
 make build PROFILE=worker-cpu WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
 </code></pre>
-<p><code>provider</code>, <code>geometry</code> and <code>checker</code> use their own declared environments. The checker acquires its locked Python wheels and <a href="requirements/checker.html">Debian archives</a> together.</p>
+<h3 id="checker">Prepare the repository checker</h3>
+<p>Start with the <a href="#prerequisites">prerequisites</a>. The checker acquires its locked Python wheels and <a href="requirements/checker.html">Debian archives</a> together. It runs independently of the inference environment and model files.</p>
 <pre><code>make packages/acquire PROFILE=checker WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
 make packages/check PROFILE=checker WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
 make build PROFILE=checker WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
 </code></pre>
 <p>Repeat acquisition to repair missing or corrupt Debian archives. Checking and building run offline.</p>
-<p>Acquire and prepare the actual scientific assets separately:</p>
+<h3>Prepare the scientific assets</h3>
 <pre><code>make weights/download ARCHIVE=data.zip DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
 make weights/extract ARCHIVE=data.zip DOCKER_CONTEXT=science
 make weights/download ARCHIVE=weight.zip DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE

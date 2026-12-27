@@ -28,46 +28,19 @@
     </nav>
 
     <h2 id="run">Choose the scope of the run</h2>
-    <p>Run the focused target that covers the change. Use the full repository suite
-      when changing shared checkers or source inventories, or when assessing the
-      complete repository policy.</p>
-    <div class="table-scroll" role="region" aria-label="Repository check commands" tabindex="0">
-      <table>
-        <thead><tr><th scope="col">Command</th><th scope="col">Scope</th></tr></thead>
-        <tbody>
-          <tr><td><code>make test/repository/documentation</code></td><td>HTML ownership, unique anchors, local links and stylesheet references.</td></tr>
-          <tr><td><code>make test/repository/operator-inputs</code></td><td>Literal Make inputs and the environment admitted to engine commands.</td></tr>
-          <tr><td><code>make test/repository/provider</code></td><td>Consumer source and launcher conventions, import ordering, source inventories, Make hygiene and cache policy.</td></tr>
-          <tr><td><code>make test/repository</code></td><td>The complete <code>repository_checks</code> suite, including scientific provenance and build/source checks.</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <p>The targets launch the recorded checker image with networking disabled and
-      selected source trees and Git data mounted read-only. The host launcher
-      uses host Bash, Git and filesystem utilities to prepare metadata and scratch
-      directories, then invokes the container engine. The supported checkout has
-      an initialized upstream submodule and its Git object store under
-      <code>.git/modules/nmrnet</code>. If required image or Git inputs are missing,
-      follow the <a href="../requirements/checker.html">checker preparation instructions</a>
-      and <a href="../reproduction.html">checkout prerequisites</a>. Checker Python
-      and its tools run in the container; a host Python run is a different environment.</p>
-    <p>The launcher writes temporary metadata and inspection receipts under
-      <code>.work</code> and creates a private engine-client directory under
-      <code>/tmp</code>. It reads the checkout's Git metadata and writes a separate
-      scaffold for the checker. Normal cleanup removes owned temporary directories
-      after client retirement; failed admission or uncertain cleanup can retain
-      evidence at the reported paths. The engine owns the checker container and
-      its logs.</p>
-    <p>To inspect the declared launch command, use
-      <code>bash tools/container.sh --print test/repository</code>. This preview uses
-      a placeholder for the recorded checker image; actual image admission occurs
-      when the checks run. Read-only mounts prevent container writes, but the host
-      can still edit those files. Keep the inspected source stable during a run.</p>
-    <p><code>make test WHEELHOUSE=/path/to/shared-wheelhouse</code> also runs unit tests and NMRNet consumer
-      integration suites. The focused repository targets above do not include those
-      other suites. Consult the <a href="../provider-core/tests.html">package test guide</a>
-      for their purposes and the <a href="../reproduction.html">reproduction guide</a>
-      for numerical evidence.</p>
+    <p>Follow the <a href="../reproduction.html#checker">checker preparation instructions</a>
+      first. Use your local Docker context and existing wheel pool in these commands.</p>
+    <pre><code>make test PROFILE=checker TEST_SUITE=repository TEST_PATTERN=test_checker.py WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
+make test PROFILE=checker TEST_SUITE=repository WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
+</code></pre>
+    <p>The first command compares every installed Debian package in the lock with
+      the checker’s package database, including version and installation status.
+      Change <code>TEST_PATTERN</code> to <code>test_documentation.py</code> for
+      documentation checks. Omit it to run the entire repository suite.</p>
+    <p>The SDK runs the selected suite offline with a read-only checkout capture.
+      Inspect the reported run under <code>tmp/</code> for worker logs and inputs.
+      The <a href="../reproduction.html#checks-and-dependency-updates">other suites</a>
+      cover unit tests, provider integration and scientific runtimes.</p>
 
     <h2 id="coverage">What the checks examine</h2>
     <ul>
@@ -147,17 +120,8 @@
       <li><a href="quality-ports.html">Code-quality checks</a> — detector provenance, inventories and annotation scope.</li>
       <li><a href="science-ports.html">Scientific checks</a> — source closure, dependencies, artifacts and fixture evidence.</li>
     </ul>
-    <p>The command and execution descriptions above follow these source locations
-      at revision <code>43b613ff36851a176184d57ae1af8a3d7607c431</code>:</p>
-    <ul>
-      <li><a href="https://github.com/numpde/nmrnet-repro/blob/43b613ff36851a176184d57ae1af8a3d7607c431/Makefile">Makefile</a> — focused targets and the broader <code>test</code> composition.</li>
-      <li><a href="https://github.com/numpde/nmrnet-repro/blob/43b613ff36851a176184d57ae1af8a3d7607c431/tools/container.sh#L701-L788">Repository branch of the container launcher</a> — source grants, checker selection and suite selection.</li>
-      <li><a href="https://github.com/numpde/nmrnet-repro/blob/43b613ff36851a176184d57ae1af8a3d7607c431/tools/check_git_inputs.sh">Git input preparation</a> and <a href="https://github.com/numpde/nmrnet-repro/blob/43b613ff36851a176184d57ae1af8a3d7607c431/tools/docker_client.sh">engine-client configuration</a> — host staging and cleanup ownership.</li>
-      <li><a href="https://github.com/numpde/nmrnet-repro/blob/43b613ff36851a176184d57ae1af8a3d7607c431/repository_checks/quality/source_inventory.py">Source inventory</a> — discovery and its read-only-mount limitation.</li>
-      <li><a href="https://github.com/numpde/nmrnet-repro/blob/43b613ff36851a176184d57ae1af8a3d7607c431/repository_checks/test_container_port_runtime.py">Checker runtime posture</a> and <a href="https://github.com/numpde/nmrnet-repro/blob/43b613ff36851a176184d57ae1af8a3d7607c431/repository_checks/test_operator_inputs_port.py">operator-input fixtures</a> — observed containment and recorded launcher calls.</li>
-      <li><a href="https://github.com/numpde/nmrnet-repro/blob/43b613ff36851a176184d57ae1af8a3d7607c431/repository_checks/test_scientific_lint.py">Lint and import-order checks</a> — the pinned tool and selected authored roots.</li>
-      <li><a href="https://github.com/numpde/nmrnet-repro/blob/43b613ff36851a176184d57ae1af8a3d7607c431/repository_checks/test_documentation.py">Documentation checks</a> and <a href="https://github.com/numpde/nmrnet-repro/blob/43b613ff36851a176184d57ae1af8a3d7607c431/repository_checks/test_discovery_port.py">discovery checks</a> — their actual assertion scopes.</li>
-    </ul>
+    <p>See <a href="https://github.com/numpde/nmrnet-repro/blob/main/compose/test.yml">the test declaration</a>
+      for the suite commands, mounts and resource limits.</p>
   </main>
   <footer><p><a href="https://github.com/numpde/nmrnet-repro">Source code</a></p></footer>
 </body>
