@@ -34,14 +34,6 @@ weights/download weights/check weights/inspect weights/extract:
 	if [[ '$(@F)' == download ]]; then route=$$(choose_network_interface "$$NETWORK_INTERFACE_INPUT" "$$NETWORK_INTERFACE_INPUT_ORIGIN"); fi; \
 	exec bash "$(REPOSITORY_ROOT)/tools/artifacts.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" '$(@F)' "$$route" "$$NMRNET_ARCHIVE_INPUT"
 
-.PHONY: checks/dependencies/download checks/dependencies/check
-checks/dependencies/download: ## Acquire the declared Debian checker closure in an owned preparation run.
-checks/dependencies/check: ## Verify the latest captured Debian checker closure offline.
-checks/dependencies/download checks/dependencies/check:
-	@$(provider_inputs); route=none; \
-	if [[ '$(@F)' == download ]]; then route=$$(choose_network_interface "$$NETWORK_INTERFACE_INPUT" "$$NETWORK_INTERFACE_INPUT_ORIGIN"); fi; \
-	exec bash "$(REPOSITORY_ROOT)/tools/checker.sh" "$(REPOSITORY_ROOT)" "$$NMR_SELECTED_DOCKER_ENDPOINT" '$(@F)' "$$route" "$$NMRNET_RESUME_STAGE_INPUT"
-
 .PHONY: baseline/prepare baseline/run prediction/tensor-parity prediction/model-parity prediction/model-parity/state prediction/qualify
 baseline/prepare: ## Prepare the fixed intact H/C scientific reference inputs.
 baseline/run: ## Compare predictions with explicit RUN_ID, LABEL_ATOL, ATOL and RTOL.

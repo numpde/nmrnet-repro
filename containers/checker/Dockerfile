@@ -5,11 +5,5 @@ COPY --from=hub /container_guard.py /usr/local/lib/python3.14/site-packages/acqu
 COPY ./ /usr/local/lib/python3.14/site-packages/nmrnet_provider/
 COPY --from=inference / /usr/local/lib/python3.14/site-packages/nmrnet_inference/
 COPY --from=tools /*.py /usr/local/lib/python3.14/site-packages/tools/
-# Only the declared Debian closure is assembled here; Python comes from the
-# shared complete environment and is never installed as a second graph.
-COPY --from=requirements /checker-dependencies.json /opt/checker/dependencies.json
-RUN --mount=type=bind,from=checker-dependencies,target=/dependencies,ro \
-    python -B -m tools.checker install --declaration /opt/checker/dependencies.json \
-        --directory /dependencies --base docker.io/library/python:3.14.10-slim-bookworm@sha256:59f6892d5620527923071f2ae8c374f90a9208728b70ff6e72e80d75ae2dc8ff
 WORKDIR /workspace
 USER 65532:65532

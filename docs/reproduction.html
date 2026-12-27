@@ -31,12 +31,12 @@ make packages/apply PROFILE=worker-cpu STAGE=DATED_RUN DOCKER_CONTEXT=science
 make packages/acquire PROFILE=worker-cpu WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
 make build PROFILE=worker-cpu WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
 </code></pre>
-<p><code>provider</code>, <code>geometry</code> and <code>checker</code> use their own declared complete environments through those same commands. The checker recipe acquires only its declared Debian/system closure; Ruff and other Python packages belong to its complete environment:</p>
-<pre><code>make checks/dependencies/download DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
-make checks/dependencies/check DOCKER_CONTEXT=science
+<p><code>provider</code>, <code>geometry</code> and <code>checker</code> use their own declared environments. The checker acquires its locked Python wheels and <a href="requirements/checker.html">Debian archives</a> together.</p>
+<pre><code>make packages/acquire PROFILE=checker WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
+make packages/check PROFILE=checker WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
 make build PROFILE=checker WHEELHOUSE=/absolute/pool DOCKER_CONTEXT=science
 </code></pre>
-<p>An interrupted checker preparation can be retried with its exact <code>RESUME_STAGE</code> basename. The shared owner requires the original retirement evidence before copying retained partials. It never falls back to another run. Completed checker inputs are borrowed by the image build through the declared <code>x-build-inputs</code> context.</p>
+<p>Repeat acquisition to repair missing or corrupt Debian archives. Checking and building run offline.</p>
 <p>Acquire and prepare the actual scientific assets separately:</p>
 <pre><code>make weights/download ARCHIVE=data.zip DOCKER_CONTEXT=science NETWORK_INTERFACE=YOUR_INTERFACE
 make weights/extract ARCHIVE=data.zip DOCKER_CONTEXT=science
