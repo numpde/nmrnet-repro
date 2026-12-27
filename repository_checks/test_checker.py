@@ -12,14 +12,21 @@ from repository_checks.quality.sources import ROOT
 
 
 class CheckerTests(unittest.TestCase):
-    def test_installed_debian_packages_match_the_lock(self):
+    """Exercise the installed package database in the offline checker."""
+
+    def test_installed_debian_packages_match_the_lock(self) -> None:
+        """Include transitive packages and reject unpacked but unconfigured tools."""
         archives = json.loads((ROOT / "requirements/checker.os-packages.lock").read_bytes())["archives"]
-        installed = subprocess.check_output(
-            ["dpkg-query", "--show", "--showformat=${Package} ${Version} ${db:Status-Status}\\n", *archives],
+
+        installed_packages = subprocess.check_output(
+            ["/usr/bin/dpkg-query", "--show", "--showformat=${Package} ${Version} ${db:Status-Status}\\n", "--", *archives],
             text=True,
         )
 
         self.assertCountEqual(
-            [f"{name} {package['version']} installed" for name, package in archives.items()],
-            installed.splitlines(),
+            [
+                f"{package_name} {archive['version']} installed"
+                for (package_name, archive) in archives.items()
+            ],
+            installed_packages.splitlines(),
         )
