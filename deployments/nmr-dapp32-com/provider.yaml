@@ -1,5 +1,12 @@
 services:
+  prediction:
+    restart: unless-stopped
+  reader:
+    restart: unless-stopped
+  smiles:
+    restart: unless-stopped
   provider:
+    restart: unless-stopped
     group_add: ['1000']
     volumes:
     - type: bind

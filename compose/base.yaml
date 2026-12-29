@@ -15,7 +15,6 @@ services:
     mem_limit: 512m
     memswap_limit: 512m
     pids_limit: 64
-    restart: unless-stopped
     tmpfs:
       - /tmp:rw,nosuid,nodev,noexec,size=64m,mode=0700,uid=1000,gid=1000
       - /run:rw,nosuid,nodev,noexec,size=64m,mode=0700,uid=1000,gid=1000
