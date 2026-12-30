@@ -23,19 +23,11 @@ if [[ $action == run ]]; then
 fi
 export NMR_SELECTED_DOCKER_ENDPOINT=$endpoint
 source "$tools/container_operation.sh"
-source "$tools/image_build.sh"
+source "$tools/test.sh"
 operation_begin "$root" "baseline-$action" worker-cpu baseline.json
 run=$operation_record_run
-operation_call --controller 'capture baseline inputs' untimed stdio \
-    bash -c 'trap "" HUP INT TERM; exec "$@"' bash \
-    python3 -I -S -B "$HUB_RELEASE_ROOT/hub/image_build.py" source "$root" "$run"
+test_capture worker-cpu
 checkout=$run/inputs/repository
-operation_call 'render scientific image declaration' 30 stdio "${engine[@]}" compose \
-    --project-directory "$checkout" --env-file /dev/null -f "$checkout/compose/images.yaml" \
-    config --no-path-resolution --format json > "$run/inputs/test-profiles.json"
-image_current_inputs worker-cpu
-operation_call 'select scientific image' 30 stdio python3 -I -S -B \
-    "$HUB_RELEASE_ROOT/hub/image_build.py" test-selection "$root" "$run" worker-cpu "$endpoint"
 read -r image < "$run/inputs/test-image.id"
 operation_host_identity "$run/inputs/hub" "$image" /usr/local/bin/python "$(id -u)" "$(id -g)"
 mkdir "$run/outputs"
